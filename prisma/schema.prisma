@@ -1,0 +1,139 @@
+// Prisma schema — Dashboard Financeiro
+// Banco: Postgres (Vercel Postgres, Supabase, Neon...). Para ligar:
+//   1. Defina DATABASE_URL no .env.local
+//   2. npx prisma migrate dev --name init
+//   3. Implemente src/lib/db/prisma.ts com o PrismaClient cumprindo a
+//      interface FinanceRepository (src/lib/db/repository.ts).
+// Até lá, o app usa o provedor mock + repositório em memória.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id         String      @id @default(cuid())
+  email      String      @unique
+  createdAt  DateTime    @default(now())
+  cards      Card[]
+  categories Category[]
+  fixedBills FixedBill[]
+  revenues   Revenue[]
+  pluggyItems PluggyItem[]
+
+  @@map("users")
+}
+
+model Card {
+  id            String        @id @default(cuid())
+  userId        String
+  user          User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name          String // ex.: Nubank
+  variant       String // ex.: Ultravioleta
+  last4         String
+  gradient      String        @default("default")
+  limit         Decimal       @db.Decimal(12, 2)
+  closeDay      Int
+  dueDay        Int
+  recurringCost Decimal       @db.Decimal(12, 2)
+  transactions  Transaction[]
+  installments  Installment[]
+
+  @@map("cards")
+}
+
+model Category {
+  id     String @id @default(cuid())
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name   String
+  color  String
+
+  @@unique([userId, name])
+  @@map("categories")
+}
+
+model Transaction {
+  id                 String   @id @default(cuid())
+  userId             String
+  cardId             String?
+  card               Card?    @relation(fields: [cardId], references: [id], onDelete: SetNull)
+  pluggyId           String?  @unique // id da transação na Pluggy (evita duplicar no sync)
+  description        String
+  category           String
+  amount             Decimal  @db.Decimal(12, 2)
+  date               DateTime
+  type               String // DEBIT | CREDIT
+  status             String // POSTED | PENDING
+  installmentNumber  Int?
+  totalInstallments  Int?
+  billForecast       String? // 'YYYY-MM' da fatura prevista
+  paymentType        String? // SINGLE | INSTALLMENT
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  @@index([userId, date])
+  @@map("transactions")
+}
+
+model Installment {
+  id             String   @id @default(cuid())
+  userId         String
+  cardId         String
+  card           Card     @relation(fields: [cardId], references: [id], onDelete: Cascade)
+  name           String
+  total          Int
+  monthlyAmount  Decimal  @db.Decimal(12, 2)
+  startMonth     String // 'YYYY-MM' da primeira parcela
+  endMonth       String // 'YYYY-MM' da última parcela
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@map("installments")
+}
+
+model FixedBill {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name      String // ex.: Aluguel
+  detail    String?
+  day       Int // dia do vencimento no mês
+  amount    Decimal  @db.Decimal(12, 2)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("fixed_bills")
+}
+
+model Revenue {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  month     String // 'YYYY-MM'
+  amount    Decimal  @db.Decimal(12, 2)
+  source    String? // ex.: Salário, Freelance, Dividendos
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([userId, month, source])
+  @@map("revenues")
+}
+
+model PluggyItem {
+  id            String   @id @default(cuid())
+  userId        String
+  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  itemId        String   @unique // id da conexão na Pluggy
+  connectorName String?
+  status        String   @default("ACTIVE")
+  lastSyncAt    DateTime?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@map("pluggy_items")
+}
