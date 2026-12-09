@@ -17,9 +17,11 @@ import { getRepository } from '@/lib/db/memory';
  *   - `t` é anti-replay: rejeita com mais de 5 min de diferença do relógio.
  *   - O código anterior fazia HMAC só do corpo cru, sem `t.` e sem checar
  *     o timestamp — nenhuma assinatura real da Pluggy passaria nele.
- *   - Sem `PLUGGY_WEBHOOK_SECRET` definida, aceita sem verificar e registra
- *     aviso (somente dev — nunca deixe assim em produção). O segredo antigo
- *     pode ser passado em `PLUGGY_WEBHOOK_SECRET_OLD` durante rotação.
+ *   - Sem `PLUGGY_WEBHOOK_SECRET` definida, a rota FALHA FECHADO em
+ *     produção (500 — nunca aceita eventos sem verificar). Em dev local,
+ *     aceita sem verificar e registra aviso (somente dev — nunca deixe
+ *     assim em produção). O segredo antigo pode ser passado em
+ *     `PLUGGY_WEBHOOK_SECRET_OLD` durante rotação.
  *
  * Payload (https://mcp.pluggy.ai/en/docs/developer-tools/webhooks-ref):
  * `{ event, eventId, itemId, clientId, triggeredBy, clientUserId, error? }`
@@ -103,6 +105,17 @@ export async function POST(req: NextRequest) {
       console.warn('[pluggy-webhook] assinatura inválida — rejeitado.');
       return NextResponse.json({ error: 'Assinatura do webhook inválida.' }, { status: 401 });
     }
+  } else if (process.env.NODE_ENV === 'production') {
+    // FAIL-CLOSED (P0 — auditoria 2026-12-09, achado A1): sem segredo não
+    // há como verificar a assinatura; aceitar seria permitir que qualquer
+    // um postasse eventos falsos (ex.: item/deleted apaga uma conexão).
+    console.error(
+      '[pluggy-webhook] PLUGGY_WEBHOOK_SECRET não definida em produção — recusando evento.',
+    );
+    return NextResponse.json(
+      { error: 'Webhook não configurado.' },
+      { status: 500 },
+    );
   } else {
     console.warn(
       '[pluggy-webhook] PLUGGY_WEBHOOK_SECRET não definida — aceitando sem verificação (somente dev).',

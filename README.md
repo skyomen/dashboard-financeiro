@@ -152,15 +152,20 @@ Tudo que o usuário gasta num mês, ele paga no mês seguinte. O mês do dashboa
 ## Segurança
 
 - [x] Login por senha única; comparação por hash SHA-256 com `timingSafeEqual`.
+- [x] Rate limiting no login (P0 — auditoria 2026-12-09): 5 falhas por IP em 15 minutos → 429 com `Retry-After` (`src/lib/auth/rate-limit.ts`). Com `UPSTASH_REDIS_REST_URL`/`UPSTASH_REDIS_REST_TOKEN` o limite é durável (Redis); sem eles, usa memória local (paliativo em serverless).
 - [x] Sessão em cookie `httpOnly` + `Secure` (produção) + `SameSite=Lax`, assinado com HMAC-SHA256 e `SESSION_SECRET`.
-- [x] `middleware.ts` protege todas as rotas, exceto `/login` e `/api/auth/*`.
+- [x] `middleware.ts` protege todas as rotas, exceto `/login`, `/api/auth/*` e `/api/pluggy/webhook` (o webhook se autentica pela assinatura HMAC, não por cookie).
+- [x] Webhook da Pluggy com verificação de assinatura (`X-Pluggy-Signature`, anti-replay de 5 min) e **fail-closed em produção**: sem `PLUGGY_WEBHOOK_SECRET` definida, a rota responde 500 e não aceita nenhum evento.
 - [x] Headers em `next.config.mjs`: CSP, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy`, `Permissions-Policy`.
 - [x] `robots: noindex` (o painel não deve aparecer em buscadores).
 - [x] `.gitignore` cobre todos os `.env*`; `.env.example` só tem nomes, nunca valores.
 - [x] Nenhum segredo no código. Sem `DATABASE_URL`, nenhum dado real — só dados fictícios no mock (`FINANCE_PROVIDER=mock`).
 - [x] Banco de dados ligado: `PrismaFinanceRepository` implementa `FinanceRepository` (ver `src/lib/db/prisma.ts`); `getRepository()` usa o Prisma quando `DATABASE_URL` está definida. O provedor padrão é o de banco (`FINANCE_PROVIDER=db`).
+- [x] Role de menor privilégio para o runtime (P0 — auditoria 2026-12-09): `supabase/least-privilege-role.sql` cria o role `dashboard_app` com só SELECT/INSERT/UPDATE/DELETE nas 17 tabelas (sem DDL). A `DATABASE_URL` de runtime deve usar esse role; a string do `postgres` fica SÓ para migrations.
+- [ ] **Antes de usar com dados reais:** use uma passphrase longa (6+ palavras) como senha de login; ative a **Proteção de Deploy da Vercel** (segundo portão além do login) e o **2FA** nas contas Supabase, GitHub, Vercel e Pluggy; revise quem tem acesso ao projeto Supabase e ao Vercel.
 - [ ] **Antes de divulgar o link:** confirme que `APP_PASSWORD_HASH` e `SESSION_SECRET` estão definidos na Vercel (sem eles, ninguém entra — mas confira).
-- [ ] Quando o webhook for ligado, confirme o header de assinatura na doc atual da Pluggy e defina `PLUGGY_WEBHOOK_SECRET` (ver TODO em `src/app/api/pluggy/webhook/route.ts`).
+- [ ] Cadastre o webhook no painel da Pluggy apontando para `https://<seu-domínio>/api/pluggy/webhook` e defina o mesmo `PLUGGY_WEBHOOK_SECRET` no `.env.local` e na Vercel (ver `src/app/api/pluggy/webhook/route.ts`).
+- [ ] Crie o role `dashboard_app` com `supabase/least-privilege-role.sql` (SQL Editor, como `postgres`) e troque a `DATABASE_URL` de runtime para ele.
 
 ---
 

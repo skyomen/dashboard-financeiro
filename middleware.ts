@@ -24,5 +24,9 @@ export async function middleware(req: NextRequest) {
 }
 
 export const config = {
-  matcher: ['/((?!login|api/auth|_next/static|_next/image|favicon.ico).*)'],
+  // O webhook da Pluggy é chamado pelo servidor da Pluggy (sem cookie de
+  // sessão) e se autentica pela assinatura HMAC — por isso fica FORA do
+  // middleware. A verificação da assinatura acontece na própria rota
+  // (fail-closed em produção quando o segredo não está definido).
+  matcher: ['/((?!login|api/auth|api/pluggy/webhook|_next/static|_next/image|favicon.ico).*)'],
 };
