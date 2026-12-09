@@ -5,6 +5,7 @@
 //   3. Implemente src/lib/db/prisma.ts com o PrismaClient cumprindo a
 //      interface FinanceRepository (src/lib/db/repository.ts).
 // Até lá, o app usa o provedor mock + repositório em memória.
+// Modelo de dados completo: docs/data-model.md
 
 generator client {
   provider = "prisma-client-js"
@@ -16,14 +17,25 @@ datasource db {
 }
 
 model User {
-  id         String      @id @default(cuid())
-  email      String      @unique
-  createdAt  DateTime    @default(now())
-  cards      Card[]
-  categories Category[]
-  fixedBills FixedBill[]
-  revenues   Revenue[]
-  pluggyItems PluggyItem[]
+  id                    String                 @id @default(cuid())
+  email                 String                 @unique
+  createdAt             DateTime               @default(now())
+  cards                 Card[]
+  categories            Category[]
+  transactions          Transaction[]
+  installments          Installment[]
+  fixedBills            FixedBill[]
+  revenues              Revenue[]
+  pluggyItems           PluggyItem[]
+  recurrenceRules       RecurrenceRule[]
+  txFlags               TxFlag[]
+  txOverrides           TxOverride[]
+  categoryGoals         CategoryGoal[]
+  physicalAssets        PhysicalAsset[]
+  accounts              Account[]
+  fixedBillPayments     FixedBillPayment[]
+  deletedFixedBills     DeletedFixedBill[]
+  suggestionResolutions SuggestionResolution[]
 
   @@map("users")
 }
@@ -42,6 +54,7 @@ model Card {
   recurringCost Decimal       @db.Decimal(12, 2)
   transactions  Transaction[]
   installments  Installment[]
+  fixedBills    FixedBill[]
 
   @@map("cards")
 }
@@ -58,56 +71,93 @@ model Category {
 }
 
 model Transaction {
-  id                 String   @id @default(cuid())
-  userId             String
-  cardId             String?
-  card               Card?    @relation(fields: [cardId], references: [id], onDelete: SetNull)
-  pluggyId           String?  @unique // id da transação na Pluggy (evita duplicar no sync)
-  description        String
-  category           String
-  amount             Decimal  @db.Decimal(12, 2)
-  date               DateTime
-  type               String // DEBIT | CREDIT
-  status             String // POSTED | PENDING
-  installmentNumber  Int?
-  totalInstallments  Int?
-  billForecast       String? // 'YYYY-MM' da fatura prevista
-  paymentType        String? // SINGLE | INSTALLMENT
-  createdAt          DateTime @default(now())
-  updatedAt          DateTime @updatedAt
+  id                String   @id @default(cuid())
+  userId            String
+  user              User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  cardId            String?
+  card              Card?    @relation(fields: [cardId], references: [id], onDelete: SetNull)
+  pluggyId          String?  @unique // id da transação na Pluggy (evita duplicar no sync)
+  description       String
+  category          String
+  amount            Decimal  @db.Decimal(12, 2)
+  date              DateTime
+  type              String // DEBIT | CREDIT
+  status            String // POSTED | PENDING
+  installmentNumber Int?
+  totalInstallments Int?
+  billForecast      String? // 'YYYY-MM' da fatura prevista
+  paymentType       String? // SINGLE | INSTALLMENT
+  // Canal da movimentação: 'cartao' | 'pix' | 'boleto' | 'debito'
+  channel           String?
+  // Rótulo da origem quando não é cartão (ex.: 'Conta corrente')
+  accountLabel      String?
+  // true quando a cobrança se repete (assinatura, plano, mensalidade)
+  isRecurring       Boolean  @default(false)
+  // true quando é uma obrigação com valor e vencimento (aluguel, TIM)
+  isFixed           Boolean  @default(false)
+  // Como a classificação chegou aqui: 'auto' | 'manual' | 'learned'
+  recurrenceSource  String?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
 
   @@index([userId, date])
   @@map("transactions")
 }
 
 model Installment {
-  id             String   @id @default(cuid())
-  userId         String
-  cardId         String
-  card           Card     @relation(fields: [cardId], references: [id], onDelete: Cascade)
-  name           String
-  total          Int
-  monthlyAmount  Decimal  @db.Decimal(12, 2)
-  startMonth     String // 'YYYY-MM' da primeira parcela
-  endMonth       String // 'YYYY-MM' da última parcela
-  createdAt      DateTime @default(now())
-  updatedAt      DateTime @updatedAt
+  id            String   @id @default(cuid())
+  userId        String
+  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  cardId        String
+  card          Card     @relation(fields: [cardId], references: [id], onDelete: Cascade)
+  pluggyId      String?  @unique // id da transação/parcela na Pluggy (evita duplicar no sync)
+  name          String
+  total         Int
+  monthlyAmount Decimal  @db.Decimal(12, 2)
+  startMonth    String // 'YYYY-MM' da primeira parcela
+  endMonth      String // 'YYYY-MM' da última parcela
+  chargeDay     Int // dia do mês em que a parcela é cobrada no cartão
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
 
   @@map("installments")
 }
 
 model FixedBill {
-  id        String   @id @default(cuid())
-  userId    String
-  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  name      String // ex.: Aluguel
-  detail    String?
-  day       Int // dia do vencimento no mês
-  amount    Decimal  @db.Decimal(12, 2)
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  id            String             @id @default(cuid())
+  userId        String
+  user          User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  cardId        String?
+  card          Card?              @relation(fields: [cardId], references: [id], onDelete: SetNull)
+  name          String // ex.: Aluguel
+  detail        String?
+  day           Int // dia do vencimento no mês
+  amount        Decimal            @db.Decimal(12, 2)
+  // Forma de pagamento: 'cartao' | 'pix' | 'boleto' | 'debito'
+  paymentMethod String             @default("pix")
+  // true quando é uma obrigação com valor e vencimento (aluguel, TIM)
+  isFixed       Boolean            @default(true)
+  // true quando a cobrança se repete todo mês (assinatura, plano)
+  isRecurring   Boolean            @default(false)
+  payments      FixedBillPayment[]
+  createdAt     DateTime           @default(now())
+  updatedAt     DateTime           @updatedAt
 
   @@map("fixed_bills")
+}
+
+// Pagamento de uma conta fixa num mês: marca a fixa como paga em 'YYYY-MM'.
+model FixedBillPayment {
+  id          String    @id @default(cuid())
+  userId      String
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  fixedBillId String
+  fixedBill   FixedBill @relation(fields: [fixedBillId], references: [id], onDelete: Cascade)
+  month       String // 'YYYY-MM'
+  paidAt      DateTime  @default(now())
+
+  @@unique([fixedBillId, month])
+  @@map("fixed_bill_payments")
 }
 
 model Revenue {
@@ -125,15 +175,153 @@ model Revenue {
 }
 
 model PluggyItem {
-  id            String   @id @default(cuid())
+  id            String    @id @default(cuid())
   userId        String
-  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  itemId        String   @unique // id da conexão na Pluggy
+  user          User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  itemId        String    @unique // id da conexão na Pluggy
+  connectorId   String? // id do conector (banco) na Pluggy
   connectorName String?
-  status        String   @default("ACTIVE")
+  status        String    @default("ACTIVE")
   lastSyncAt    DateTime?
-  createdAt     DateTime @default(now())
-  updatedAt     DateTime @updatedAt
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
 
   @@map("pluggy_items")
+}
+
+// Regra aprendida com uma marcação manual: toda movimentação futura com
+// a mesma descrição normalizada herda estes flags sozinha.
+model RecurrenceRule {
+  id             String   @id @default(cuid())
+  userId         String
+  user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  descriptionKey String // descrição normalizada (ver normalizeDescription)
+  isRecurring    Boolean  @default(false)
+  isFixed        Boolean  @default(false)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@unique([userId, descriptionKey])
+  @@map("recurrence_rules")
+}
+
+// Flag manual numa movimentação específica (por id da transação).
+model TxFlag {
+  id          String   @id @default(cuid())
+  userId      String
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  txId        String // id da Transaction (ou do lançamento gerado/sincronizado)
+  isRecurring Boolean?
+  isFixed     Boolean?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@unique([userId, txId])
+  @@map("tx_flags")
+}
+
+// Lançamento editado pelo usuário: a versão editada completa de uma
+// movimentação, indexada pelo id original. O provedor mescla com as
+// movimentações geradas (mock) ou sincronizadas (Pluggy).
+model TxOverride {
+  id                String   @id @default(cuid())
+  userId            String
+  user              User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  txId              String   @unique // id da Transaction original
+  description       String
+  category          String
+  amount            Decimal  @db.Decimal(12, 2)
+  date              DateTime
+  type              String // DEBIT | CREDIT
+  status            String // POSTED | PENDING
+  cardId            String?
+  channel           String? // 'cartao' | 'pix' | 'boleto' | 'debito'
+  accountLabel      String?
+  isRecurring       Boolean  @default(false)
+  isFixed           Boolean  @default(false)
+  installmentNumber Int?
+  totalInstallments Int?
+  billForecast      String? // 'YYYY-MM' da fatura prevista
+  paymentType       String? // SINGLE | INSTALLMENT
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  @@map("tx_overrides")
+}
+
+// Meta de gasto mensal por categoria (segunda view — Visão geral /
+// Gastos por categoria).
+model CategoryGoal {
+  id           String   @id @default(cuid())
+  userId       String
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  category     String // nome da categoria (ex.: 'Alimentação')
+  targetAmount Decimal  @db.Decimal(12, 2)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@unique([userId, category])
+  @@map("category_goals")
+}
+
+// Patrimônio físico (segunda view — Investimentos): imóveis, veículos e
+// outros bens, com valor atual estimado.
+model PhysicalAsset {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name      String // ex.: Apartamento Casa Verde, Honda Civic
+  type      String // 'IMOVEL' | 'VEICULO' | 'OUTRO'
+  value     Decimal  @db.Decimal(12, 2)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("physical_assets")
+}
+
+// Conta bancária / de cartão / de investimento da Pluggy, com saldo real.
+// Cartões de crédito também aparecem aqui como contas; o modelo Card do
+// app (com closeDay/dueDay/limite) é derivado delas + das faturas.
+model Account {
+  id           String   @id @default(cuid())
+  userId       String
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  pluggyId     String?  @unique // id da conta na Pluggy
+  itemId       String? // id da conexão (PluggyItem) de origem
+  type         String // BANK | CREDIT_CARD | INVESTMENT ...
+  subtype      String?
+  name         String
+  balance      Decimal  @default(0) @db.Decimal(12, 2)
+  currencyCode String   @default("BRL")
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@map("accounts")
+}
+
+// Conta fixa do modelo que o usuário excluiu: não volta a aparecer.
+// (O repositório em memória guarda só os ids; no banco, a tabela.)
+model DeletedFixedBill {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  billId    String // id da FixedBill do modelo (ex.: 'aluguel')
+  createdAt DateTime @default(now())
+
+  @@unique([userId, billId])
+  @@map("deleted_fixed_bills")
+}
+
+// Sugestão de recorrência já resolvida pelo usuário (confirmada ou
+// dispensada), para não voltar a aparecer.
+model SuggestionResolution {
+  id           String   @id @default(cuid())
+  userId       String
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  suggestionId String // ex.: 'sug:tim controle|cartao|nubank'
+  action       String // 'confirm' | 'dismiss'
+  createdAt    DateTime @default(now())
+
+  @@unique([userId, suggestionId])
+  @@map("suggestion_resolutions")
 }

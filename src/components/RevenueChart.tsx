@@ -31,17 +31,17 @@ export default function RevenueChart({ history }: { history: HistoryPoint[] }) {
     <div className="h-[260px] w-full">
       <ResponsiveContainer width="100%" height="100%">
         <BarChart data={data} margin={{ top: 8, right: 8, left: -8, bottom: 0 }} barGap={4}>
-          <CartesianGrid stroke="rgba(148,197,255,0.12)" strokeDasharray="3 5" vertical={false} />
-          <XAxis dataKey="label" tick={{ fill: '#93a5bb', fontSize: 12, fontFamily: 'JetBrains Mono, monospace' }} axisLine={false} tickLine={false} />
+          <CartesianGrid stroke="rgba(148,163,184,0.14)" strokeDasharray="3 5" vertical={false} />
+          <XAxis dataKey="label" tick={{ fill: '#8b98b0', fontSize: 12, fontFamily: 'JetBrains Mono, monospace' }} axisLine={false} tickLine={false} />
           <YAxis
-            tick={{ fill: '#5f7189', fontSize: 11, fontFamily: 'JetBrains Mono, monospace' }}
+            tick={{ fill: '#6e7f9c', fontSize: 11, fontFamily: 'JetBrains Mono, monospace' }}
             axisLine={false}
             tickLine={false}
             tickFormatter={(v: number) => `${Math.round(v / 1000)}k`}
           />
-          <Tooltip content={<ChartTooltip />} cursor={{ fill: 'rgba(148,197,255,0.06)' }} />
-          <Bar dataKey="Receita" fill="#2dd4ee" radius={[5, 5, 0, 0]} maxBarSize={26} />
-          <Bar dataKey="Despesa" fill="#fb923c" radius={[5, 5, 0, 0]} maxBarSize={26} />
+          <Tooltip content={<ChartTooltip />} cursor={{ fill: 'rgba(148,163,184,0.08)' }} />
+          <Bar dataKey="Receita" fill="#56b6e8" radius={[5, 5, 0, 0]} maxBarSize={26} />
+          <Bar dataKey="Despesa" fill="#f2a06b" radius={[5, 5, 0, 0]} maxBarSize={26} />
         </BarChart>
       </ResponsiveContainer>
     </div>

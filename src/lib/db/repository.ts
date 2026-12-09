@@ -1,10 +1,10 @@
 /**
  * Camada de persistência — interface do repositório.
  *
- * A próxima IA liga o banco real (Prisma + Postgres/Supabase) implementando
- * esta interface com o Prisma Client, sem mudar nenhuma outra parte do app:
- * basta trocar a implementação devolvida por `getRepository()` em
- * src/lib/db/index.ts (TODO) e rodar as migrations do prisma/schema.prisma.
+ * Duas implementações: `MemoryRepository` (src/lib/db/memory.ts, só dev,
+ * sem persistência) e `PrismaFinanceRepository` (src/lib/db/prisma.ts,
+ * Postgres/Supabase). `getRepository()` em src/lib/db/memory.ts devolve o
+ * Prisma quando `DATABASE_URL` está definida, senão o em memória.
  */
 import type { Card, FixedBill, Installment, Transaction } from '@/lib/types';
 
@@ -14,8 +14,87 @@ export interface PluggyItemRecord {
   itemId: string; // id da conexão na Pluggy
   connectorName?: string;
   status: string; // ACTIVE | LOGIN_ERROR | OUTDATED ...
+  /** Última sincronização bem-sucedida do item (atualizada a cada sync). */
+  lastSyncAt?: Date;
   createdAt: Date;
   updatedAt: Date;
+}
+
+/** Conta bancária / de cartão / de investimento da Pluggy, com saldo real. */
+export interface AccountRecord {
+  id: string;
+  userId: string;
+  pluggyId: string;
+  itemId?: string;
+  type: string; // BANK | CREDIT_CARD | INVESTMENT ...
+  subtype?: string;
+  name: string;
+  balance: number;
+  currencyCode: string;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+/** Uma fonte de receita de um mês ('YYYY-MM'). */
+export interface RevenueRecord {
+  id: string;
+  userId: string;
+  month: string;
+  amount: number;
+  source?: string;
+}
+
+/** Categoria de gasto com a cor usada nos gráficos. */
+export interface CategoryRecord {
+  id: string;
+  userId: string;
+  name: string;
+  color: string;
+}
+
+/**
+ * Parcela em aberto num mês: `current` (1-based) e `remainingAmount`
+ * derivam de `startMonth`/`total`/`monthlyAmount` no mês pedido.
+ * Usado por MemoryRepository e PrismaFinanceRepository para devolver a
+ * mesma visão que o provedor mock calcula a partir das definições.
+ */
+export function installmentInMonth(
+  def: {
+    id: string;
+    name: string;
+    cardId: string;
+    cardName: string;
+    total: number;
+    monthlyAmount: number;
+    startMonth: string;
+    endMonth: string;
+    chargeDay: number;
+  },
+  month: string,
+): Installment | null {
+  const [ya, ma] = month.split('-').map(Number);
+  const [yb, mb] = def.startMonth.split('-').map(Number);
+  const elapsed = (ya - yb) * 12 + (ma - mb);
+  if (elapsed < 0 || elapsed >= def.total) return null; // fora do período
+  const current = elapsed + 1;
+  const remainingAmount = Math.round((def.total - current) * def.monthlyAmount * 100) / 100;
+  return { ...def, current, remainingAmount };
+}
+
+/** Regra aprendida com uma marcação manual: toda movimentação futura com
+ * a mesma descrição normalizada herda estes flags sozinha. */
+export interface RecurrenceRule {
+  /** Chave = descrição normalizada (ver normalizeDescription). */
+  descriptionKey: string;
+  isRecurring: boolean;
+  isFixed: boolean;
+}
+
+/** Flag manual numa movimentação específica (por id da transação). */
+export interface TxFlag {
+  txId: string;
+  isRecurring?: boolean;
+  isFixed?: boolean;
 }
 
 export interface FinanceRepository {
@@ -24,15 +103,57 @@ export interface FinanceRepository {
   upsertCard(userId: string, card: Card): Promise<Card>;
   // Transações
   listTransactions(userId: string, month: string): Promise<Transaction[]>;
+  /** Uma transação pelo id, em qualquer mês — para edição/flag sem
+   * depender do formato do id (ids da Pluggy não carregam o mês). */
+  getTransactionById(userId: string, id: string): Promise<Transaction | null>;
   upsertTransactions(userId: string, txs: Transaction[]): Promise<number>;
+  /** Lançamentos editados pelo usuário: a versão editada completa de uma
+   * movimentação, indexada pelo id original. O provedor mescla com as
+   * movimentações geradas (mock) ou sincronizadas (Pluggy). */
+  listTxOverrides(userId: string): Promise<Transaction[]>;
+  saveTxOverride(userId: string, tx: Transaction): Promise<Transaction>;
   // Parcelas
   listInstallments(userId: string, month: string): Promise<Installment[]>;
   upsertInstallment(userId: string, inst: Installment): Promise<Installment>;
   // Contas fixas
   listFixedBills(userId: string, month: string): Promise<FixedBill[]>;
   upsertFixedBill(userId: string, bill: FixedBill): Promise<FixedBill>;
+  /** Remove uma conta fixa manual (edição/criação do usuário). Contas do
+   * modelo só podem ser "excluídas" via markFixedBillDeleted. */
+  deleteFixedBill(userId: string, id: string): Promise<void>;
+  /** Ids de contas do modelo que o usuário excluiu (não voltam a aparecer). */
+  listDeletedFixedBillIds(userId: string): Promise<string[]>;
+  markFixedBillDeleted(userId: string, id: string): Promise<void>;
+  /** Contas criadas/editadas pelo usuário (inclui as geradas ao confirmar
+   * uma sugestão de recorrência). O provedor mescla com as do modelo. */
+  listFixedBillOverrides(userId: string): Promise<FixedBill[]>;
+  // Recorrência: regras aprendidas e flags manuais
+  listRecurrenceRules(userId: string): Promise<RecurrenceRule[]>;
+  saveRecurrenceRule(userId: string, rule: RecurrenceRule): Promise<RecurrenceRule>;
+  listTxFlags(userId: string): Promise<TxFlag[]>;
+  saveTxFlag(userId: string, flag: TxFlag): Promise<TxFlag>;
+  // Sugestões de recorrência já resolvidas pelo usuário
+  listDismissedSuggestions(userId: string): Promise<string[]>;
+  dismissSuggestion(userId: string, id: string): Promise<void>;
+  listConfirmedSuggestions(userId: string): Promise<string[]>;
+  confirmSuggestion(userId: string, id: string): Promise<void>;
   // Conexões Pluggy
   listPluggyItems(userId: string): Promise<PluggyItemRecord[]>;
   savePluggyItem(item: Omit<PluggyItemRecord, 'createdAt' | 'updatedAt'>): Promise<PluggyItemRecord>;
   deletePluggyItem(id: string): Promise<void>;
+  // Contas bancárias / de investimento (saldos reais da Pluggy)
+  listAccounts(userId: string): Promise<AccountRecord[]>;
+  upsertAccount(
+    userId: string,
+    account: Omit<AccountRecord, 'id' | 'createdAt' | 'updatedAt'>,
+  ): Promise<AccountRecord>;
+  // Receita mensal (soma das fontes do mês; 0 quando não há nenhuma)
+  getRevenue(userId: string, month: string): Promise<number>;
+  upsertRevenue(userId: string, month: string, amount: number, source?: string): Promise<RevenueRecord>;
+  // Categorias (paleta por nome; a transação guarda a categoria como texto)
+  listCategories(userId: string): Promise<CategoryRecord[]>;
+  upsertCategory(userId: string, name: string, color: string): Promise<CategoryRecord>;
+  // Pagamento de contas fixas no mês (a fixa marcada como paga)
+  listPaidFixedBills(userId: string, month: string): Promise<string[]>;
+  markFixedBillPaid(userId: string, billId: string, month: string): Promise<void>;
 }

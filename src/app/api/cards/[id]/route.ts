@@ -1,0 +1,26 @@
+import { NextRequest, NextResponse } from 'next/server';
+import { getFinanceProvider } from '@/lib/data';
+
+/**
+ * PATCH /api/cards/[id] — edita o ciclo do cartão: dia de fechamento
+ * (closeDay) e/ou dia de vencimento (dueDay), de 1 a 31. A mudança vale
+ * para as próximas faturas (o ciclo é recalculado a partir dos novos dias)
+ * e persiste no repositório em memória.
+ */
+export async function PATCH(req: NextRequest, { params }: { params: { id: string } }) {
+  try {
+    const body = (await req.json()) as Record<string, unknown>;
+    const patch: Partial<{ closeDay: number; dueDay: number }> = {};
+    if (typeof body.closeDay === 'number') patch.closeDay = body.closeDay;
+    if (typeof body.dueDay === 'number') patch.dueDay = body.dueDay;
+    if (Object.keys(patch).length === 0) {
+      return NextResponse.json({ error: 'Nada para alterar (closeDay e/ou dueDay).' }, { status: 400 });
+    }
+    const card = await getFinanceProvider().updateCard(params.id, patch);
+    return NextResponse.json({ card });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Erro ao editar cartão.';
+    const status = message.includes('não encontrado') ? 404 : 400;
+    return NextResponse.json({ error: message }, { status });
+  }
+}

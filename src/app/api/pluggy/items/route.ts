@@ -1,0 +1,51 @@
+import { NextRequest, NextResponse } from 'next/server';
+import { getRepository } from '@/lib/db/memory';
+
+/**
+ * GET /api/pluggy/items — conexões Pluggy já salvas (itemIds).
+ *
+ * App de usuário único: userId fixo 'default' até existir login multiusuário.
+ * Devolve os itens salvos pelo widget Pluggy Connect (POST abaixo, no
+ * onSuccess) ou pelo webhook `item/created`; o contador da página de
+ * Cartões reflete o uso real a partir daqui.
+ */
+export const dynamic = 'force-dynamic';
+
+export async function GET() {
+  const items = await getRepository().listPluggyItems('default');
+  return NextResponse.json({ items });
+}
+
+/**
+ * POST /api/pluggy/items { itemId, connectorName?, connectorId?, status? }
+ * Salva a conexão criada pelo widget Pluggy Connect (onSuccess devolve o
+ * itemId). O `id` do registro é o próprio itemId, então conectar o mesmo
+ * item duas vezes atualiza em vez de duplicar. Não dispara o sync aqui:
+ * quem chama (o widget, no onSuccess) chama POST /api/pluggy/sync em
+ * seguida, para o usuário ver o progresso/erro do sync na tela.
+ */
+export async function POST(req: NextRequest) {
+  const body = (await req.json().catch(() => null)) as {
+    itemId?: string;
+    connectorName?: string;
+    connectorId?: number;
+    status?: string;
+  } | null;
+  const itemId = typeof body?.itemId === 'string' ? body.itemId.trim() : '';
+  if (!itemId) {
+    return NextResponse.json({ error: 'Parâmetro itemId é obrigatório.' }, { status: 400 });
+  }
+  try {
+    const item = await getRepository().savePluggyItem({
+      id: itemId,
+      userId: 'default',
+      itemId,
+      connectorName: body?.connectorName,
+      status: body?.status ?? 'ACTIVE',
+    });
+    return NextResponse.json({ item }, { status: 201 });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Falha ao salvar a conexão.';
+    return NextResponse.json({ error: message }, { status: 500 });
+  }
+}

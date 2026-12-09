@@ -6,6 +6,16 @@
 
 export type MonthKey = string; // 'YYYY-MM', ex.: '2026-12'
 
+/** Forma de pagamento de uma conta ou movimentação. */
+export type PaymentMethod = 'cartao' | 'pix' | 'boleto' | 'debito';
+
+export const PAYMENT_METHOD_LABELS: Record<PaymentMethod, string> = {
+  cartao: 'Cartão',
+  pix: 'Pix',
+  boleto: 'Boleto',
+  debito: 'Débito',
+};
+
 export interface Card {
   id: string;
   name: string;
@@ -22,10 +32,22 @@ export interface Card {
 
 export interface CardInvoice {
   cardId: string;
-  /** Total da fatura do mês selecionado. */
+  /** Total da fatura do mês selecionado: soma dos gastos do ciclo que fecha
+   * nele (movimentações por data + parcelas que caem no ciclo). */
   invoiceTotal: number;
   /** % do limite comprometido pela fatura. */
   limitUsedPct: number;
+  /** Ciclo da fatura ('YYYY-MM-DD'): do dia seguinte ao fechamento anterior
+   * até o dia de fechamento deste mês. */
+  cycleStart: string;
+  cycleEnd: string;
+  /** Data de vencimento desta fatura (pode cair no mês seguinte quando
+   * dueDay <= closeDay). */
+  dueDate: string;
+  /** 'YYYY-MM' do vencimento. */
+  dueMonth: MonthKey;
+  /** true quando o vencimento cai no mês selecionado. */
+  dueInSelectedMonth: boolean;
 }
 
 export interface CategorySpend {
@@ -53,6 +75,17 @@ export interface Transaction {
   /** 'YYYY-MM' da fatura prevista (Pluggy: billForecastDate). */
   billForecast?: MonthKey;
   paymentType?: 'SINGLE' | 'INSTALLMENT';
+  /** Canal da movimentação (cartão, Pix, boleto ou débito). */
+  channel?: PaymentMethod;
+  /** Rótulo da origem quando não é cartão (ex.: 'Conta corrente'). */
+  accountLabel?: string;
+  /** true quando a cobrança se repete (assinatura, plano, mensalidade). */
+  isRecurring?: boolean;
+  /** true quando é uma obrigação com valor e vencimento (aluguel, TIM). */
+  isFixed?: boolean;
+  /** Como a classificação chegou aqui: detectada por padrão, marcada pelo
+   * usuário, ou herdada de uma regra aprendida com uma marcação anterior. */
+  recurrenceSource?: 'auto' | 'manual' | 'learned';
 }
 
 export interface Installment {
@@ -68,6 +101,9 @@ export interface Installment {
   /** 'YYYY-MM' da primeira e da última parcela. */
   startMonth: MonthKey;
   endMonth: MonthKey;
+  /** Dia do mês em que a parcela é cobrada no cartão — define em qual
+   * ciclo (fatura) o valor mensal cai. */
+  chargeDay: number;
 }
 
 export interface FixedBill {
@@ -77,6 +113,41 @@ export interface FixedBill {
   day: number;
   amount: number;
   paid?: boolean;
+  /** Forma de pagamento: cartão, Pix, boleto ou débito automático. */
+  paymentMethod: PaymentMethod;
+  /** Cartão usado quando paymentMethod é 'cartao'. */
+  cardId?: string;
+  /** true quando é uma obrigação com valor e vencimento (aluguel, TIM). */
+  isFixed: boolean;
+  /** true quando a cobrança se repete todo mês (assinatura, plano). */
+  isRecurring: boolean;
+  /** De onde veio o registro: do modelo, criado pelo usuário, ou gerado ao
+   * confirmar uma sugestão de recorrência. */
+  source?: 'mock' | 'manual' | 'suggestion';
+}
+
+/**
+ * Sugestão de recorrência gerada pela detecção de padrão: uma cobrança com
+ * a mesma descrição (e valor parecido) que aparece todo mês. O usuário
+ * confirma (como fixa e recorrente, ou só como recorrente) ou dispensa.
+ */
+export interface RecurrenceSuggestion {
+  /** Id estável: `sug:<descrição normalizada>|<canal>|<cartão>`. */
+  id: string;
+  description: string;
+  category: string;
+  channel: PaymentMethod;
+  cardId?: string;
+  /** Valor típico (mediana dos últimos meses). */
+  amount: number;
+  /** Em quantos meses distintos a cobrança apareceu. */
+  occurrences: number;
+  /** Meses em que apareceu ('YYYY-MM'). */
+  months: MonthKey[];
+  /** 0..1 — cresce com nº de ocorrências e estabilidade do valor. */
+  confidence: number;
+  /** true quando o valor é praticamente igual todo mês (cara de conta fixa). */
+  amountStable: boolean;
 }
 
 export interface HistoryPoint {
@@ -92,7 +163,11 @@ export interface MonthSummary {
   revenue: number;
   revenueDelta: string;
   revenueDeltaUp: boolean;
+  /** Soma das faturas que VENCEM no mês selecionado (não as do ciclo que
+   * fecha nele — ex.: a fatura de dezembro do Nubank vence em janeiro). */
   totalCards: number;
+  /** Contas fixas com vencimento no mês, fora do cartão (as pagas no cartão
+   * já estão dentro da fatura e não somam aqui, para não contar duas vezes). */
   totalFixed: number;
   totalToPay: number;
   projectedBalance: number;
@@ -104,14 +179,62 @@ export interface MonthSummary {
   categories: CategorySpend[];
   cards: CardInvoice[];
   history: HistoryPoint[];
+  /** Dia do mês em que a receita é recebida (dia 5 no modelo). */
+  incomeDay: number;
+  /** Linha do tempo do mês: receita e depois os vencimentos em ordem. */
+  timeline: MonthTimelineEvent[];
+  /** Vencimentos próximos agrupados no mesmo período de pagamento. */
+  paymentPeriods: PaymentPeriod[];
+  /** true quando a receita do mês cobre tudo que vence nele. */
+  timelineCovers: boolean;
+  /** Quanto falta quando não cobre (0 quando cobre). */
+  timelineShortfall: number;
+}
+
+/** Um evento da linha do tempo do mês: a receita ou um vencimento. */
+export interface MonthTimelineEvent {
+  id: string;
+  day: number;
+  /** ISO 'YYYY-MM-DD'. */
+  date: string;
+  kind: 'income' | 'invoice' | 'bill';
+  label: string;
+  detail?: string;
+  /** Valor com sinal: positivo para receita, negativo para vencimento. */
+  amount: number;
+  /** Saldo acumulado do mês depois deste evento. */
+  balanceAfter: number;
+  cardId?: string;
+}
+
+/** Vencimentos próximos (até 3 dias de distância) no mesmo período. */
+export interface PaymentPeriod {
+  id: string;
+  /** ex.: "5 a 10 de janeiro". */
+  label: string;
+  startDay: number;
+  endDay: number;
+  /** Total a pagar no período. */
+  totalDue: number;
+  /** Saldo do mês depois do último vencimento do período. */
+  balanceAfter: number;
+  /** true quando o saldo depois do período ainda é >= 0. */
+  covered: boolean;
 }
 
 export interface ProjectionMonth {
   month: MonthKey;
   label: string;
-  /** Tudo já comprometido: parcelas + recorrentes + contas fixas + anuais. */
+  /** Tudo já comprometido: parcelas + recorrentes + contas fixas + anuais.
+   * É o valor PLANEJADO (previsto) do mês. */
   committed: number;
+  /** Valor REALIZADO no mês. Só existe para meses passados (antes do mês de
+   * referência); o mês de referência e os meses futuros têm `null`, porque
+   * ainda não aconteceram. */
+  actual: number | null;
   expectedRevenue: number;
+  /** Saldo previsto do mês: receita estimada − valor planejado. */
+  projectedBalance: number;
   /** true quando committed > expectedRevenue (o mês já começa negativo). */
   startsNegative: boolean;
 }

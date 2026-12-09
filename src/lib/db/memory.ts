@@ -1,23 +1,43 @@
 /**
  * Implementação em memória do repositório — só para desenvolvimento e para o
- * provedor mock. NÃO persiste nada entre restarts. A implementação real com
- * Prisma vai em src/lib/db/prisma.ts (TODO da próxima IA).
+ * provedor mock. NÃO persiste nada entre restarts.
+ *
+ * `getRepository()` devolve o `PrismaFinanceRepository` (src/lib/db/prisma.ts)
+ * quando `DATABASE_URL` está definida, senão este em memória. O repositório
+ * em memória começa VAZIO: nenhum dado fictício é semeado aqui — o provedor
+ * mock (`src/lib/data/mock.ts`) tem as próprias constantes e mescla as
+ * edições salvas aqui por cima delas.
  */
-import type { FinanceRepository, PluggyItemRecord } from '@/lib/db/repository';
+import type {
+  AccountRecord,
+  CategoryRecord,
+  FinanceRepository,
+  PluggyItemRecord,
+  RecurrenceRule,
+  RevenueRecord,
+  TxFlag,
+} from '@/lib/db/repository';
+import { installmentInMonth } from '@/lib/db/repository';
 import type { Card, FixedBill, Installment, Transaction } from '@/lib/types';
-import { MOCK_CARDS } from '@/lib/data/mock';
+import { PrismaFinanceRepository } from '@/lib/db/prisma';
 
 export class MemoryRepository implements FinanceRepository {
   private cards = new Map<string, Card>();
   private transactions = new Map<string, Transaction>();
+  private txOverrides = new Map<string, Transaction>();
   private installments = new Map<string, Installment>();
   private fixedBills = new Map<string, FixedBill>();
   private pluggyItems = new Map<string, PluggyItemRecord>();
-
-  constructor() {
-    // Semente fictícia — os mesmos cartões do provedor mock.
-    for (const c of MOCK_CARDS) this.cards.set(c.id, c);
-  }
+  private accounts = new Map<string, AccountRecord>();
+  private revenues: RevenueRecord[] = [];
+  private categories = new Map<string, CategoryRecord>();
+  private paidFixedBills = new Set<string>(); // `${billId}|${month}`
+  // ── Modelo de contas fixas e recorrentes (camadas 1–3) ──
+  private deletedFixedBillIds = new Set<string>();
+  private recurrenceRules = new Map<string, RecurrenceRule>();
+  private txFlags = new Map<string, TxFlag>();
+  private dismissedSuggestions = new Set<string>();
+  private confirmedSuggestions = new Set<string>();
 
   async listCards(_userId: string): Promise<Card[]> {
     return [...this.cards.values()];
@@ -30,25 +50,86 @@ export class MemoryRepository implements FinanceRepository {
   async listTransactions(_userId: string, month: string): Promise<Transaction[]> {
     return [...this.transactions.values()].filter((t) => t.date.startsWith(month));
   }
+  async getTransactionById(_userId: string, id: string): Promise<Transaction | null> {
+    return this.transactions.get(id) ?? null;
+  }
   async upsertTransactions(_userId: string, txs: Transaction[]): Promise<number> {
     for (const t of txs) this.transactions.set(t.id, t);
     return txs.length;
   }
+  async listTxOverrides(_userId: string): Promise<Transaction[]> {
+    return [...this.txOverrides.values()];
+  }
+  async saveTxOverride(_userId: string, tx: Transaction): Promise<Transaction> {
+    this.txOverrides.set(tx.id, { ...tx });
+    return tx;
+  }
 
-  async listInstallments(_userId: string, _month: string): Promise<Installment[]> {
-    return [...this.installments.values()];
+  async listInstallments(_userId: string, month: string): Promise<Installment[]> {
+    const out: Installment[] = [];
+    for (const inst of this.installments.values()) {
+      const view = installmentInMonth(inst, month);
+      if (view) out.push(view);
+    }
+    return out;
   }
   async upsertInstallment(_userId: string, inst: Installment): Promise<Installment> {
     this.installments.set(inst.id, inst);
     return inst;
   }
 
-  async listFixedBills(_userId: string, _month: string): Promise<FixedBill[]> {
-    return [...this.fixedBills.values()];
+  async listFixedBills(_userId: string, month: string): Promise<FixedBill[]> {
+    return [...this.fixedBills.values()].map((b) => ({
+      ...b,
+      paid: this.paidFixedBills.has(`${b.id}|${month}`),
+    }));
   }
   async upsertFixedBill(_userId: string, bill: FixedBill): Promise<FixedBill> {
     this.fixedBills.set(bill.id, bill);
     return bill;
+  }
+  async deleteFixedBill(_userId: string, id: string): Promise<void> {
+    this.fixedBills.delete(id);
+  }
+  async listDeletedFixedBillIds(_userId: string): Promise<string[]> {
+    return [...this.deletedFixedBillIds];
+  }
+  async markFixedBillDeleted(_userId: string, id: string): Promise<void> {
+    this.deletedFixedBillIds.add(id);
+    this.fixedBills.delete(id);
+  }
+  async listFixedBillOverrides(_userId: string): Promise<FixedBill[]> {
+    return [...this.fixedBills.values()];
+  }
+
+  // ── Recorrência: regras aprendidas, flags e sugestões resolvidas ──
+  async listRecurrenceRules(_userId: string): Promise<RecurrenceRule[]> {
+    return [...this.recurrenceRules.values()];
+  }
+  async saveRecurrenceRule(_userId: string, rule: RecurrenceRule): Promise<RecurrenceRule> {
+    this.recurrenceRules.set(rule.descriptionKey, rule);
+    return rule;
+  }
+  async listTxFlags(_userId: string): Promise<TxFlag[]> {
+    return [...this.txFlags.values()];
+  }
+  async saveTxFlag(_userId: string, flag: TxFlag): Promise<TxFlag> {
+    const prev = this.txFlags.get(flag.txId) ?? { txId: flag.txId };
+    const merged: TxFlag = { ...prev, ...flag, txId: flag.txId };
+    this.txFlags.set(flag.txId, merged);
+    return merged;
+  }
+  async listDismissedSuggestions(_userId: string): Promise<string[]> {
+    return [...this.dismissedSuggestions];
+  }
+  async dismissSuggestion(_userId: string, id: string): Promise<void> {
+    this.dismissedSuggestions.add(id);
+  }
+  async listConfirmedSuggestions(_userId: string): Promise<string[]> {
+    return [...this.confirmedSuggestions];
+  }
+  async confirmSuggestion(_userId: string, id: string): Promise<void> {
+    this.confirmedSuggestions.add(id);
   }
 
   async listPluggyItems(userId: string): Promise<PluggyItemRecord[]> {
@@ -56,18 +137,115 @@ export class MemoryRepository implements FinanceRepository {
   }
   async savePluggyItem(item: Omit<PluggyItemRecord, 'createdAt' | 'updatedAt'>): Promise<PluggyItemRecord> {
     const now = new Date();
-    const rec: PluggyItemRecord = { ...item, createdAt: now, updatedAt: now };
+    // Atualização (ex.: sync atualizando lastSyncAt) não pode resetar a data
+    // da conexão: preserva o createdAt original quando o registro já existe.
+    const prev = this.pluggyItems.get(item.id);
+    const rec: PluggyItemRecord = { ...item, createdAt: prev?.createdAt ?? now, updatedAt: now };
     this.pluggyItems.set(item.id, rec);
     return rec;
   }
   async deletePluggyItem(id: string): Promise<void> {
     this.pluggyItems.delete(id);
   }
+
+  // ── Contas, receita, categorias e pagamentos de fixas ──
+  async listAccounts(userId: string): Promise<AccountRecord[]> {
+    return [...this.accounts.values()].filter((a) => a.userId === userId);
+  }
+  async upsertAccount(
+    userId: string,
+    account: Omit<AccountRecord, 'id' | 'createdAt' | 'updatedAt'>,
+  ): Promise<AccountRecord> {
+    // pluggyId é a chave de idempotência: a mesma conta nunca cria duas linhas.
+    const existing = account.pluggyId
+      ? [...this.accounts.values()].find((a) => a.pluggyId === account.pluggyId)
+      : undefined;
+    const now = new Date();
+    if (existing) {
+      const next: AccountRecord = { ...existing, ...account, id: existing.id, updatedAt: now };
+      this.accounts.set(existing.id, next);
+      return next;
+    }
+    const rec: AccountRecord = {
+      ...account,
+      id: `acc-${Date.now().toString(36)}-${Math.floor(Math.random() * 1e6).toString(36)}`,
+      userId,
+      createdAt: now,
+      updatedAt: now,
+    };
+    this.accounts.set(rec.id, rec);
+    return rec;
+  }
+
+  async getRevenue(userId: string, month: string): Promise<number> {
+    return this.revenues
+      .filter((r) => r.userId === userId && r.month === month)
+      .reduce((a, r) => a + r.amount, 0);
+  }
+  async upsertRevenue(
+    userId: string,
+    month: string,
+    amount: number,
+    source?: string,
+  ): Promise<RevenueRecord> {
+    const existing = this.revenues.find(
+      (r) => r.userId === userId && r.month === month && (r.source ?? null) === (source ?? null),
+    );
+    if (existing) {
+      existing.amount = amount;
+      return existing;
+    }
+    const rec: RevenueRecord = {
+      id: `rev-${Date.now().toString(36)}-${Math.floor(Math.random() * 1e6).toString(36)}`,
+      userId,
+      month,
+      amount,
+      source,
+    };
+    this.revenues.push(rec);
+    return rec;
+  }
+
+  async listCategories(userId: string): Promise<CategoryRecord[]> {
+    return [...this.categories.values()].filter((c) => c.userId === userId);
+  }
+  async upsertCategory(userId: string, name: string, color: string): Promise<CategoryRecord> {
+    const key = `${userId}|${name}`;
+    const existing = this.categories.get(key);
+    if (existing) {
+      existing.color = color;
+      return existing;
+    }
+    const rec: CategoryRecord = {
+      id: `cat-${Date.now().toString(36)}-${Math.floor(Math.random() * 1e6).toString(36)}`,
+      userId,
+      name,
+      color,
+    };
+    this.categories.set(key, rec);
+    return rec;
+  }
+
+  async listPaidFixedBills(userId: string, month: string): Promise<string[]> {
+    void userId;
+    const prefix = `|${month}`;
+    return [...this.paidFixedBills]
+      .filter((k) => k.endsWith(prefix))
+      .map((k) => k.slice(0, -prefix.length));
+  }
+  async markFixedBillPaid(_userId: string, billId: string, month: string): Promise<void> {
+    this.paidFixedBills.add(`${billId}|${month}`);
+  }
 }
 
-// Singleton em memória (só dev). Em produção, trocar por Prisma.
-let repo: MemoryRepository | null = null;
+// Singleton em memória (só dev, sem DATABASE_URL) ou Prisma (com banco).
+let memoryRepo: MemoryRepository | null = null;
+let prismaRepo: PrismaFinanceRepository | null = null;
 export function getRepository(): FinanceRepository {
-  if (!repo) repo = new MemoryRepository();
-  return repo;
+  if (process.env.DATABASE_URL) {
+    if (!prismaRepo) prismaRepo = new PrismaFinanceRepository();
+    return prismaRepo;
+  }
+  if (!memoryRepo) memoryRepo = new MemoryRepository();
+  return memoryRepo;
 }

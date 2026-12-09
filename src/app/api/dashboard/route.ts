@@ -1,12 +1,16 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getFinanceProvider } from '@/lib/data';
+import { getFinanceProvider, getFinanceProviderKind } from '@/lib/data';
 import { currentMonthKey } from '@/lib/month';
 import type { DashboardData } from '@/lib/types';
 
 /**
- * GET /api/dashboard?month=YYYY-MM&projectionMonths=12
+ * GET /api/dashboard?month=YYYY-MM&projectionMonths=60
  * Devolve tudo que a tela precisa num único JSON. Protegida pelo middleware
- * (exige sessão). O provedor é escolhido por FINANCE_PROVIDER (mock por padrão).
+ * (exige sessão). O provedor é escolhido por FINANCE_PROVIDER (db por padrão).
+ *
+ * Além do DashboardData, devolve `provider` ('mock' | 'db') e `isEmpty`
+ * (true quando não há cartões, parcelas, contas fixas, receita nem valores
+ * a pagar — a UI usa para o banner de "nenhum dado ainda").
  */
 export async function GET(req: NextRequest) {
   const month = req.nextUrl.searchParams.get('month') || currentMonthKey();
@@ -27,7 +31,13 @@ export async function GET(req: NextRequest) {
       provider.getClosingChecklist(month),
     ]);
     const data: DashboardData = { summary, cards, installments, fixedBills, projection, checklist };
-    return NextResponse.json(data);
+    const isEmpty =
+      cards.length === 0 &&
+      installments.length === 0 &&
+      fixedBills.length === 0 &&
+      summary.revenue === 0 &&
+      summary.totalToPay === 0;
+    return NextResponse.json({ ...data, provider: getFinanceProviderKind(), isEmpty });
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Erro ao carregar o dashboard.';
     return NextResponse.json({ error: message }, { status: 501 });
