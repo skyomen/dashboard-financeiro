@@ -85,15 +85,17 @@ export interface CategoryGoal {
 
 /**
  * Perfil do usuário (tabela users): os mesmos campos da tela de Dados
- * pessoais — nome de exibição, nome de usuário, empresa e foto (data URI
- * comprimida no cliente). Sem perfil, todos os campos são null: estado
- * vazio honesto, nunca valor inventado.
+ * pessoais — nome, sobrenome, e-mail e foto (data URI comprimida no
+ * cliente). Sem perfil, os campos são null: estado vazio honesto, nunca
+ * valor inventado. `hasPassword` diz se o usuário já definiu a senha de
+ * acesso (sem ela, o onboarding / primeiro acesso pede a senha).
  */
 export interface UserProfile {
-  displayName: string | null;
-  username: string | null;
-  company: string | null;
+  firstName: string | null;
+  lastName: string | null;
+  email: string | null;
   photoUrl: string | null;
+  hasPassword: boolean;
 }
 
 /** Bem físico (tabela physical_assets): imóvel, veículo ou outro. */

@@ -30,6 +30,7 @@ import type {
   CategoryGoalRecord,
   CategoryRecord,
   FinanceRepository,
+  LoginUserRecord,
   PhysicalAssetRecord,
   PluggyItemRecord,
   ProfilePatch,
@@ -39,6 +40,7 @@ import type {
   TxFlag,
 } from '@/lib/db/repository';
 import { installmentInMonth } from '@/lib/db/repository';
+import { fullName, normalizeEmail, normalizeName } from '@/lib/auth/password';
 import type { Card, FixedBill, Installment, Transaction } from '@/lib/types';
 
 /** Usuário único do app (ver docs/data-model.md). */
@@ -787,51 +789,115 @@ export class PrismaFinanceRepository implements FinanceRepository {
   // ── Perfil do usuário ──────────────────────────────────────────────────
 
   private static toProfile(row: {
-    displayName: string | null;
-    username: string | null;
-    company: string | null;
+    firstName: string | null;
+    lastName: string | null;
+    email: string | null;
     photoUrl: string | null;
+    passwordHash: string | null;
   }): ProfileRecord {
     return {
-      displayName: row.displayName,
-      username: row.username,
-      company: row.company,
+      firstName: row.firstName,
+      lastName: row.lastName,
+      email: row.email,
       photoUrl: row.photoUrl,
+      hasPassword: row.passwordHash !== null,
+    };
+  }
+
+  private static toLoginUser(row: {
+    id: string;
+    firstName: string | null;
+    lastName: string | null;
+    email: string;
+    passwordHash: string | null;
+  }): LoginUserRecord {
+    return {
+      id: row.id,
+      firstName: row.firstName,
+      lastName: row.lastName,
+      email: row.email,
+      passwordHash: row.passwordHash,
     };
   }
 
   async getProfile(userId: string): Promise<ProfileRecord> {
     const row = await this.db.user.findUnique({ where: { id: userId } });
     if (!row) {
-      return { displayName: null, username: null, company: null, photoUrl: null };
+      return { firstName: null, lastName: null, email: null, photoUrl: null, hasPassword: false };
     }
     return PrismaFinanceRepository.toProfile(row);
   }
 
   async updateProfile(userId: string, patch: ProfilePatch): Promise<ProfileRecord> {
     const data: {
-      displayName?: string | null;
-      username?: string | null;
-      company?: string | null;
+      firstName?: string | null;
+      lastName?: string | null;
+      email?: string;
       photoUrl?: string | null;
     } = {};
-    if (patch.displayName !== undefined) data.displayName = patch.displayName;
-    if (patch.username !== undefined) data.username = patch.username;
-    if (patch.company !== undefined) data.company = patch.company;
+    if (patch.firstName !== undefined) data.firstName = patch.firstName;
+    if (patch.lastName !== undefined) data.lastName = patch.lastName;
+    // email é NOT NULL no banco (e a validação rejeita null): nunca vai
+    // null para o update; sem e-mail no patch, o campo não muda.
+    if (patch.email !== undefined && patch.email !== null) data.email = patch.email;
     if (patch.photoUrl !== undefined) data.photoUrl = patch.photoUrl;
     const row = await this.db.user.upsert({
       where: { id: userId },
       update: data,
       create: {
         id: userId,
-        email: DEFAULT_USER_EMAIL,
-        displayName: data.displayName ?? null,
-        username: data.username ?? null,
-        company: data.company ?? null,
+        email: data.email ?? DEFAULT_USER_EMAIL,
+        firstName: data.firstName ?? null,
+        lastName: data.lastName ?? null,
         photoUrl: data.photoUrl ?? null,
       },
     });
     return PrismaFinanceRepository.toProfile(row);
+  }
+
+  // ── Login por usuário ────────────────────────────────────────────────
+
+  async findLoginUser(identifier: string): Promise<LoginUserRecord | null> {
+    const needle = normalizeName(identifier).toLowerCase();
+    if (!needle) return null;
+    // Poucos usuários (uma casa): busca todos com senha e compara na
+    // aplicação, com normalização case-insensitive — o banco não precisa
+    // de collation especial e o e-mail não vaza por timing de índice.
+    const rows = await this.db.user.findMany({
+      where: { passwordHash: { not: null } },
+      select: { id: true, firstName: true, lastName: true, email: true, passwordHash: true },
+    });
+    for (const row of rows) {
+      const email = normalizeEmail(row.email);
+      const name = fullName(row.firstName ?? '', row.lastName ?? '').toLowerCase();
+      if (needle === email || (name && needle === name)) {
+        return PrismaFinanceRepository.toLoginUser(row);
+      }
+    }
+    return null;
+  }
+
+  async getLoginUserById(id: string): Promise<LoginUserRecord | null> {
+    const row = await this.db.user.findUnique({
+      where: { id },
+      select: { id: true, firstName: true, lastName: true, email: true, passwordHash: true },
+    });
+    return row ? PrismaFinanceRepository.toLoginUser(row) : null;
+  }
+
+  async hasAnyPassword(): Promise<boolean> {
+    const count = await this.db.user.count({ where: { passwordHash: { not: null } } });
+    return count > 0;
+  }
+
+  async setPasswordIfUnset(userId: string, passwordHash: string): Promise<boolean> {
+    // updateMany com o filtro passwordHash null: atômico — se dois
+    // pedidos chegarem juntos, só um grava.
+    const res = await this.db.user.updateMany({
+      where: { id: userId, passwordHash: null },
+      data: { passwordHash },
+    });
+    return res.count === 1;
   }
 
   // ── Pagamento de contas fixas no mês ───────────────────────────────────

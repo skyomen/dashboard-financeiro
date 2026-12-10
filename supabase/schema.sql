@@ -30,9 +30,9 @@
 CREATE TABLE "users" (
     "id" TEXT NOT NULL,
     "email" TEXT NOT NULL,
-    "displayName" TEXT,
-    "username" TEXT,
-    "company" TEXT,
+    "firstName" TEXT,
+    "lastName" TEXT,
+    "passwordHash" TEXT,
     "photoUrl" TEXT,
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
 

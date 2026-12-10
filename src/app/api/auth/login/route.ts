@@ -1,4 +1,3 @@
-import { createHash, timingSafeEqual } from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { createSessionToken, sessionCookie } from '@/lib/auth/session';
 import {
@@ -7,16 +6,28 @@ import {
   recordLoginFailure,
   resetLoginFailures,
 } from '@/lib/auth/rate-limit';
+import { getRepository } from '@/lib/db/memory';
+import { verifyPassword } from '@/lib/auth/password';
+import { logApiError } from '@/lib/friendly-error';
 
 /**
- * POST /api/auth/login { password }
- * Compara o hash SHA-256 da senha com APP_PASSWORD_HASH usando
- * timingSafeEqual (comparação em tempo constante — não vaza por timing).
- * Em dev, aceita APP_PASSWORD em texto puro como alternativa (nunca na Vercel).
+ * POST /api/auth/login { identifier, password }
+ *
+ * Login por usuário (Tarefa 2): o identificador aceita o nome completo
+ * cadastrado (nome + sobrenome) OU o e-mail, sem diferenciar
+ * maiúsculas/minúsculas; a senha é comparada com o hash bcryptjs
+ * (users.passwordHash). A passphrase compartilhada (APP_PASSWORD_HASH)
+ * NÃO é mais aceita — o código não a lê em lugar nenhum.
+ *
+ * Resposta de falha é genérica de propósito ("Nome, e-mail ou senha
+ * incorretos."): não diz se o identificador existe ou se a senha existe.
  *
  * Rate limiting (P0 — auditoria 2026-12-09): 5 falhas por IP em 15 minutos
- * → 429 temporário. Ver src/lib/auth/rate-limit.ts (Upstash Redis
- * recomendado; fallback em memória é paliativo em serverless).
+ * → 429 temporário. Ver src/lib/auth/rate-limit.ts.
+ *
+ * Compatibilidade: como a migração ainda pode não estar aplicada no banco
+ * ao vivo, a falta das colunas novas (ou o banco fora do ar) vira 500
+ * genérico amigável — nunca texto técnico e nunca trava a tela.
  */
 export async function POST(req: NextRequest) {
   const ip = clientIpFromRequest(req);
@@ -30,41 +41,52 @@ export async function POST(req: NextRequest) {
     return res;
   }
 
-  const body = (await req.json().catch(() => null)) as { password?: string } | null;
+  const body = (await req.json().catch(() => null)) as {
+    identifier?: string;
+    password?: string;
+  } | null;
+  const identifier = (body?.identifier ?? '').trim();
   const password = body?.password ?? '';
 
-  const expectedHash = process.env.APP_PASSWORD_HASH || '';
-  const plainFallback = process.env.APP_PASSWORD || '';
+  if (!identifier || !password) {
+    await recordLoginFailure(ip);
+    return NextResponse.json(
+      { error: 'Nome, e-mail ou senha incorretos.' },
+      { status: 401 },
+    );
+  }
 
-  let ok = false;
-  if (expectedHash) {
-    const given = createHash('sha256').update(password).digest();
-    const expected = Buffer.from(expectedHash, 'hex');
-    ok = expected.length === given.length && timingSafeEqual(expected, given);
-  } else if (plainFallback) {
-    const given = createHash('sha256').update(password).digest();
-    const expected = createHash('sha256').update(plainFallback).digest();
-    ok = timingSafeEqual(expected, given);
-  } else {
-    // Item 14: a dica de configuração é detalhe de servidor, não vai à tela.
-    console.error('[api/auth/login] APP_PASSWORD_HASH não definido no ambiente.');
+  let user;
+  try {
+    user = await getRepository().findLoginUser(identifier);
+  } catch (err) {
+    // Banco fora do ar ou colunas da migração ainda não aplicadas.
+    logApiError('[api/auth/login] busca do usuário falhou:', err);
     return NextResponse.json(
       { error: 'Login indisponível no momento. Tente de novo mais tarde.' },
       { status: 500 },
     );
   }
 
-  if (!ok) {
+  const ok =
+    user != null &&
+    user.passwordHash != null &&
+    (await verifyPassword(password, user.passwordHash));
+
+  if (!ok || !user) {
     // Soma uma falha no rate limit (o bloqueio é por IP, não por senha).
     await recordLoginFailure(ip);
-    // Resposta genérica de propósito — não diz se a senha existe ou não.
-    return NextResponse.json({ error: 'Senha incorreta.' }, { status: 401 });
+    // Resposta genérica de propósito — não diz se o usuário existe ou não.
+    return NextResponse.json(
+      { error: 'Nome, e-mail ou senha incorretos.' },
+      { status: 401 },
+    );
   }
 
   // Login certo zera as falhas desse IP.
   await resetLoginFailures(ip);
 
-  const token = await createSessionToken();
+  const token = await createSessionToken(user.id);
   const res = NextResponse.json({ ok: true });
   res.headers.set('Set-Cookie', sessionCookie(token));
   return res;

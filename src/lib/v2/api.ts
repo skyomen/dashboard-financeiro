@@ -324,6 +324,40 @@ export async function updateProfile(patch: Partial<UserProfile>): Promise<UserPr
   return profile;
 }
 
+// ── Auth por usuário (Tarefa 2) ─────────────────────────────────────────
+
+export async function fetchSetupStatus(): Promise<{
+  needsSetup: boolean;
+  unavailable?: boolean;
+}> {
+  return apiFetch<{ needsSetup: boolean; unavailable?: boolean }>('/api/auth/setup-status');
+}
+
+export interface SetupAccountInput {
+  firstName: string;
+  lastName: string;
+  email: string;
+  photoUrl?: string | null;
+  password: string;
+  passwordConfirm: string;
+}
+
+/** Primeiro acesso: cria a conta (perfil + primeira senha) e entra. */
+export async function setupAccount(input: SetupAccountInput): Promise<void> {
+  await apiFetch<{ ok: boolean }>('/api/auth/setup', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+}
+
+/** Define a senha de quem está logado mas ainda não tem uma. */
+export async function setPassword(password: string, passwordConfirm: string): Promise<void> {
+  await apiFetch<{ ok: boolean }>('/api/auth/set-password', {
+    method: 'POST',
+    body: JSON.stringify({ password, passwordConfirm }),
+  });
+}
+
 // ── Pluggy (Fase 3: integração "N de 5" + sync por cartão) ─────────────
 
 /** Item Pluggy como devolve GET /api/pluggy/items (lastSyncAt em ISO). */

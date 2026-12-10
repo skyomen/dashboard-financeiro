@@ -29,8 +29,22 @@
 | Campo | Tipo | Origem | Usa em |
 | --- | --- | --- | --- |
 | `id` | `String` (cuid) | Sistema | — (chave de tudo) |
-| `email` | `String` @unique | Manual (login/cadastro futuro) | Login |
+| `email` | `String` @unique | Cadastro (primeiro acesso) | Login (nome ou e-mail) |
+| `firstName` | `String?` | Cadastro (primeiro acesso) | Login (nome completo), Perfil |
+| `lastName` | `String?` | Cadastro (primeiro acesso) | Login (nome completo), Perfil |
+| `passwordHash` | `String?` | Primeiro acesso / onboarding | Login (bcryptjs, 10 rounds) |
+| `photoUrl` | `String?` | Cadastro (primeiro acesso) | Perfil, avatar do topo |
 | `createdAt` | `DateTime` | Sistema | — |
+
+Login por usuário (Tarefa 2, 2026-12-10): o primeiro acesso cadastra
+nome, sobrenome, e-mail, foto (opcional) e senha — a senha fica SÓ como
+hash bcryptjs. O login aceita o nome completo ou o e-mail (sem
+diferenciar maiúsculas/minúsculas) + senha. A linha `id = 'default'` é
+a do usuário único da casa: o onboarding atualiza ELA (não cria linha
+nova), então todos os dados financeiros (que têm `userId = 'default'`)
+continuam acessíveis. Os dados financeiros são os da casa (não
+multi-tenant): a identidade de login não os separa. A passphrase
+compartilhada (APP_PASSWORD_HASH) deixou de ser o acesso.
 
 Relações: cartões, categorias, transações, parcelas, contas fixas, receitas,
 itens Pluggy, regras de recorrência, flags, overrides, metas, patrimônio,

@@ -115,24 +115,41 @@ export interface PhysicalAssetRecord {
 }
 
 /**
- * Perfil do usuário (tabela users): nome de exibição, nome de usuário,
- * empresa e foto (data URI). `null` = sem valor (estado vazio honesto).
+ * Perfil do usuário (tabela users): nome, sobrenome, e-mail e foto
+ * (data URI). `null` = sem valor (estado vazio honesto). `hasPassword`
+ * diz se o usuário já definiu sua senha de acesso — o onboarding
+ * aparece quando falta nome/sobrenome/e-mail ou a senha.
  */
 export interface ProfileRecord {
-  displayName: string | null;
-  username: string | null;
-  company: string | null;
+  firstName: string | null;
+  lastName: string | null;
+  email: string | null;
   photoUrl: string | null;
+  hasPassword: boolean;
 }
 
-/** Patch parcial do perfil: `undefined` = não muda; `null` = limpa o campo
- * (só username, company e photoUrl podem ser limpos — displayName nulo é
- * rejeitado, porque o perfil incompleto reabre o onboarding). */
+/** Patch parcial do perfil: `undefined` = não muda; `null` limpa a foto
+ * (só photoUrl pode ser limpa — nome, sobrenome e e-mail são obrigatórios
+ * e `null` neles é rejeitado pela validação, porque o perfil incompleto
+ * reabre o onboarding). */
 export interface ProfilePatch {
-  displayName?: string | null;
-  username?: string | null;
-  company?: string | null;
+  firstName?: string | null;
+  lastName?: string | null;
+  email?: string | null;
   photoUrl?: string | null;
+}
+
+/**
+ * Usuário para o login (tabela users): o identificador aceita o nome
+ * completo (firstName + ' ' + lastName) ou o e-mail, sem diferenciar
+ * maiúsculas/minúsculas; a senha é comparada com o bcryptjs.
+ */
+export interface LoginUserRecord {
+  id: string;
+  firstName: string | null;
+  lastName: string | null;
+  email: string;
+  passwordHash: string | null;
 }
 
 export interface FinanceRepository {
@@ -208,8 +225,21 @@ export interface FinanceRepository {
   // Pagamento de contas fixas no mês (a fixa marcada como paga)
   listPaidFixedBills(userId: string, month: string): Promise<string[]>;
   markFixedBillPaid(userId: string, billId: string, month: string): Promise<void>;
-  // Perfil do usuário (tabela users): foto + nome de exibição + nome de
-  // usuário + empresa. getProfile devolve nulls quando não há perfil.
+  // Perfil do usuário (tabela users): nome + sobrenome + e-mail + foto.
+  // getProfile devolve nulls quando não há perfil.
   getProfile(userId: string): Promise<ProfileRecord>;
   updateProfile(userId: string, patch: ProfilePatch): Promise<ProfileRecord>;
+  // Login por usuário (tabela users): busca por nome completo ou e-mail
+  // (case-insensitive, normalizado na implementação); devolve null quando
+  // não há usuário com esse identificador ou sem senha definida.
+  findLoginUser(identifier: string): Promise<LoginUserRecord | null>;
+  getLoginUserById(id: string): Promise<LoginUserRecord | null>;
+  /** true quando algum usuário já tem senha definida. */
+  hasAnyPassword(): Promise<boolean>;
+  /**
+   * Define a senha do usuário SÓ quando ele ainda não tem uma (a
+   * primeira senha). Devolve false quando já havia senha (não sobrescreve)
+   * — a troca de senha de quem já tem uma não existe neste fluxo.
+   */
+  setPasswordIfUnset(userId: string, passwordHash: string): Promise<boolean>;
 }

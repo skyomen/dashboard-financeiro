@@ -1,43 +1,65 @@
 'use client';
 
 /**
- * Onboarding do primeiro acesso (item 2 da rodada de finalização).
+ * Onboarding do primeiro acesso (Tarefa 2 da rodada de correção).
  *
- * Depois do login e antes da Home: um mini cadastro com a foto e os
- * mesmos campos da tela de Dados pessoais (nome de exibição, nome de
- * usuário, empresa). Nada aqui é inventado — são os campos que já
- * existiam no Perfil. O onboarding falso da prévia (PIN de 4 dígitos +
- * Face ID simulado) NÃO foi portado: o acesso continua sendo a senha do
- * login; isto aqui é só o cadastro do perfil.
+ * Depois do login e antes da Home: mini cadastro com NOME, SOBRENOME e
+ * E-MAIL + foto opcional (mesmos inputs nativos galeria/câmera do Perfil,
+ * comprimida no cliente — src/lib/v2/photo.ts — antes de ir para o banco
+ * como data URI em users.photoUrl). "Nome de usuário" e "empresa" saíram
+ * da tela e do fluxo. O onboarding falso da prévia (PIN de 4 dígitos +
+ * Face ID simulado) NÃO foi portado.
  *
- * A foto usa os mesmos inputs nativos (galeria/câmera) do Perfil e é
- * comprimida no cliente (src/lib/v2/photo.ts) antes de ir para o banco
- * como data URI (users.photoUrl). O componente só some quando o perfil
- * fica completo (nome + foto); o shell decide quando mostrá-lo.
+ * O botão "Salvar e entrar" leva à ETAPA DE SENHA (nunca entra direto
+ * sem ela): o usuário escolhe a senha com as regras exibidas na tela e
+ * validadas AO VIVO (checklist visual). Só com a senha válida e
+ * confirmada ele acessa — nenhum atalho pula a etapa da senha, nem
+ * quando o banco falha (nesse caso, erro amigável e sem entrar). Quando
+ * o usuário JÁ tem senha (perfil incompleto, mas senha definida), a
+ * etapa da senha não aparece e o botão salva e entra direto.
+ *
+ * A senha é guardada com hash bcryptjs (users.passwordHash).
+ * O componente só some quando o perfil fica completo (nome + sobrenome
+ * + e-mail) e há senha definida; o shell decide quando mostrá-lo.
  */
 import { useRef, useState } from 'react';
 import { fileToProfilePhoto } from '@/lib/v2/photo';
+import { isValidEmail, passwordIssues } from '@/lib/auth/password-rules';
+import PasswordChecklist from './PasswordChecklist';
 import { IconCamera } from './icons';
 
 export interface OnboardingData {
-  displayName: string;
-  username: string | null;
-  company: string | null;
-  photoUrl: string;
+  firstName: string;
+  lastName: string;
+  email: string;
+  photoUrl: string | null;
 }
 
 export interface OnboardingV2Props {
   open: boolean;
-  /** Salva no banco (PATCH /api/profile). Lança erro quando falhar. */
+  /** O usuário já tem senha definida? (Sem senha, a etapa 2 é obrigatória.) */
+  hasPassword: boolean;
+  /** Salva o perfil no banco (PATCH /api/profile). Lança erro quando falhar. */
   onSave: (data: OnboardingData) => Promise<void>;
+  /** Define a senha do usuário logado (POST /api/auth/set-password). */
+  onSetPassword: (password: string) => Promise<void>;
   onToast: (msg: string) => void;
 }
 
-export default function OnboardingV2({ open, onSave, onToast }: OnboardingV2Props) {
+export default function OnboardingV2({
+  open,
+  hasPassword,
+  onSave,
+  onSetPassword,
+  onToast,
+}: OnboardingV2Props) {
+  const [step, setStep] = useState<1 | 2>(1);
   const [photoUrl, setPhotoUrl] = useState<string | null>(null);
-  const [name, setName] = useState('');
-  const [username, setUsername] = useState('');
-  const [company, setCompany] = useState('');
+  const [firstName, setFirstName] = useState('');
+  const [lastName, setLastName] = useState('');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [passwordConfirm, setPasswordConfirm] = useState('');
   const [saving, setSaving] = useState(false);
   const [photoSheet, setPhotoSheet] = useState(false);
   const galleryRef = useRef<HTMLInputElement | null>(null);
@@ -58,34 +80,78 @@ export default function OnboardingV2({ open, onSave, onToast }: OnboardingV2Prop
     }
   };
 
-  const save = async () => {
-    const displayName = name.trim();
-    if (!displayName) {
-      onToast('Informe seu nome para continuar.');
+  const profileData = (): OnboardingData => ({
+    firstName: firstName.trim(),
+    lastName: lastName.trim(),
+    email: email.trim(),
+    photoUrl,
+  });
+
+  const validateProfile = (): string | null => {
+    if (!firstName.trim()) return 'Informe seu nome.';
+    if (!lastName.trim()) return 'Informe seu sobrenome.';
+    if (!isValidEmail(email)) return 'Informe um e-mail válido.';
+    return null;
+  };
+
+  /** Passo 1 → passo 2 (ou salva direto quando já há senha). */
+  const next = async () => {
+    const problem = validateProfile();
+    if (problem) {
+      onToast(problem);
       return;
     }
-    if (!photoUrl) {
-      onToast('Escolha uma foto para continuar.');
+    if (hasPassword) {
+      setSaving(true);
+      try {
+        await onSave(profileData());
+      } catch {
+        onToast('Não foi possível salvar o perfil. Tente de novo.');
+      } finally {
+        setSaving(false);
+      }
+      return;
+    }
+    setStep(2);
+  };
+
+  /** Passo 2: salva o perfil e define a senha — só então entra. */
+  const finish = async () => {
+    if (passwordIssues(password).length > 0) {
+      onToast(
+        `A senha precisa ter: ${passwordIssues(password)
+          .map((r) => r.label.toLowerCase())
+          .join(', ')}.`,
+      );
+      return;
+    }
+    if (password !== passwordConfirm) {
+      onToast('As senhas não coincidem.');
       return;
     }
     setSaving(true);
     try {
-      await onSave({
-        displayName,
-        username: username.trim() ? username.trim().replace(/\s/g, '') : null,
-        company: company.trim() || null,
-        photoUrl,
-      });
+      await onSave(profileData());
     } catch {
       onToast('Não foi possível salvar o perfil. Tente de novo.');
-    } finally {
       setSaving(false);
+      return;
     }
+    try {
+      await onSetPassword(password);
+    } catch {
+      onToast('Não foi possível definir a senha. Tente de novo.');
+      setSaving(false);
+      return;
+    }
+    setSaving(false);
   };
 
   if (!open) return null;
 
-  const initial = name.trim().charAt(0).toUpperCase() || '?';
+  const initial = firstName.trim().charAt(0).toUpperCase() || '?';
+  const passwordValid =
+    password.length > 0 && passwordIssues(password).length === 0 && password === passwordConfirm;
 
   return (
     <section className="overlay ov-home ov-onboarding open in" aria-label="Configurar perfil">
@@ -94,9 +160,19 @@ export default function OnboardingV2({ open, onSave, onToast }: OnboardingV2Prop
         <div className="scroll no-nav">
           <div style={{ textAlign: 'center', paddingTop: 34 }}>
             <h2 style={{ fontSize: 28, fontWeight: 800, letterSpacing: '.01em' }}>
-              Vamos configurar
-              <br />
-              seu perfil
+              {step === 1 ? (
+                <>
+                  Vamos configurar
+                  <br />
+                  seu perfil
+                </>
+              ) : (
+                <>
+                  Escolha
+                  <br />
+                  sua senha
+                </>
+              )}
             </h2>
             <p
               style={{
@@ -107,93 +183,164 @@ export default function OnboardingV2({ open, onSave, onToast }: OnboardingV2Prop
                 padding: '0 12px',
               }}
             >
-              Sua foto e seu nome aparecem no topo do app. Dá para mudar
-              depois, em Perfil · Dados pessoais.
+              {step === 1
+                ? 'Sua foto, seu nome e seu e-mail aparecem no topo do app e são como você entra. Dá para mudar depois, em Perfil · Dados pessoais.'
+                : 'É com ela que você entra no app. Guarde bem — não há recuperação de senha dentro do app.'}
             </p>
           </div>
 
-          <div style={{ textAlign: 'center', marginTop: 26 }}>
-            <div className="profile-photo-wrap">
+          {step === 1 && (
+            <>
+              <div style={{ textAlign: 'center', marginTop: 26 }}>
+                <div className="profile-photo-wrap">
+                  <button
+                    type="button"
+                    className={`avatar profile-photo-main${photoUrl ? ' has-photo' : ''}`}
+                    style={{ fontSize: 38 }}
+                    onClick={() => setPhotoSheet(true)}
+                    aria-label="Escolher foto do perfil"
+                  >
+                    {photoUrl ? (
+                      <img className="profile-img" src={photoUrl} alt="" />
+                    ) : (
+                      initial
+                    )}
+                    <span className="dot" />
+                  </button>
+                  <button
+                    type="button"
+                    className="profile-cam-badge"
+                    onClick={() => setPhotoSheet(true)}
+                    aria-label="Escolher foto do perfil"
+                  >
+                    <IconCamera />
+                  </button>
+                </div>
+                <p style={{ color: 'var(--ink-55)', fontSize: 13.5, marginTop: 10 }}>
+                  {photoUrl ? 'Toque na foto para trocar' : 'Toque para escolher sua foto (opcional)'}
+                </p>
+              </div>
+
+              <div className="card" style={{ marginTop: 22 }}>
+                <div className="field">
+                  <label htmlFor="ob-firstName">Nome</label>
+                  <input
+                    id="ob-firstName"
+                    value={firstName}
+                    autoComplete="given-name"
+                    placeholder="Seu nome"
+                    onChange={(e) => setFirstName(e.target.value)}
+                  />
+                </div>
+                <div className="field">
+                  <label htmlFor="ob-lastName">Sobrenome</label>
+                  <input
+                    id="ob-lastName"
+                    value={lastName}
+                    autoComplete="family-name"
+                    placeholder="Seu sobrenome"
+                    onChange={(e) => setLastName(e.target.value)}
+                  />
+                </div>
+                <div className="field" style={{ marginBottom: 2 }}>
+                  <label htmlFor="ob-email">E-mail</label>
+                  <input
+                    id="ob-email"
+                    type="email"
+                    value={email}
+                    autoComplete="email"
+                    placeholder="voce@email.com"
+                    onChange={(e) => setEmail(e.target.value)}
+                  />
+                </div>
+              </div>
+
               <button
                 type="button"
-                className={`avatar profile-photo-main${photoUrl ? ' has-photo' : ''}`}
-                style={{ fontSize: 38 }}
-                onClick={() => setPhotoSheet(true)}
-                aria-label="Escolher foto do perfil"
+                className="cta"
+                style={{ marginTop: 16 }}
+                onClick={() => void next()}
+                disabled={saving}
               >
-                {photoUrl ? (
-                  <img className="profile-img" src={photoUrl} alt="" />
-                ) : (
-                  initial
+                {saving ? 'Salvando…' : hasPassword ? 'Salvar e entrar' : 'Continuar'}
+              </button>
+              <p
+                style={{
+                  fontSize: 13,
+                  color: 'var(--ink-55)',
+                  lineHeight: 1.55,
+                  marginTop: 12,
+                  textAlign: 'center',
+                }}
+              >
+                A foto, o nome e o e-mail ficam salvos na sua conta.
+              </p>
+            </>
+          )}
+
+          {step === 2 && (
+            <>
+              <div className="card" style={{ marginTop: 26 }}>
+                <div className="field">
+                  <label htmlFor="ob-password">Senha</label>
+                  <input
+                    id="ob-password"
+                    type="password"
+                    value={password}
+                    autoComplete="new-password"
+                    placeholder="Crie sua senha"
+                    onChange={(e) => setPassword(e.target.value)}
+                  />
+                </div>
+                <PasswordChecklist password={password} />
+                <div className="field" style={{ marginTop: 12, marginBottom: 2 }}>
+                  <label htmlFor="ob-password-confirm">Confirmar senha</label>
+                  <input
+                    id="ob-password-confirm"
+                    type="password"
+                    value={passwordConfirm}
+                    autoComplete="new-password"
+                    placeholder="Repita a senha"
+                    onChange={(e) => setPasswordConfirm(e.target.value)}
+                  />
+                </div>
+                {passwordConfirm.length > 0 && password !== passwordConfirm && (
+                  <p style={{ color: '#ff9d9d', fontSize: 13.5, marginTop: 8 }}>
+                    As senhas não coincidem.
+                  </p>
                 )}
-                <span className="dot" />
+              </div>
+
+              <button
+                type="button"
+                className="cta"
+                style={{ marginTop: 16 }}
+                onClick={() => void finish()}
+                disabled={saving || !passwordValid}
+              >
+                {saving ? 'Salvando…' : 'Criar senha e entrar'}
               </button>
               <button
                 type="button"
-                className="profile-cam-badge"
-                onClick={() => setPhotoSheet(true)}
-                aria-label="Escolher foto do perfil"
+                className="cta ghosty"
+                style={{ marginTop: 10 }}
+                onClick={() => setStep(1)}
               >
-                <IconCamera />
+                Voltar
               </button>
-            </div>
-            <p style={{ color: 'var(--ink-55)', fontSize: 13.5, marginTop: 10 }}>
-              {photoUrl ? 'Toque na foto para trocar' : 'Toque para escolher sua foto'}
-            </p>
-          </div>
-
-          <div className="card" style={{ marginTop: 22 }}>
-            <div className="field">
-              <label htmlFor="ob-name">Nome de exibição</label>
-              <input
-                id="ob-name"
-                value={name}
-                autoComplete="name"
-                placeholder="Seu nome"
-                onChange={(e) => setName(e.target.value)}
-              />
-            </div>
-            <div className="field">
-              <label htmlFor="ob-user">Nome de usuário</label>
-              <input
-                id="ob-user"
-                value={username}
-                autoComplete="username"
-                placeholder="sem espaços"
-                onChange={(e) => setUsername(e.target.value.replace(/\s/g, ''))}
-              />
-            </div>
-            <div className="field" style={{ marginBottom: 2 }}>
-              <label htmlFor="ob-company">Empresa</label>
-              <input
-                id="ob-company"
-                value={company}
-                placeholder="Onde você trabalha"
-                onChange={(e) => setCompany(e.target.value)}
-              />
-            </div>
-          </div>
-
-          <button
-            type="button"
-            className="cta"
-            style={{ marginTop: 16 }}
-            onClick={save}
-            disabled={saving}
-          >
-            {saving ? 'Salvando…' : 'Salvar e entrar'}
-          </button>
-          <p
-            style={{
-              fontSize: 13,
-              color: 'var(--ink-55)',
-              lineHeight: 1.55,
-              marginTop: 12,
-              textAlign: 'center',
-            }}
-          >
-            A foto e o nome ficam salvos na sua conta.
-          </p>
+              <p
+                style={{
+                  fontSize: 13,
+                  color: 'var(--ink-55)',
+                  lineHeight: 1.55,
+                  marginTop: 12,
+                  textAlign: 'center',
+                }}
+              >
+                Sem a senha, não dá para entrar no app.
+              </p>
+            </>
+          )}
         </div>
       </div>
 

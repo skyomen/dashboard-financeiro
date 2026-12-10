@@ -17,17 +17,18 @@ datasource db {
 }
 
 model User {
-  id                    String                 @id @default(cuid())
-  email                 String                 @unique
-  /// Nome de exibição (Dados pessoais / onboarding).
-  displayName           String?
-  /// Nome de usuário, sem espaços (Dados pessoais / onboarding).
-  username              String?
-  /// Empresa (Dados pessoais / onboarding).
-  company               String?
+  id          String   @id @default(cuid())
+  email       String   @unique
+  /// Nome (login por nome completo ou e-mail + senha, Tarefa 2).
+  firstName   String?
+  /// Sobrenome (login por nome completo ou e-mail + senha, Tarefa 2).
+  lastName    String?
+  /// Hash bcryptjs da senha de acesso (10 rounds). NULL = usuário ainda
+  /// sem senha — o onboarding / primeiro acesso cria a senha.
+  passwordHash String?
   /// Foto do perfil como data URI JPEG/PNG (comprimida no cliente).
-  photoUrl              String?
-  createdAt             DateTime               @default(now())
+  photoUrl    String?
+  createdAt   DateTime @default(now())
   cards                 Card[]
   categories            Category[]
   transactions          Transaction[]

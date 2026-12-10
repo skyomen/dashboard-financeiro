@@ -44,6 +44,7 @@ import { fetchAccounts,
   fetchPluggyItemCount,
   fetchProfile,
   fetchTransactions,
+  setPassword,
   updateProfile,
   type DashboardResponse,
   type FixedBillsResponse, friendlyError } from '@/lib/v2/api';
@@ -124,15 +125,17 @@ export default function V2Shell() {
   const [categoriesOpen, setCategoriesOpen] = useState(false);
   const [wealthOpen, setWealthOpen] = useState(false);
 
-  /* ── Perfil persistente (item 2 da finalização): foto (data URI
-     comprimida) + nome/usuário/empresa vivem na tabela users (GET + PATCH
-     /api/profile). Sem perfil, o estado é vazio honesto — nunca valor
-     inventado. `profileStatus` distingue "ainda carregando" de "não foi
-     possível carregar" (ex.: banco fora do ar): nesse caso o onboarding
-     não aparece e a Home abre com o perfil vazio, em vez de travar o
-     usuário numa tela que não consegue salvar. ── */
+  /* ── Perfil persistente (Tarefa 2): nome + sobrenome + e-mail + foto
+     vivem na tabela users (GET + PATCH /api/profile). Sem perfil, o
+     estado é vazio honesto — nunca valor inventado. `profileStatus`
+     distingue "ainda carregando" de "não foi possível carregar" (ex.:
+     banco fora do ar): nesse caso o onboarding não aparece e a Home abre
+     com o perfil vazio, em vez de travar o usuário numa tela que não
+     consegue salvar. `hasPassword` vem do perfil: sem senha, o
+     onboarding exige a etapa da senha antes de entrar. ── */
   const [photoUrl, setPhotoUrl] = useState<string | null>(null);
-  const [profile, setProfile] = useState<ProfileData>({ name: '', username: '', company: '' });
+  const [profile, setProfile] = useState<ProfileData>({ firstName: '', lastName: '', email: '' });
+  const [hasPassword, setHasPassword] = useState(false);
   const [profileStatus, setProfileStatus] = useState<'loading' | 'ready' | 'unavailable'>(
     'loading',
   );
@@ -143,11 +146,12 @@ export default function V2Shell() {
       .then((saved) => {
         if (cancelled) return;
         setProfile({
-          name: saved.displayName ?? '',
-          username: saved.username ?? '',
-          company: saved.company ?? '',
+          firstName: saved.firstName ?? '',
+          lastName: saved.lastName ?? '',
+          email: saved.email ?? '',
         });
         setPhotoUrl(saved.photoUrl);
+        setHasPassword(saved.hasPassword);
         setProfileStatus('ready');
       })
       .catch(() => {
@@ -160,9 +164,11 @@ export default function V2Shell() {
   }, []);
 
   /* Onboarding do primeiro acesso: só quando o perfil foi carregado e
-     está incompleto (sem nome ou sem foto). Some depois de concluído. */
+     está incompleto (sem nome, sem sobrenome ou sem e-mail) ou sem senha
+     definida. Some depois de concluído. */
   const showOnboarding =
-    profileStatus === 'ready' && (!profile.name.trim() || !photoUrl);
+    profileStatus === 'ready' &&
+    (!profile.firstName.trim() || !profile.lastName.trim() || !profile.email.trim() || !hasPassword);
 
   /* ── Preferências de exibição (G8): tema, ocultar valores, reduzir
      animações e notificações — persistem em localStorage (só prefs). ── */
@@ -263,26 +269,28 @@ export default function V2Shell() {
 
   /* ── Salvamento do perfil (PATCH /api/profile) ── */
   const applySavedProfile = useCallback((saved: {
-    displayName: string | null;
-    username: string | null;
-    company: string | null;
+    firstName: string | null;
+    lastName: string | null;
+    email: string | null;
     photoUrl: string | null;
+    hasPassword: boolean;
   }) => {
     setProfile({
-      name: saved.displayName ?? '',
-      username: saved.username ?? '',
-      company: saved.company ?? '',
+      firstName: saved.firstName ?? '',
+      lastName: saved.lastName ?? '',
+      email: saved.email ?? '',
     });
     setPhotoUrl(saved.photoUrl);
+    setHasPassword(saved.hasPassword);
   }, []);
 
-  /** Dados pessoais (Perfil): salva nome/usuário/empresa no banco. */
+  /** Dados pessoais (Perfil): salva nome/sobrenome/e-mail no banco. */
   const saveProfile = useCallback(
     async (p: ProfileData) => {
       const saved = await updateProfile({
-        displayName: p.name.trim(),
-        username: p.username.trim() || null,
-        company: p.company.trim() || null,
+        firstName: p.firstName.trim(),
+        lastName: p.lastName.trim(),
+        email: p.email.trim(),
       });
       applySavedProfile(saved);
     },
@@ -303,9 +311,9 @@ export default function V2Shell() {
   const saveOnboarding = useCallback(
     async (data: OnboardingData) => {
       const saved = await updateProfile({
-        displayName: data.displayName,
-        username: data.username,
-        company: data.company,
+        firstName: data.firstName,
+        lastName: data.lastName,
+        email: data.email,
         photoUrl: data.photoUrl,
       });
       applySavedProfile(saved);
@@ -313,6 +321,15 @@ export default function V2Shell() {
     },
     [applySavedProfile, showToast],
   );
+
+  /** Onboarding (etapa da senha): define a senha de quem está logado e
+   * ainda não tem uma. Depois dela, `hasPassword` vira true e o
+   * onboarding some — sem ela, não há como entrar. A confirmação já foi
+   * validada dentro do componente (senha e confirmação iguais). */
+  const setOnboardingPassword = useCallback(async (password: string) => {
+    await setPassword(password, password);
+    setHasPassword(true);
+  }, []);
 
   /* ── Véu de transição entre abas ── */
   const [veilOn, setVeilOn] = useState(false);
@@ -392,7 +409,7 @@ export default function V2Shell() {
   }, []);
 
   const cards = data?.cards ?? [];
-  const profileInitial = profile.name.trim().charAt(0).toUpperCase() || '?';
+  const profileInitial = profile.firstName.trim().charAt(0).toUpperCase() || '?';
   const deviceThemeCls =
     prefs.theme === 'escuro' ? ' theme-escuro' : prefs.theme === 'vibrante' ? ' theme-vibrante' : '';
   const devicePrefsCls = `${deviceThemeCls}${prefs.hideValues ? ' values-hidden' : ''}${
@@ -777,9 +794,17 @@ export default function V2Shell() {
           </div>
         )}
 
-        {/* Onboarding do primeiro acesso (item 2): antes da Home, só
-            quando o perfil está incompleto (sem nome ou sem foto). */}
-        <OnboardingV2 open={showOnboarding} onSave={saveOnboarding} onToast={showToast} />
+        {/* Onboarding do primeiro acesso (Tarefa 2): antes da Home, só
+            quando o perfil está incompleto (sem nome, sem sobrenome ou
+            sem e-mail) ou sem senha definida. A etapa da senha é
+            obrigatória quando não há senha — sem ela, não entra. */}
+        <OnboardingV2
+          open={showOnboarding}
+          hasPassword={hasPassword}
+          onSave={saveOnboarding}
+          onSetPassword={setOnboardingPassword}
+          onToast={showToast}
+        />
       </div>
     </div>
   );

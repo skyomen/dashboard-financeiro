@@ -21,9 +21,10 @@
  *   existe desde o item 1 da finalização (saldo em contas − total a pagar).
  *
  * Foto e nome (G7 — persistente no banco desde o item 2 da
- * finalização): foto (data URI comprimida no cliente) e nome/usuário/
- * empresa vivem na tabela users e são lidos/salvos por GET + PATCH
- * /api/profile, via o shell. Sem perfil, o estado é vazio honesto.
+ * finalização, redesenhado na Tarefa 2): foto (data URI comprimida no
+ * cliente) e nome/sobrenome/e-mail vivem na tabela users e são
+ * lidos/salvos por GET + PATCH /api/profile, via o shell. Sem perfil, o
+ * estado é vazio honesto.
  */
 import { useEffect, useRef, useState } from 'react';
 import type { V2Prefs, V2Theme } from '@/lib/v2/prefs';
@@ -45,12 +46,12 @@ import {
 
 export type ProfileView = 'profile' | 'personal' | 'security' | 'faq' | 'settings';
 
-/** Nome/usuário/empresa exibidos — persistentes no banco (GET + PATCH
+/** Nome/sobrenome/e-mail exibidos — persistentes no banco (GET + PATCH
  * /api/profile, via o shell). Sem perfil, os campos são ''. */
 export interface ProfileData {
-  name: string;
-  username: string;
-  company: string;
+  firstName: string;
+  lastName: string;
+  email: string;
 }
 
 export interface ProfileV2Props {
@@ -63,7 +64,7 @@ export interface ProfileV2Props {
   /** Salva a foto no banco (null = remover). Lança erro quando falhar. */
   onPhotoChange: (url: string | null) => Promise<void>;
   profile: ProfileData;
-  /** Salva nome/usuário/empresa no banco. Lança erro quando falhar. */
+  /** Salva nome/sobrenome/e-mail no banco. Lança erro quando falhar. */
   onProfileChange: (p: ProfileData) => Promise<void>;
   prefs: V2Prefs;
   onPrefsChange: (p: V2Prefs) => void;
@@ -117,13 +118,18 @@ const FAQ: { q: string; a: string }[] = [
   },
   {
     q: 'Como o app é protegido?',
-    a: 'O acesso é por senha na tela de login — a mesma senha protege o app neste aparelho, e sair da conta encerra a sessão. As credenciais do banco nunca passam pelo app: a autorização acontece no widget do Pluggy, dentro do Open Finance.',
+    a: 'Cada pessoa entra com o próprio nome completo ou e-mail e a senha que definiu no primeiro acesso — a mesma senha protege o app neste aparelho, e sair da conta encerra a sessão. As credenciais do banco nunca passam pelo app: a autorização acontece no widget do Pluggy, dentro do Open Finance.',
   },
 ];
 
-function initialOf(name: string): string {
-  const c = name.trim().charAt(0);
+function initialOf(firstName: string): string {
+  const c = firstName.trim().charAt(0);
   return c ? c.toUpperCase() : '?';
+}
+
+/** Nome completo para exibição (nome + sobrenome). */
+function displayName(p: ProfileData): string {
+  return `${p.firstName} ${p.lastName}`.trim();
 }
 
 export default function ProfileV2(props: ProfileV2Props) {
@@ -268,7 +274,7 @@ export default function ProfileV2(props: ProfileV2Props) {
                     {photoUrl ? (
                       <img className="profile-img" src={photoUrl} alt="" />
                     ) : (
-                      initialOf(profile.name)
+                      initialOf(profile.firstName)
                     )}
                     <span className="dot" />
                   </button>
@@ -282,12 +288,10 @@ export default function ProfileV2(props: ProfileV2Props) {
                   </button>
                 </div>
                 <h2 style={{ fontSize: 29, fontWeight: 800, letterSpacing: '.01em', marginTop: 16 }}>
-                  {profile.name.trim().toUpperCase() || 'SEU NOME'}
+                  {displayName(profile).toUpperCase() || 'SEU NOME'}
                 </h2>
                 <p style={{ color: 'var(--ink-55)', fontSize: 15, marginTop: 3 }}>
-                  {[profile.username ? `@${profile.username}` : null, profile.company || null]
-                    .filter(Boolean)
-                    .join(' · ') || 'Complete seu perfil em Dados pessoais'}
+                  {profile.email || 'Complete seu perfil em Dados pessoais'}
                 </p>
               </div>
 
@@ -381,7 +385,7 @@ export default function ProfileV2(props: ProfileV2Props) {
                     {photoUrl ? (
                       <img className="profile-img" src={photoUrl} alt="" />
                     ) : (
-                      initialOf(draft.name)
+                      initialOf(draft.firstName)
                     )}
                   </button>
                   <button
@@ -394,42 +398,40 @@ export default function ProfileV2(props: ProfileV2Props) {
                   </button>
                 </div>
                 <h2 style={{ fontSize: 24, fontWeight: 800, marginTop: 13 }}>
-                  {(draft.name.trim() || 'SEU NOME').toUpperCase()}
+                  {(displayName(draft) || 'SEU NOME').toUpperCase()}
                 </h2>
                 <p style={{ color: 'var(--ink-55)', fontSize: 14.5, marginTop: 2 }}>
-                  {[draft.username ? `@${draft.username}` : null, draft.company || null]
-                    .filter(Boolean)
-                    .join(' · ')}
+                  {draft.email}
                 </p>
               </div>
 
               <div className="card" style={{ marginTop: 20 }}>
                 <div className="field">
-                  <label htmlFor="pp-name">Nome de exibição</label>
+                  <label htmlFor="pp-firstName">Nome</label>
                   <input
-                    id="pp-name"
-                    value={draft.name}
-                    autoComplete="name"
-                    onChange={(e) => setDraft({ ...draft, name: e.target.value })}
+                    id="pp-firstName"
+                    value={draft.firstName}
+                    autoComplete="given-name"
+                    onChange={(e) => setDraft({ ...draft, firstName: e.target.value })}
                   />
                 </div>
                 <div className="field">
-                  <label htmlFor="pp-user">Nome de usuário</label>
+                  <label htmlFor="pp-lastName">Sobrenome</label>
                   <input
-                    id="pp-user"
-                    value={draft.username}
-                    autoComplete="username"
-                    onChange={(e) =>
-                      setDraft({ ...draft, username: e.target.value.replace(/\s/g, '') })
-                    }
+                    id="pp-lastName"
+                    value={draft.lastName}
+                    autoComplete="family-name"
+                    onChange={(e) => setDraft({ ...draft, lastName: e.target.value })}
                   />
                 </div>
                 <div className="field" style={{ marginBottom: 2 }}>
-                  <label htmlFor="pp-company">Empresa</label>
+                  <label htmlFor="pp-email">E-mail</label>
                   <input
-                    id="pp-company"
-                    value={draft.company}
-                    onChange={(e) => setDraft({ ...draft, company: e.target.value })}
+                    id="pp-email"
+                    type="email"
+                    value={draft.email}
+                    autoComplete="email"
+                    onChange={(e) => setDraft({ ...draft, email: e.target.value })}
                   />
                 </div>
               </div>
@@ -453,13 +455,23 @@ export default function ProfileV2(props: ProfileV2Props) {
                 className="cta"
                 style={{ marginTop: 16 }}
                 onClick={async () => {
-                  const name = draft.name.trim();
-                  if (!name) {
-                    onToast('Informe um nome de exibição.');
+                  const firstName = draft.firstName.trim();
+                  const lastName = draft.lastName.trim();
+                  const email = draft.email.trim();
+                  if (!firstName) {
+                    onToast('Informe seu nome.');
+                    return;
+                  }
+                  if (!lastName) {
+                    onToast('Informe seu sobrenome.');
+                    return;
+                  }
+                  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+                    onToast('Informe um e-mail válido.');
                     return;
                   }
                   try {
-                    await onProfileChange({ ...draft, name });
+                    await onProfileChange({ firstName, lastName, email });
                     onToast('Dados salvos.');
                     setView('profile');
                   } catch {
@@ -478,8 +490,9 @@ export default function ProfileV2(props: ProfileV2Props) {
                   textAlign: 'center',
                 }}
               >
-                Ao salvar, o nome e o usuário mudam na hora no cabeçalho do Perfil. A foto e
-                os dados ficam salvos na sua conta.
+                Ao salvar, o nome e o e-mail mudam na hora no cabeçalho do Perfil. A foto e
+                os dados ficam salvos na sua conta. O nome completo e o e-mail são como
+                você entra no app.
               </p>
             </>
           )}

@@ -13,6 +13,7 @@ import type {
   CategoryGoalRecord,
   CategoryRecord,
   FinanceRepository,
+  LoginUserRecord,
   PhysicalAssetRecord,
   PluggyItemRecord,
   ProfilePatch,
@@ -22,6 +23,7 @@ import type {
   TxFlag,
 } from '@/lib/db/repository';
 import { installmentInMonth } from '@/lib/db/repository';
+import { fullName, normalizeEmail, normalizeName } from '@/lib/auth/password';
 import type { Card, FixedBill, Installment, Transaction } from '@/lib/types';
 import { PrismaFinanceRepository } from '@/lib/db/prisma';
 
@@ -294,14 +296,17 @@ export class MemoryRepository implements FinanceRepository {
 
   // ── Perfil do usuário ──
   private profiles = new Map<string, ProfileRecord>();
+  /** Hash bcryptjs da senha, por usuário (nunca sai do servidor). */
+  private passwordHashes = new Map<string, string>();
 
   async getProfile(userId: string): Promise<ProfileRecord> {
     return (
       this.profiles.get(userId) ?? {
-        displayName: null,
-        username: null,
-        company: null,
+        firstName: null,
+        lastName: null,
+        email: null,
         photoUrl: null,
+        hasPassword: this.passwordHashes.has(userId),
       }
     );
   }
@@ -309,13 +314,57 @@ export class MemoryRepository implements FinanceRepository {
   async updateProfile(userId: string, patch: ProfilePatch): Promise<ProfileRecord> {
     const current = await this.getProfile(userId);
     const next: ProfileRecord = {
-      displayName: patch.displayName !== undefined ? patch.displayName : current.displayName,
-      username: patch.username !== undefined ? patch.username : current.username,
-      company: patch.company !== undefined ? patch.company : current.company,
+      firstName: patch.firstName !== undefined ? patch.firstName : current.firstName,
+      lastName: patch.lastName !== undefined ? patch.lastName : current.lastName,
+      email: patch.email !== undefined ? patch.email : current.email,
       photoUrl: patch.photoUrl !== undefined ? patch.photoUrl : current.photoUrl,
+      hasPassword: this.passwordHashes.has(userId),
     };
     this.profiles.set(userId, next);
     return next;
+  }
+
+  // ── Login por usuário ──
+
+  private toLoginUser(userId: string): LoginUserRecord | null {
+    const p = this.profiles.get(userId);
+    if (!p) return null;
+    return {
+      id: userId,
+      firstName: p.firstName,
+      lastName: p.lastName,
+      email: p.email ?? '',
+      passwordHash: this.passwordHashes.get(userId) ?? null,
+    };
+  }
+
+  async findLoginUser(identifier: string): Promise<LoginUserRecord | null> {
+    const needle = normalizeName(identifier).toLowerCase();
+    if (!needle) return null;
+    for (const userId of this.profiles.keys()) {
+      const u = this.toLoginUser(userId);
+      if (!u || !u.passwordHash) continue;
+      const email = normalizeEmail(u.email);
+      const name = fullName(u.firstName ?? '', u.lastName ?? '').toLowerCase();
+      if (needle === email || (name && needle === name)) return u;
+    }
+    return null;
+  }
+
+  async getLoginUserById(id: string): Promise<LoginUserRecord | null> {
+    return this.toLoginUser(id);
+  }
+
+  async hasAnyPassword(): Promise<boolean> {
+    return this.passwordHashes.size > 0;
+  }
+
+  async setPasswordIfUnset(userId: string, passwordHash: string): Promise<boolean> {
+    if (this.passwordHashes.has(userId)) return false;
+    this.passwordHashes.set(userId, passwordHash);
+    const current = this.profiles.get(userId);
+    if (current) this.profiles.set(userId, { ...current, hasPassword: true });
+    return true;
   }
 }
 

@@ -5,7 +5,9 @@ import { COOKIE_NAME, verifySessionToken } from '@/lib/auth/session';
  * Protege TODAS as rotas, exceto /login e as rotas de autenticação.
  * Sem sessão válida: páginas redirecionam para /login; chamadas de API
  * recebem 401. O deploy pode ser público na Vercel — o conteúdo continua
- * privado, só entra quem tem a senha (APP_PASSWORD_HASH).
+ * privado, só entra quem tem nome/e-mail + senha de usuário (a sessão
+ * carrega o userId; a passphrase compartilhada deixou de ser o acesso
+ * na Tarefa 2).
  */
 export async function middleware(req: NextRequest) {
   const token = req.cookies.get(COOKIE_NAME)?.value;

@@ -38,10 +38,22 @@ const FRIENDLY_PATTERNS: RegExp[] = [
   /^Mês inválido\./,
   /^Conexão não identificada\./,
   /^(Meta|Bem|Movimentação|Sugestão) não identificad[oa]\./,
-  // Login (src/app/api/auth/login/route.ts).
+  // Login (src/app/api/auth/login/route.ts + setup/set-password).
   /^Senha incorreta\./,
+  /^Nome, e-mail ou senha incorretos\./,
   /^Muitas tentativas\./,
   /^Login indisponível/,
+  /^A senha precisa ter:/,
+  /^As senhas não coincidem\./,
+  /^A conta já tem uma senha/,
+  /^Informe seu (nome|sobrenome|e-mail)/,
+  /^Informe um e-mail válido\./,
+  /^Não foi possível concluir a configuração/,
+  /^Você já tem uma senha definida\./,
+  /^Defina uma senha primeiro/,
+  /^O nome é muito longo/,
+  /^O sobrenome é muito longo/,
+  /^O e-mail é muito longo/,
 ];
 
 /** true quando a mensagem já é amigável e pode ser exibida ao usuário. */

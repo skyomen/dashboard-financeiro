@@ -136,10 +136,11 @@ export interface FinanceProvider {
     gradient: Card['gradient'];
     variant?: string;
   }): Promise<Card>;
-  /** Perfil do usuário (tabela users): foto + nome de exibição + nome de
-   * usuário + empresa. Sem perfil, todos os campos são null. */
+  /** Perfil do usuário (tabela users): nome + sobrenome + e-mail + foto.
+   * Sem perfil, os campos são null. */
   getProfile(): Promise<UserProfile>;
-  /** Atualiza o perfil (patch parcial; `null` limpa username, company ou
-   * foto). Rejeita nome vazio e foto inválida ou grande demais. */
+  /** Atualiza o perfil (patch parcial; `null` limpa a foto). Rejeita
+   * nome/sobrenome/e-mail vazios ou inválidos e foto inválida ou grande
+   * demais. */
   updateProfile(patch: Partial<UserProfile>): Promise<UserProfile>;
 }
