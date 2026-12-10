@@ -1042,12 +1042,7 @@ Decisões do usuário (2026-12-10, todas respondidas) executadas em ordem, um it
    412b4af8, deploy dpl_D26oNWDEsFg3Wi6icvc1PfBEdWr2 READY). Colunas
    `users.photoUrl`/`displayName`/`username`/`company` + `GET`/`PATCH
    /api/profile + tela de onboarding no primeiro acesso (foto + nome,
-   mini cadastro); Perfil passa a ler/salvar do banco. **PENDENTE:
-   colunas NÃO aplicadas no banco ao vivo** — rodar
-   `supabase/migrations/20261210_profile_columns.sql` no editor SQL do
-   painel do Supabase (DB_SETTLE); até lá, a rota devolve 500 em
-   produção e o onboarding não aparece (ver § "ITEM 2" ao fim da
-   Fase 8).
+   mini cadastro); Perfil passa a ler/salvar do banco. **Migração aplicada no banco ao vivo em 2026-12-10** (colunas `photoUrl`, `displayName`, `username` e `company` confirmadas na tabela `users` do DB_SETTLE via painel do Supabase); a rota passa a funcionar quando o banco estiver alcançável (item 10).
 3. **RevPoints** — FEITO em 2026-12-10 (commit
    ed55bbb2e406336ce6c9b286605d9036281c0aa1, deploy
    dpl_GxuLCB78Pesu3KhfqmzQmWrm3nEq READY). Não havia nenhuma referência em
@@ -1121,7 +1116,7 @@ Decisões do usuário (2026-12-10, todas respondidas) executadas em ordem, um it
    reais dele (o banco continua inacessível pelo pooler `.co`, então hoje
    veria os estados vazios honestos).
 9. **"Comprometido 6 meses"** — usar o committed total da projeção (mesmo do Fluxo de Caixa).
-10. **Banco (.com)** — trocar o host do pooler de `.co` para `.com` no Vercel + `.env.local`, redeploy, verificar. Se não resolver, NÃO comprar add-on pago — reportar o diagnóstico.
+10. **Banco (.com)** — FEITO em 2026-12-10 (redeploy dpl_B9cY7SRBVeTKdxMnHk7G6FD2Hjhn READY, promovido a produção via assign_alias dos dois domínios). Host do pooler trocado de `.co` para `.com` (`aws-0-sa-east-1.pooler.supabase.com:5432`) na variável `DATABASE_URL` do Vercel (todos os targets) + `.env.local`; redeploy do commit 5a9c2cab; verificação ao vivo 307/401/200; sem erros de runtime na última hora; host `.com` resolve e aceita TCP 5432. Ressalva: nenhuma rota pré-login toca o banco (o login é só comparação de hash), então a prova definitiva de ponta a ponta aguarda o login dele no celular. Nada pago foi comprado.
 11. **Pluggy** — registrar o webhook, verificar o endpoint (401 sem assinatura é o esperado) e a geração de connect-token; preparar o fluxo para ele completar no celular.
 12. **Teste no celular** — só depois do onboarding corrigido; não pedir teste intermediário.
 13. **Arquivos v1 no GitHub** — remover com commit COM deleção (snapshot não apaga arquivos).
