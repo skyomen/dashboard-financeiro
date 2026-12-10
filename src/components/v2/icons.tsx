@@ -277,6 +277,113 @@ export function IconCatGeneric(p: P): JSX.Element {
 
 /** Normaliza o nome da categoria e devolve o ícone + a classe de cor da
  * prévia quando conhecida; senão, o ícone genérico (a cor vem da API). */
+/* ── Perfil / Configurações (Fase 6) ──
+   Ícones sólidos brancos da prévia (#ov-profile, #ov-security,
+   #ov-settings): preenchidos, como no print de referência. */
+
+function fillBase(props: P) {
+  return {
+    viewBox: '0 0 24 24',
+    fill: 'currentColor',
+    stroke: 'none',
+    className: props.className,
+    style: props.style,
+    'aria-hidden': true,
+  };
+}
+
+export function IconPerson(p: P): JSX.Element {
+  return (
+    <svg {...fillBase(p)}>
+      <path d="M12 12c2.2 0 4-1.8 4-4s-1.8-4-4-4-4 1.8-4 4 1.8 4 4 4zm0 2c-2.7 0-8 1.3-8 4v2h16v-2c0-2.7-5.3-4-8-4z" />
+    </svg>
+  );
+}
+
+export function IconShieldCheck(p: P): JSX.Element {
+  return (
+    <svg {...fillBase(p)}>
+      <path d="M12 1.8 3.5 5.2v6.1c0 5.3 3.6 10.2 8.5 11.9 4.9-1.7 8.5-6.6 8.5-11.9V5.2L12 1.8zm-1.6 14.6-3-3 1.4-1.4 1.6 1.6 4.2-4.2 1.4 1.4-5.6 5.6z" />
+    </svg>
+  );
+}
+
+export function IconHelp(p: P): JSX.Element {
+  return (
+    <svg {...fillBase(p)}>
+      <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 17h-2v-2h2v2zm2.07-7.75-.9.92C13.45 12.9 13 13.5 13 15h-2v-.5c0-1.1.45-2.1 1.17-2.83l1.24-1.26c.37-.36.59-.86.59-1.41 0-1.1-.9-2-2-2s-2 .9-2 2H8c0-2.21 1.79-4 4-4s4 1.79 4 4c0 .88-.36 1.68-.93 2.25z" />
+    </svg>
+  );
+}
+
+export function IconGear(p: P): JSX.Element {
+  return (
+    <svg {...fillBase(p)}>
+      <path d="M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58c.18-.14.23-.41.12-.61l-1.92-3.32c-.12-.22-.37-.29-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54c-.04-.24-.24-.41-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59-.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58c-.18.14-.23.41-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z" />
+    </svg>
+  );
+}
+
+export function IconLogout(p: P): JSX.Element {
+  return (
+    <svg {...fillBase(p)}>
+      <path d="M17 7l-1.41 1.41L18.17 11H8v2h10.17l-2.58 2.58L17 17l5-5-5-5zM4 5h8V3H4c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h8v-2H4V5z" />
+    </svg>
+  );
+}
+
+export function IconLock(p: P): JSX.Element {
+  return (
+    <svg {...fillBase(p)}>
+      <path d="M12 2a5 5 0 0 0-5 5v3H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8a2 2 0 0 0-2-2h-1V7a5 5 0 0 0-5-5zm-3 8V7a3 3 0 1 1 6 0v3H9zm3 3.2c1 0 1.8.8 1.8 1.8 0 .7-.4 1.3-1 1.6V18h-1.6v-1.4c-.6-.3-1-1-1-1.6 0-1 .8-1.8 1.8-1.8z" />
+    </svg>
+  );
+}
+
+export function IconDiamond(p: P): JSX.Element {
+  return (
+    <svg {...fillBase(p)}>
+      <path d="M19 3H5L2 9l10 12L22 9l-3-6zM9.62 8l1.5-3h1.76l1.5 3H9.62zM11 10v6.68L5.44 10H11zm2 0h5.56L13 16.68V10zm6.26-2h-3.65l-1.5-3h3.65l1.5 3zM6.24 5h3.65l-1.5 3H4.74l1.5-3z" />
+    </svg>
+  );
+}
+
+export function IconCamera(p: P): JSX.Element {
+  return (
+    <svg {...base(p, 2)}>
+      <path d="M4 8h2.2l1.7-2.4A1.6 1.6 0 0 1 9.2 4.8h5.6c.5 0 1 .3 1.3.8L17.8 8H20a1.6 1.6 0 0 1 1.6 1.6V18a1.6 1.6 0 0 1-1.6 1.6H4A1.6 1.6 0 0 1 2.4 18V9.6A1.6 1.6 0 0 1 4 8Z" />
+      <circle cx="12" cy="13" r="3.4" />
+    </svg>
+  );
+}
+
+export function IconBell(p: P): JSX.Element {
+  return (
+    <svg {...fillBase(p)}>
+      <path d="M12 22c1.3 0 2.4-1.1 2.4-2.4H9.6C9.6 20.9 10.7 22 12 22zm7-5.3v.8H5v-.8l1.8-1.8v-4.7C6.8 6.7 9 4.3 12 4.1V3.6c0-.8.7-1.6 1.6-1.6s1.6.7 1.6 1.6v.5c3 .3 5.1 2.6 5.1 6.1v4.7l1.7 1.8z" />
+    </svg>
+  );
+}
+
+export function IconEyeOff(p: P): JSX.Element {
+  return (
+    <svg {...fillBase(p)}>
+      <path
+        fillRule="evenodd"
+        d="M12 4.5C7 4.5 2.7 7.6 1 12c1.7 4.4 6 7.5 11 7.5s9.3-3.1 11-7.5c-1.7-4.4-6-7.5-11-7.5zm0 12.5a5 5 0 1 1 0-10 5 5 0 0 1 0 10zm0-8.2a3.2 3.2 0 1 0 0 6.4 3.2 3.2 0 0 0 0-6.4z"
+      />
+    </svg>
+  );
+}
+
+export function IconBolt(p: P): JSX.Element {
+  return (
+    <svg {...fillBase(p)}>
+      <path d="M13.5 2 4.5 13.5h5.7L9 22l9-11.5h-5.7l1.2-8.5z" />
+    </svg>
+  );
+}
+
 export function categoryIcon(name: string): { Icon: (p: P) => JSX.Element; cls: string } {
   const key = name
     .normalize('NFD')

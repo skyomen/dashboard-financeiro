@@ -538,12 +538,48 @@ estados vazios honestos).
 
 ### Fase 6 — Perfil, Configurações, Mais, Busca
 
-Perfil + subpáginas (Dados pessoais, Segurança, FAQ, Configurações),
-sheet Mais, Busca (`#ov-search`). Foto/nome: decidir conforme G7 antes
-desta fase. Segurança: trocar senha? Não há troca de passphrase hoje —
-manter só o que existe (o PIN/Face ID da prévia não é portado).
-**Verificar:** prefs de tema/ocultar valores/reduzir animação funcionam e
-persistem; FAQ abre/fecha.
+**FEITA em 2026-12-10 (commit a incluir no push Fase 6).** Telas novas em
+`src/components/v2/ProfileV2.tsx` (CSS em `profile.css`: menu, switch,
+FAQ, foto, plano, temas, ocultar valores, reduzir animações) +
+`src/components/v2/SearchV2.tsx`, prefs de exibição em
+`src/lib/v2/prefs.ts` (localStorage `df-v2-prefs`, só para prefs) e sheet
+Mais no shell. Perfil (`#ov-profile`): foto grande com selo de câmera,
+nome/usuário/empresa, cartão do plano, menu Dados pessoais / Segurança /
+Perguntas frequentes / Configurações e Sair. Dados pessoais edita nome,
+usuário e empresa; a foto vem da galeria ou da câmera (inputs nativos) e
+pode ser removida. **Foto e nome são SÓ NA SESSÃO** (G7, decisão pendente
+com o usuário): vivem no estado do shell e somem ao sair — nenhuma coluna
+no banco, nenhum localStorage para dado de usuário. Segurança mostra só o
+que existe: a senha de acesso (a mesma do login, sem troca dentro do app),
+a sessão e Sair (POST /api/auth/logout → /login); o PIN/Face ID, o
+bloqueio automático e a tela de bloqueio da prévia não foram portados, e
+o "Recomeçar a prévia" e a data de "Último login" (mock) saíram. FAQ com
+as 10 perguntas da prévia, corrigidas: sem "3 de 5 (Nubank, XP e Inter)",
+sem "saldo previsto" no Total a pagar e sem "senha de 4 dígitos e acesso
+facial" na proteção. Configurações: tema Suave/Escuro/Vibrante (classes
+no device, com efeito imediato inclusive nos painéis e nas folhas),
+ocultar valores (blur nos valores das telas), reduzir animações e os 3
+interruptores de notificação — as notificações ainda não são enviadas
+pelo app, e a tela diz isso; a preferência fica salva. Busca
+(`#ov-search`): lançamentos do mês selecionado por nome, categoria,
+cartão/conta ou valor (mesma regra de Movimentações), com contagem e
+total movimentado; atalhos Cartões / Parcelas / Contas fixas / Projeção
+abrem as telas v2; sem ATIVOS/ações. Sheet Mais (mais translúcida que as
+outras folhas, `rgba(29,31,38,.52)`): Tema, Perfil, Configurações — fecha
+ao tocar fora, ao arrastar para baixo (alça/título) ou ao escolher um
+item; "Dados" foi removido e o sheet-data sai junto, não foi construído.
+Verificado localmente: typecheck 0 erros, build OK, servidor de produção
+local em modo mock (12/12: login 307→/login, /api/dashboard 401 sem auth,
+/login 200, APIs com dados; Home SSR com Mais/sheet-mais/Pesquisar e sem
+os toasts da Fase 6) e em modo db (12/12: o erro conhecido do pooler
+`.co`; APIs 500/501 honestas, Home 200 com estados vazios) e interação
+jsdom 43/43 (perfil + subpáginas, edição de nome, FAQ abre/fecha, tema e
+prefs persistem em localStorage, busca por nome/cartão/valor, chips,
+sheet Mais abre/fecha por item e por scrim, folha da foto). Falta
+verificar no celular do usuário: visual do Perfil/subpáginas, foto pela
+câmera/galeria, tema e ocultar valores com os dados reais dele (o banco
+continua inacessível pelo pooler `.co`, então hoje veria os estados
+vazios honestos).
 
 ### Fase 7 — Categorias com metas + Patrimônio
 
@@ -586,15 +622,16 @@ entra no Patrimônio total.
   dados do Overpass são comunitários (podem faltar ATMs); geolocalização
   precisa de permissão; testar na Fase 3 no aparelho.
 - 3º valor do carrossel (Saldo previsto) **não confirmado** pelo usuário.
-- Itens do Mais (Perfil, Configurações) **não confirmados**.
+- Itens do Mais (Tema, Perfil, Configurações) **confirmados na Fase 6**
+  (2026-12-10); "Dados" foi removido e o `sheet-data` saiu junto.
 - Oferta de remover o handle de arraste dos sheets: sem resposta.
 - Feedback de tamanho de ícones: sem resposta.
 - Oferta de trocar os ícones emoji restantes: sem resposta.
 - Top blur do sheet de cartões: **não confirmado** no celular.
 - RevPoints: estava no escopo aprovado, mas **não existe** na prévia —
   construir ou descartar?
-- `sheet-data` (Dados): "Dados" foi removido do Mais — confirmar se o
-  sheet sai junto.
+- `sheet-data` (Dados): "Dados" foi removido do Mais — **o sheet saiu
+  junto na Fase 6 (2026-12-10)**.
 - O vídeo do Revolut mostrava 4 itens na barra inferior sem aba Crypto,
   enquanto prints antigos mostravam a aba Crypto — irrelevante para o
   port (nossa nav tem 3 itens), registrado só para não reintroduzir nada.

@@ -53,6 +53,8 @@ export interface HomeV2Props {
   onOpenV1Page: (page: V1PageId) => void;
   /** Abre a tela de Cartões v2 (Fase 3); com id, abre o detalhe do cartão. */
   onOpenCards: (cardId?: string) => void;
+  /** Abre o sheet Mais v2 (Fase 6). */
+  onOpenMais: () => void;
   onBgChange: (cls: string) => void;
   onPtrPulling: (pulling: boolean) => void;
 }
@@ -139,6 +141,7 @@ export default function HomeV2(props: HomeV2Props) {
     onSwitchTab,
     onOpenV1Page,
     onOpenCards,
+    onOpenMais,
     onBgChange,
     onPtrPulling,
   } = props;
@@ -524,7 +527,7 @@ export default function HomeV2(props: HomeV2Props) {
               </span>
               Fluxo de Caixa
             </button>
-            <button type="button" onClick={() => onToast('O menu Mais chega na Fase 6 — Perfil e configurações')}>
+            <button type="button" onClick={onOpenMais}>
               <span className="qc">
                 <IconMore />
               </span>

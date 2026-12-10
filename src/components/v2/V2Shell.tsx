@@ -17,10 +17,11 @@
  *     Fechamento), com os dados reais. O ícone de Análise do topo abre
  *     o deck de 6 slides (AnalysisDeck).
  *
- * Atalhos que ainda não têm tela v2 (Adicionar, Mais) são toast com a
+ * Atalhos que ainda não têm tela v2 (Adicionar) são toast com a
  * fase de chegada. Parcelas e Contas fixas já são v2 (Fase 4), Cartões
- * já é v2 (Fase 3) e o Fluxo de Caixa já é v2 (Fase 5, CashFlowV2) —
- * overlays sobre a Home, com dados reais.
+ * já é v2 (Fase 3), o Fluxo de Caixa já é v2 (Fase 5, CashFlowV2) e
+ * Perfil/Configurações/Mais/Busca já são v2 (Fase 6) — overlays e sheet
+ * sobre a Home, com dados reais.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { currentMonthKey } from '@/lib/month';
@@ -43,6 +44,7 @@ import {
   type FixedBillsResponse,
 } from '@/lib/v2/api';
 import Dashboard, { type Page } from '@/components/Dashboard';
+import { loadPrefs, savePrefs, type V2Prefs } from '@/lib/v2/prefs';
 import AnalysisDeck from './AnalysisDeck';
 import AnalysisV2 from './AnalysisV2';
 import CardsV2 from './CardsV2';
@@ -51,6 +53,8 @@ import FixedV2 from './FixedV2';
 import HomeV2, { type V1PageId } from './HomeV2';
 import MovesV2 from './MovesV2';
 import ParcelsV2 from './ParcelsV2';
+import ProfileV2, { type ProfileData, type ProfileView } from './ProfileV2';
+import SearchV2 from './SearchV2';
 import { SETTLE_LOGO_G1 } from './logo';
 import {
   IconAnalysisTab,
@@ -101,6 +105,75 @@ export default function V2Shell() {
      "Abrir a projeção" da Análise e do deck. ── */
   const [deckOpen, setDeckOpen] = useState(false);
   const [cashFlowOpen, setCashFlowOpen] = useState(false);
+
+  /* ── Perfil + Configurações + Busca v2 (Fase 6) ── */
+  const [profileOpen, setProfileOpen] = useState(false);
+  const [profileInitialView, setProfileInitialView] = useState<ProfileView | null>(null);
+  const openProfile = useCallback((view: ProfileView) => {
+    setProfileInitialView(view);
+    setProfileOpen(true);
+  }, []);
+  const [searchOpen, setSearchOpen] = useState(false);
+
+  /* ── Perfil na sessão (G7, decisão pendente): foto (data-URL) e
+     nome/usuário/empresa vivem só aqui e somem ao sair. Não há coluna
+     no banco nem localStorage para dado de usuário. ── */
+  const [photoUrl, setPhotoUrl] = useState<string | null>(null);
+  const [profile, setProfile] = useState<ProfileData>({
+    name: 'Meykson',
+    username: 'meykson',
+    company: 'MK Data Solutions',
+  });
+
+  /* ── Preferências de exibição (G8): tema, ocultar valores, reduzir
+     animações e notificações — persistem em localStorage (só prefs). ── */
+  const [prefs, setPrefs] = useState<V2Prefs>(() => loadPrefs());
+  const updatePrefs = useCallback((next: V2Prefs) => {
+    setPrefs(next);
+    savePrefs(next);
+  }, []);
+
+  /* ── Sheet Mais v2 (Fase 6): translúcida, fecha ao tocar fora, ao
+     arrastar para baixo (a partir da alça ou do título) ou ao escolher
+     um item. Itens confirmados: Tema, Perfil, Configurações. "Dados"
+     foi removido — o sheet-data sai junto, não existe aqui. ── */
+  const [maisOpen, setMaisOpen] = useState(false);
+  const [maisDy, setMaisDy] = useState(0);
+  const maisDrag = useRef({ startY: 0, dy: 0, dragging: false, pid: -1 });
+  const maisClose = useCallback(() => {
+    setMaisOpen(false);
+    setMaisDy(0);
+    maisDrag.current.dragging = false;
+  }, []);
+  const maisSheetRef = useRef<HTMLDivElement | null>(null);
+  const onMaisPointerDown = (e: React.PointerEvent) => {
+    if (!maisOpen) return;
+    const t = e.target as HTMLElement;
+    const isHandle = t.classList?.contains('grab');
+    const isTitle = t.tagName === 'H3';
+    if (!isHandle && !isTitle) return;
+    maisDrag.current = { startY: e.clientY, dy: 0, dragging: true, pid: e.pointerId };
+    try {
+      maisSheetRef.current?.setPointerCapture(e.pointerId);
+    } catch {
+      /* Sem captura: o arraste continua valendo até o pointerup. */
+    }
+    e.preventDefault();
+  };
+  const onMaisPointerMove = (e: React.PointerEvent) => {
+    const d = maisDrag.current;
+    if (!d.dragging || e.pointerId !== d.pid) return;
+    const dy = e.clientY - d.startY;
+    d.dy = dy;
+    setMaisDy(dy < 0 ? dy * 0.3 : dy);
+  };
+  const onMaisPointerUp = (e: React.PointerEvent) => {
+    const d = maisDrag.current;
+    if (!d.dragging || e.pointerId !== d.pid) return;
+    if (d.dy > 90) maisClose();
+    else setMaisDy(0);
+    d.dragging = false;
+  };
 
   /* ── Splash (decisão do usuário, 2026-12-10): logo Settle G1 sobre o
      fundo do app; aparece rápido e some sozinho na abertura. Só na
@@ -261,10 +334,16 @@ export default function V2Shell() {
   }
 
   const cards = data?.cards ?? [];
+  const profileInitial = profile.name.trim().charAt(0).toUpperCase() || 'M';
+  const deviceThemeCls =
+    prefs.theme === 'escuro' ? ' theme-escuro' : prefs.theme === 'vibrante' ? ' theme-vibrante' : '';
+  const devicePrefsCls = `${deviceThemeCls}${prefs.hideValues ? ' values-hidden' : ''}${
+    prefs.reduceMotion ? ' reduce-motion' : ''
+  }`;
 
   return (
     <div className="v2-page">
-      <div className={`v2 device${ptrPulling ? ' ptr-pull' : ''}`}>
+      <div className={`v2 device${ptrPulling ? ' ptr-pull' : ''}${devicePrefsCls}`}>
         {/* Fundos */}
         <div className={`bg-layer ${bgLayers.a}${bgLayers.onA ? ' on' : ''}`} />
         <div className={`bg-layer ${bgLayers.b}${!bgLayers.onA ? ' on' : ''}`} />
@@ -276,17 +355,14 @@ export default function V2Shell() {
           <span className="tb-blur tb-l5" />
           <button
             type="button"
-            className="avatar"
-            onClick={() => showToast('O Perfil chega na Fase 6 — configurações e dados pessoais')}
+            className={`avatar${photoUrl ? ' has-photo' : ''}`}
+            onClick={() => openProfile('profile')}
             aria-label="Perfil"
           >
-            M<span className="dot" />
+            {photoUrl ? <img className="profile-img" src={photoUrl} alt="" /> : profileInitial}
+            <span className="dot" />
           </button>
-          <button
-            type="button"
-            className="search-pill"
-            onClick={() => showToast('A busca chega na Fase 6')}
-          >
+          <button type="button" className="search-pill" onClick={() => setSearchOpen(true)}>
             <IconSearch />
             Pesquisar
           </button>
@@ -325,6 +401,7 @@ export default function V2Shell() {
             onSwitchTab={switchTab}
             onOpenV1Page={openV1Page}
             onOpenCards={openCards}
+            onOpenMais={() => setMaisOpen(true)}
             onBgChange={handleBgChange}
             onPtrPulling={setPtrPulling}
           />
@@ -425,6 +502,147 @@ export default function V2Shell() {
           data={data}
           accounts={accounts}
         />
+
+        {/* Perfil + Configurações v2 (Fase 6) — overlay sobre a Home */}
+        <ProfileV2
+          open={profileOpen}
+          onClose={() => setProfileOpen(false)}
+          initialView={profileInitialView}
+          onInitialViewConsumed={() => setProfileInitialView(null)}
+          photoUrl={photoUrl}
+          onPhotoChange={setPhotoUrl}
+          profile={profile}
+          onProfileChange={setProfile}
+          prefs={prefs}
+          onPrefsChange={updatePrefs}
+          pluggyCount={pluggyCount}
+          onToast={showToast}
+        />
+
+        {/* Busca v2 (Fase 6) — overlay sobre a Home */}
+        <SearchV2
+          open={searchOpen}
+          onClose={() => setSearchOpen(false)}
+          month={month}
+          transactions={transactions}
+          cards={cards}
+          onOpenCards={() => openCards()}
+          onOpenParcels={() => setParcelsOpen(true)}
+          onOpenFixed={() => setFixedOpen(true)}
+          onOpenCashFlow={() => setCashFlowOpen(true)}
+        />
+
+        {/* Sheet Mais v2 (Fase 6) — mais translúcida que as outras folhas */}
+        {maisOpen && <div className="scrim on" onClick={maisClose} aria-hidden />}
+        <div
+          ref={maisSheetRef}
+          className={`sheet sheet-mais${maisOpen ? ' on' : ''}`}
+          role="dialog"
+          aria-label="Mais"
+          aria-hidden={!maisOpen}
+          onPointerDown={onMaisPointerDown}
+          onPointerMove={onMaisPointerMove}
+          onPointerUp={onMaisPointerUp}
+          onPointerCancel={onMaisPointerUp}
+          style={
+            maisDy
+              ? { transform: `translateY(${maisDy}px)`, transition: 'none' }
+              : undefined
+          }
+        >
+          <div className="grab" />
+          <h3>Mais</h3>
+          <p className="sub">Atalhos da sua conta.</p>
+          <button
+            type="button"
+            className="sheet-row"
+            onClick={() => {
+              maisClose();
+              openProfile('settings');
+            }}
+          >
+            <span className="ic">
+              <svg
+                width="27"
+                height="27"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.9"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <path d="M12 3.5a8.5 8.5 0 1 0 8.5 8.5A6.8 6.8 0 0 1 12 3.5Z" />
+              </svg>
+            </span>
+            <span className="grow">
+              <span className="t1">Tema</span>
+              <br />
+              <span className="t2">Aparência do app</span>
+            </span>
+            <span style={{ color: 'var(--ink-55)', fontSize: 22 }}>›</span>
+          </button>
+          <button
+            type="button"
+            className="sheet-row"
+            onClick={() => {
+              maisClose();
+              openProfile('profile');
+            }}
+          >
+            <span className="ic">
+              <svg
+                width="27"
+                height="27"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.9"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <circle cx="12" cy="8" r="3.8" />
+                <path d="M4.8 20a7.4 7.4 0 0 1 14.4 0" />
+              </svg>
+            </span>
+            <span className="grow">
+              <span className="t1">Perfil</span>
+              <br />
+              <span className="t2">Sua conta e plano</span>
+            </span>
+            <span style={{ color: 'var(--ink-55)', fontSize: 22 }}>›</span>
+          </button>
+          <button
+            type="button"
+            className="sheet-row"
+            onClick={() => {
+              maisClose();
+              openProfile('settings');
+            }}
+          >
+            <span className="ic">
+              <svg
+                width="27"
+                height="27"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.9"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <circle cx="12" cy="12" r="3.2" />
+                <path d="M12 3.2v2.6M12 18.2v2.6M3.2 12h2.6M18.2 12h2.6M5.8 5.8l1.8 1.8M16.4 16.4l1.8 1.8M18.2 5.8l-1.8 1.8M7.6 16.4l-1.8 1.8" />
+              </svg>
+            </span>
+            <span className="grow">
+              <span className="t1">Configurações</span>
+              <br />
+              <span className="t2">Preferências do app</span>
+            </span>
+            <span style={{ color: 'var(--ink-55)', fontSize: 22 }}>›</span>
+          </button>
+        </div>
 
         {/* Bottom nav */}
         <nav className="tabbar" id="tabbar">

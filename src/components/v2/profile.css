@@ -1,0 +1,420 @@
+/**
+ * Estilos de Perfil, Configurações, Busca e do sheet Mais — Fase 6.
+ *
+ * Regras copiadas verbatim da prévia (dashboard-financeiro-segunda-view):
+ * .menu-card/.menu-row, .switch, .faq-*, .profile-photo-*, .plan-premium,
+ * .theme-dot, temas escuro/vibrante, values-hidden e reduce-motion —
+ * escopadas sob `.v2` (mesmo padrão de tokens.css/home.css). O que já
+ * existia (.screen/.scroll/.topbar/.overlay/.sheet/.scrim/.field/.cta/
+ * .seg/.kicker/.screen-title/.card/.chip) NÃO foi duplicado aqui.
+ */
+
+/* ── Menu (Perfil e subpáginas) ── */
+.v2 .menu-card {
+  background: var(--surface);
+  border: 1px solid var(--stroke);
+  border-radius: var(--radius);
+  padding: 4px 18px;
+  -webkit-backdrop-filter: blur(18px) saturate(150%);
+  backdrop-filter: blur(18px) saturate(150%);
+}
+.v2 .menu-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  text-align: left;
+  padding: 15px 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+}
+.v2 .menu-row:last-child {
+  border-bottom: 0;
+}
+.v2 .menu-row .ic {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  flex: none;
+  color: #fff;
+}
+.v2 .menu-row .ic svg {
+  width: 27px;
+  height: 27px;
+  display: block;
+}
+.v2 .menu-row .grow {
+  flex: 1;
+}
+.v2 .menu-row .t1 {
+  font-size: 16.5px;
+  font-weight: 500;
+}
+.v2 .menu-row .t2 {
+  font-size: 13.5px;
+  color: var(--ink-55);
+  line-height: 1.45;
+  display: block;
+  margin-top: 2px;
+}
+.v2 .menu-row .chev {
+  color: var(--ink-55);
+  font-size: 22px;
+  flex: none;
+}
+
+/* ── Perfil: painel mais escuro, como no print de referência ── */
+.v2 .overlay.ov-profile .ov-bg {
+  background: rgba(3, 12, 16, 0.52);
+}
+.v2 .overlay.ov-profile .ov-panel {
+  background: linear-gradient(
+    180deg,
+    #25889f 0%,
+    #18667d 11%,
+    #0e4f65 22%,
+    #0d4256 33%,
+    #0a3847 45%,
+    #07242f 62%,
+    #081e28 82%,
+    #0a1c24 100%
+  );
+}
+.v2 .overlay.ov-profile .card,
+.v2 .overlay.ov-profile .menu-card {
+  background: linear-gradient(180deg, rgba(66, 86, 99, 0.55), rgba(45, 63, 74, 0.55));
+  border-color: rgba(255, 255, 255, 0.07);
+}
+.v2 .overlay.ov-profile .close-btn {
+  background: rgba(74, 102, 116, 0.45);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+/* ── Cartão do plano ── */
+.v2 .plan-premium {
+  border-color: rgba(255, 209, 102, 0.45);
+  box-shadow:
+    0 0 0 1px rgba(255, 209, 102, 0.26),
+    0 0 24px rgba(255, 190, 60, 0.34),
+    0 0 52px rgba(255, 170, 40, 0.15),
+    inset 0 0 20px rgba(255, 200, 80, 0.07);
+}
+.v2 .plan-line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.v2 .plan-ic {
+  flex: none;
+  display: grid;
+  place-items: center;
+  filter: drop-shadow(0 0 7px rgba(255, 200, 70, 0.85));
+  color: #ffd166;
+}
+.v2 .plan-ic svg {
+  width: 26px;
+  height: 26px;
+  display: block;
+}
+.v2 .plan-name {
+  font-size: 20px;
+  font-weight: 800;
+  letter-spacing: 0.01em;
+  background: linear-gradient(92deg, #ffedb0 0%, #ffd166 45%, #f2a93b 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+/* ── Foto do perfil (só na sessão — some ao sair) ── */
+.v2 .profile-photo-wrap {
+  position: relative;
+  width: 104px;
+  height: 104px;
+  margin: 0 auto;
+}
+.v2 .profile-photo-wrap .avatar {
+  width: 104px;
+  height: 104px;
+}
+.v2 .profile-photo-main {
+  cursor: pointer;
+}
+.v2 .profile-photo-main:active {
+  transform: scale(0.96);
+  opacity: 0.88;
+}
+.v2 .profile-cam-badge {
+  position: absolute;
+  right: 1px;
+  bottom: 1px;
+  width: 32px;
+  height: 32px;
+  min-height: 32px;
+  border-radius: 50%;
+  background: rgba(18, 26, 32, 0.94);
+  border: 2px solid rgba(255, 255, 255, 0.9);
+  display: grid;
+  place-items: center;
+  color: #fff;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.38);
+  z-index: 3;
+  padding: 0;
+}
+.v2 .profile-cam-badge svg {
+  width: 16px;
+  height: 16px;
+  display: block;
+}
+.v2 .profile-cam-badge:active {
+  transform: scale(0.9);
+}
+.v2 .pp-photo-wrap {
+  position: relative;
+  width: 84px;
+  height: 84px;
+  margin: 0 auto;
+}
+.v2 .pp-photo-wrap .avatar {
+  width: 84px;
+  height: 84px;
+}
+.v2 .pp-photo-wrap .profile-cam-badge {
+  width: 27px;
+  height: 27px;
+  min-height: 27px;
+}
+.v2 .pp-photo-wrap .profile-cam-badge svg {
+  width: 14px;
+  height: 14px;
+  display: block;
+}
+
+/* ── Interruptor (Configurações) ── */
+.v2 .switch {
+  width: 52px;
+  height: 32px;
+  min-height: 32px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.2);
+  position: relative;
+  flex: none;
+  transition: background 0.25s var(--ease);
+  padding: 0;
+}
+.v2 .switch::after {
+  content: '';
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
+  transition: transform 0.3s var(--spring);
+}
+.v2 .switch[aria-checked='true'] {
+  background: var(--green);
+}
+.v2 .switch[aria-checked='true']::after {
+  transform: translateX(20px);
+}
+
+/* ── FAQ (accordion) ── */
+.v2 .faq-item {
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+}
+.v2 .faq-item:last-child {
+  border-bottom: 0;
+}
+.v2 .faq-q {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  text-align: left;
+  padding: 16px 0;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+.v2 .faq-q .chev {
+  margin-left: auto;
+  flex: none;
+  color: var(--ink-55);
+  transition: transform 0.35s var(--spring);
+  display: grid;
+  place-items: center;
+}
+.v2 .faq-item.open .faq-q .chev {
+  transform: rotate(180deg);
+}
+.v2 .faq-a {
+  display: none;
+  padding: 0 0 16px;
+  font-size: 14.5px;
+  color: var(--ink-72);
+  line-height: 1.55;
+}
+.v2 .faq-item.open .faq-a {
+  display: block;
+  animation: fadeUp 0.4s var(--spring-soft) both;
+}
+
+/* ── Bolinha de prévia de cada tema ── */
+.v2 .theme-dot {
+  display: inline-block;
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  margin-right: 7px;
+  vertical-align: -2px;
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.35),
+    0 1px 4px rgba(0, 0, 0, 0.3);
+}
+
+/* ── Busca: chips de atalho ── */
+.v2 .chips {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin: 12px 0 4px;
+}
+.v2 .chip {
+  background: var(--surface);
+  border: 1px solid var(--stroke);
+  border-radius: 999px;
+  padding: 9px 15px;
+  font-size: 13.5px;
+  font-weight: 600;
+  min-height: 38px;
+  color: var(--ink-72);
+  transition:
+    transform 0.28s var(--spring),
+    opacity 0.2s;
+}
+.v2 .chip:active {
+  transform: scale(0.94);
+  opacity: 0.85;
+}
+.v2 .search-input {
+  background: none;
+  border: 0;
+  outline: none;
+  color: #fff;
+  font-size: 15.5px;
+  width: 100%;
+  min-height: 40px;
+}
+.v2 .search-input::placeholder {
+  color: var(--ink-55);
+}
+
+/* ── Sheet Mais: mais translúcida que as outras folhas ── */
+.v2 .sheet.sheet-mais {
+  background: rgba(29, 31, 38, 0.52);
+  -webkit-backdrop-filter: blur(30px) saturate(160%);
+  backdrop-filter: blur(30px) saturate(160%);
+}
+
+/* ── Temas do degradê (Suave = padrão; Escuro / Vibrante) ──
+   Cada tema redefine também os fundos dos painéis por cima (Perfil,
+   Configurações e demais overlays .ov-home) e das folhas — senão a
+   troca de tema não apareceria na própria tela de Configurações. */
+.v2.theme-escuro {
+  --surface: rgba(255, 255, 255, 0.052);
+  --surface-strong: rgba(255, 255, 255, 0.098);
+  --surface-soft: rgba(255, 255, 255, 0.038);
+}
+.v2.theme-escuro .bg-layer {
+  filter: brightness(0.55) saturate(0.84);
+}
+.v2.theme-escuro .overlay.ov-home .ov-panel {
+  background: linear-gradient(180deg, rgba(8, 34, 43, 0.58), rgba(3, 18, 24, 0.68) 52%, rgba(2, 10, 14, 0.78));
+}
+.v2.theme-escuro .overlay.ov-profile .ov-panel {
+  background: linear-gradient(
+    180deg,
+    #123c47 0%,
+    #0d303c 11%,
+    #092631 22%,
+    #07202b 33%,
+    #051a23 45%,
+    #041319 62%,
+    #040f15 82%,
+    #030c10 100%
+  );
+}
+.v2.theme-escuro .sheet {
+  background: rgba(15, 17, 22, 0.9);
+}
+.v2.theme-escuro .sheet.sheet-mais {
+  background: rgba(15, 17, 22, 0.62);
+}
+.v2.theme-vibrante {
+  --surface: rgba(255, 255, 255, 0.115);
+  --surface-strong: rgba(255, 255, 255, 0.175);
+  --surface-soft: rgba(255, 255, 255, 0.075);
+}
+.v2.theme-vibrante .bg-layer {
+  filter: saturate(1.6) brightness(1.12);
+}
+.v2.theme-vibrante .overlay.ov-home .ov-panel {
+  background: linear-gradient(180deg, rgba(32, 116, 148, 0.42), rgba(11, 62, 86, 0.52) 52%, rgba(7, 32, 46, 0.62));
+}
+.v2.theme-vibrante .overlay.ov-profile .ov-panel {
+  background: linear-gradient(
+    180deg,
+    #31a3c2 0%,
+    #207b99 11%,
+    #156886 22%,
+    #125a74 33%,
+    #0d4a61 45%,
+    #093242 62%,
+    #082833 82%,
+    #0a242f 100%
+  );
+}
+.v2.theme-vibrante .sheet {
+  background: rgba(38, 41, 52, 0.84);
+}
+.v2.theme-vibrante .sheet.sheet-mais {
+  background: rgba(38, 41, 52, 0.58);
+}
+
+/* ── Ocultar valores: desfoca os valores em dinheiro nas telas ──
+   Classes reais dos componentes React (Home, Movimentações, Cartões,
+   Parcelas, Contas fixas, Análise, Fluxo de Caixa, Busca). */
+.v2.values-hidden .balance,
+.v2.values-hidden .tval,
+.v2.values-hidden .mv-total,
+.v2.values-hidden .ccard-amt,
+.v2.values-hidden .mg-val,
+.v2.values-hidden .fixed-total,
+.v2.values-hidden .cf-kpi-val,
+.v2.values-hidden .cf-row-bal,
+.v2.values-hidden .sl-kpi-val,
+.v2.values-hidden .sl-proj-read-val,
+.v2.values-hidden .deck-big,
+.v2.values-hidden .val,
+.v2.values-hidden .vl,
+.v2.values-hidden .month-table td:not(:first-child) {
+  filter: blur(8px);
+}
+
+/* ── Reduzir animações: para as animações (não basta encurtar) ── */
+.v2.reduce-motion *,
+.v2.reduce-motion *::before,
+.v2.reduce-motion *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  animation-delay: 0s !important;
+  transition-duration: 0.01ms !important;
+  transition-delay: 0s !important;
+  scroll-behavior: auto !important;
+}
+.v2.reduce-motion .ptr .ptr-spin,
+.v2.reduce-motion .atm-mini-msg .atm-spin {
+  animation: none !important;
+}
