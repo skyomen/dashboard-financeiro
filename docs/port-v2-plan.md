@@ -629,7 +629,7 @@ como mudança dedicada.
 
 ### Fase 8 — Limpeza e encerramento
 
-**FEITA em 2026-12-10 (commit a incluir no push Fase 8).** Removidos os
+**FEITA em 2026-12-10 (commit 2bdeb43986f2d497fbb89a530c7c74ca3bebc235).** Removidos os
 12 componentes v1 (`Dashboard`, `TransactionsPage`, `CardsPage`,
 `FixedBillsPage`, `ProjectionChart`, `MoneyTimeline`, `MonthSelector`,
 `BottomNav`, `ThemeToggle`, `RevenueChart`, `PluggyPanel`,
