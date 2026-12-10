@@ -1,0 +1,170 @@
+/* Settle — generated from tokens.json */
+:root, [data-theme="light"] {
+  --petroleo-300: #24869e; /* Topo do degradê da marca. Não use como cor de texto. */
+  --petroleo-500: #105369; /* Cor principal da marca em fundo claro: botões, links, logotipo. Texto creme sobre ela passa de 7:1. */
+  --petroleo-700: #0b3c4d; /* Blocos e superfícies escuras; meio do degradê. */
+  --petroleo-800: #072632; /* Superfície mais funda no tema escuro; parte baixa do degradê. */
+  --petroleo-900: #091c24; /* Fundo do tema escuro e base do degradê. */
+  --menta-400: #3ee0ae; /* O ponto final da marca em fundo escuro e destaque no tema escuro. Texto escuro sobre ela passa de 10:1. */
+  --menta-600: #0e9b72; /* O ponto final da marca em fundo claro. Só para elementos gráficos (3,3:1 sobre papel), não para texto. */
+  --creme: #f4f1ea; /* Logotipo e texto sobre fundos petróleo. */
+  --papel: #f9f8f4; /* Fundo claro padrão das telas. */
+  --areia: #efede6; /* Fundo de apoio e áreas secundárias no tema claro. */
+  --tinta: #0b1f1a; /* Texto principal no tema claro. */
+  --bg: var(--papel); /* Fundo da tela. Texto principal passa de 15:1 nos dois temas. */
+  --surface: #ffffff; /* Cartões, campos e painéis sobre o fundo. */
+  --surface-alt: var(--areia); /* Áreas de apoio e fundos de grupos. */
+  --text: var(--tinta); /* Texto principal sobre bg e surface. */
+  --text-muted: #4a5753; /* Texto de apoio e legendas. Mínimo 6,4:1 sobre bg, surface e surface-alt. */
+  --brand: var(--petroleo-500); /* Fundo do botão principal e cor de links. Use on-brand por cima. */
+  --on-brand: var(--creme); /* Texto e ícones sobre brand. */
+  --accent-text: #0a6e51; /* Texto de destaque verde. 5,3:1 ou mais nos dois temas. */
+  --border-control: #8a8777; /* Borda de campos e controles. 3:1 ou mais sobre bg e surface. */
+  --border-subtle: #d9d5c9; /* Divisórias discretas. Não use em controles. */
+  --positive: #0a6e51; /* Entradas, valores a favor, estado concluído (texto). */
+  --negative: #a83a25; /* Saídas, atrasos, erros (texto). Sempre acompanhe de ícone ou palavra, nunca só de cor. */
+  --attention: #8a5a00; /* Avisos e vencimentos próximos (texto). */
+  --glass-fill: rgba(4,22,30,0.52); /* Fundo do vidro: tinta escura translúcida sob o desfoque. Garante texto claro legível (4,5:1 ou mais) mesmo sobre as partes mais claras do degradê. */
+  --glass-sheen: rgba(255,255,255,0.26); /* Brilho no canto superior esquerdo do vidro, em degradê de 160° que some em 38% da altura. */
+  --glass-border: rgba(255,255,255,0.34); /* Borda de 1 px dos painéis e botões de vidro. */
+  --glass-border-control: rgba(255,255,255,0.62); /* Borda de campos de texto em vidro. É a borda que passa de 3:1 contra o fundo. */
+  --glass-primary: rgba(62,224,174,0.84); /* Vidro tingido de menta do botão principal. Texto tinta sobre ele passa de 8:1. */
+  --shadow-glass: 0 10px 30px rgba(2,14,20,0.38), 0 1px 2px rgba(2,14,20,0.25), inset 0 1px 1px rgba(255,255,255,0.55), inset 0 -1px 1px rgba(255,255,255,0.12), inset 0 0 16px rgba(255,255,255,0.07); /* Toda peça de vidro: sombra suave abaixo, mais reflexo de luz na borda de cima, borda de baixo e brilho interno. Use sempre junto com desfoque de 24 px e saturação de 180%. */
+  --shadow-glass-alto: 0 24px 60px rgba(2,14,20,0.5), 0 2px 4px rgba(2,14,20,0.3), inset 0 1px 1px rgba(255,255,255,0.6), inset 0 -1px 1px rgba(255,255,255,0.14), inset 0 0 20px rgba(255,255,255,0.08); /* Painéis flutuantes sobre outros: folhas, menus e barras. Mais profunda que shadow-glass. */
+}
+[data-theme="dark"] {
+  --bg: var(--petroleo-900);
+  --surface: #0f2f3b;
+  --surface-alt: var(--petroleo-800);
+  --text: var(--creme);
+  --text-muted: #a8bbc0;
+  --brand: var(--menta-400);
+  --on-brand: var(--petroleo-900);
+  --accent-text: var(--menta-400);
+  --border-control: #5f8591;
+  --border-subtle: #1b4352;
+  --positive: var(--menta-400);
+  --negative: #ff8f76;
+  --attention: #f2b84b;
+  --glass-fill: rgba(4,22,30,0.52);
+  --glass-sheen: rgba(255,255,255,0.26);
+  --glass-border: rgba(255,255,255,0.34);
+  --glass-border-control: rgba(255,255,255,0.62);
+  --glass-primary: rgba(62,224,174,0.84);
+  --shadow-glass: 0 10px 30px rgba(2,14,20,0.38), 0 1px 2px rgba(2,14,20,0.25), inset 0 1px 1px rgba(255,255,255,0.55), inset 0 -1px 1px rgba(255,255,255,0.12), inset 0 0 16px rgba(255,255,255,0.07);
+  --shadow-glass-alto: 0 24px 60px rgba(2,14,20,0.5), 0 2px 4px rgba(2,14,20,0.3), inset 0 1px 1px rgba(255,255,255,0.6), inset 0 -1px 1px rgba(255,255,255,0.14), inset 0 0 20px rgba(255,255,255,0.08);
+}
+:root {
+  --space-1: 4px; /* Respiro mínimo. */
+  --space-2: 8px; /* Entre rótulo e campo. */
+  --space-3: 12px; /* Entre elementos de um mesmo grupo. */
+  --space-4: 16px; /* Padding de cartão compacto. */
+  --space-5: 20px; /* Entre campos de um formulário. */
+  --space-6: 24px; /* Padding de cartão. */
+  --space-8: 32px; /* Entre blocos. */
+  --space-10: 40px; /* Entre seções. */
+  --space-14: 56px; /* Margens grandes de página. */
+  --radius-sm: 8px; /* Tags pequenas e itens de lista. */
+  --radius-md: 14px; /* Itens de lista e miniaturas. */
+  --radius-lg: 16px; /* Campos de texto de vidro. */
+  --radius-xl: 20px; /* Cartões e blocos. */
+  --radius-pill: 999px; /* Botões, tags e chips de vidro. */
+  --radius-app-icon: 24%; /* Ícone do app: 24% do lado do quadrado. */
+  --font-sans: "Sora", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --text-display: 600 56px/60px var(--font-sans); /* Abertura e momentos de marca. */
+  --text-titulo-1: 600 40px/44px var(--font-sans); /* Títulos de página grandes. */
+  --text-titulo-2: 600 34px/39px var(--font-sans); /* Título de tela. */
+  --text-titulo-3: 600 24px/30px var(--font-sans); /* Título de seção. */
+  --text-titulo-4: 600 20px/26px var(--font-sans); /* Título de cartão. */
+  --text-corpo-lg: 400 17px/26px var(--font-sans); /* Texto de introdução. */
+  --text-corpo: 400 15px/22px var(--font-sans); /* Texto padrão. */
+  --text-corpo-sm: 400 13px/18px var(--font-sans); /* Legendas e notas. */
+  --text-rotulo: 500 14px/18px var(--font-sans); /* Rótulo de campo. */
+  --text-botao: 600 17px/20px var(--font-sans); /* Texto de botão. */
+  --text-valor-xl: 600 40px/44px var(--font-sans); /* Valor em destaque. Use números tabulares. */
+  --text-valor: 600 28px/32px var(--font-sans); /* Valor em listas e cartões. Use números tabulares. */
+}
+.display {
+  font-family: var(--font-sans);
+  font-size: 56px;
+  line-height: 60px;
+  font-weight: 600;
+  letter-spacing: -0.03em;
+}
+.titulo-1 {
+  font-family: var(--font-sans);
+  font-size: 40px;
+  line-height: 44px;
+  font-weight: 600;
+  letter-spacing: -0.03em;
+}
+.titulo-2 {
+  font-family: var(--font-sans);
+  font-size: 34px;
+  line-height: 39px;
+  font-weight: 600;
+  letter-spacing: -0.03em;
+}
+.titulo-3 {
+  font-family: var(--font-sans);
+  font-size: 24px;
+  line-height: 30px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+.titulo-4 {
+  font-family: var(--font-sans);
+  font-size: 20px;
+  line-height: 26px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+.corpo-lg {
+  font-family: var(--font-sans);
+  font-size: 17px;
+  line-height: 26px;
+  font-weight: 400;
+  letter-spacing: 0;
+}
+.corpo {
+  font-family: var(--font-sans);
+  font-size: 15px;
+  line-height: 22px;
+  font-weight: 400;
+  letter-spacing: 0;
+}
+.corpo-sm {
+  font-family: var(--font-sans);
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 400;
+  letter-spacing: 0;
+}
+.rotulo {
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 18px;
+  font-weight: 500;
+  letter-spacing: 0;
+}
+.botao {
+  font-family: var(--font-sans);
+  font-size: 17px;
+  line-height: 20px;
+  font-weight: 600;
+  letter-spacing: 0;
+}
+.valor-xl {
+  font-family: var(--font-sans);
+  font-size: 40px;
+  line-height: 44px;
+  font-weight: 600;
+  letter-spacing: -0.03em;
+}
+.valor {
+  font-family: var(--font-sans);
+  font-size: 28px;
+  line-height: 32px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}

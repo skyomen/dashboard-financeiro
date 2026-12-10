@@ -1,0 +1,25 @@
+<!-- @dsCard height=288 -->
+<!doctype html>
+<html lang="pt-BR"><head><meta charset="utf-8"><link href="https://fonts.googleapis.com/css2?family=Sora:wght@400;500;600&amp;display=swap" rel="stylesheet"><style>
+html,body{margin:0}
+body{width:960px;height:288px;position:relative;overflow:hidden;background:var(--bg,#F9F8F4);font-family:var(--font-sans,"Sora",system-ui,sans-serif)}
+.t{position:absolute;left:48px;bottom:40px;width:420px}
+h1{margin:0;font-size:96px;line-height:.95;font-weight:600;letter-spacing:-0.03em;color:var(--text,#0B1F1A)}
+p{margin:12px 0 0;font-size:14px;line-height:20px;color:var(--text-muted,#4A5753)}
+svg{position:absolute;left:480px;top:0}
+.b1{fill:var(--petroleo-500,#105369)}.b2{fill:var(--petroleo-700,#0B3C4D)}.b3{fill:var(--menta-400,#3EE0AE)}.b4{fill:var(--areia,#EFEDE6)}
+.d1{fill:var(--petroleo-300,#24869E)}.d2{fill:var(--petroleo-500,#105369)}
+</style></head><body>
+<div class="t"><h1>settle.</h1><p>Suas contas, resolvidas.</p></div>
+<svg width="480" height="288" viewBox="0 0 480 288" aria-hidden="true">
+<!-- blocos: petroleo-500 (laje 232x240), petroleo-700 (200x112), menta-400 (96x112), areia (88x112); a laje e o bloco escuro à esquerda, satélites à direita
+     arranjo: laje alta à esquerda e três blocos menores escalonados à direita, tudo com radius-xl (20)
+     padrão: discos, porque o ponto final redondo é o motivo da marca; 3x3 discos petroleo-300 sobre a laje e um único disco petroleo-500 sobre areia
+     passos: espaço de 16 e 56 px entre discos, raio 20 nos blocos -->
+<rect class="b1" x="16" y="24" width="232" height="240" rx="20"/>
+<rect class="b2" x="264" y="24" width="200" height="112" rx="20"/>
+<rect class="b3" x="264" y="152" width="96" height="112" rx="20"/>
+<rect class="b4" x="376" y="152" width="88" height="112" rx="20"/>
+<g class="d1"><circle cx="60" cy="68" r="16"/><circle cx="132" cy="68" r="16"/><circle cx="204" cy="68" r="16"/><circle cx="60" cy="144" r="16"/><circle cx="132" cy="144" r="16"/><circle cx="204" cy="144" r="16"/><circle cx="60" cy="220" r="16"/><circle cx="132" cy="220" r="16"/><circle cx="204" cy="220" r="16"/></g>
+<circle class="d2" cx="420" cy="208" r="20"/>
+</svg></body></html>

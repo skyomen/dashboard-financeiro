@@ -1,0 +1,372 @@
+'use client';
+
+/**
+ * Patrimônio / Investimentos da versão 2 — Fase 7 do porto.
+ *
+ * Visual copiado da prévia (dashboard-financeiro-segunda-view, #ov-invest):
+ * Patrimônio total, investimentos financeiros, patrimônio físico (lista +
+ * cadastro de bem).
+ *
+ * Zero dados fictícios: tudo vem de `GET /api/accounts` (saldos persistidos
+ * — BRL e USD, sem conversão, porque não há taxa de câmbio no app) e de
+ * `GET /api/physical-assets`; o cadastro usa `POST /api/physical-assets`
+ * e a remoção `DELETE /api/physical-assets` (G4). O Patrimônio total é a
+ * mesma definição da Home e da Análise (`computeWealth`): saldo em contas
+ * BRL + investimentos + bens físicos. O limite consumido dos cartões NÃO
+ * é patrimônio e não aparece aqui.
+ *
+ * Investimentos são as contas de tipo INVESTMENT vindas do Pluggy (o sync
+ * já as alimenta); sem nenhuma, o cartão explica que as posições virão do
+ * Pluggy e oferece conectar — a conexão em si vive na tela de Cartões
+ * (Pluggy Connect), aberta por `onOpenCards`.
+ */
+import { useEffect, useMemo, useState } from 'react';
+import { formatBRL } from '@/lib/month';
+import type { AccountSummary, PhysicalAsset } from '@/lib/types';
+import { createPhysicalAsset, deletePhysicalAsset } from '@/lib/v2/api';
+import { computeWealth } from '@/lib/v2/analysis';
+import { parseBRLInput } from './FixedBillSheet';
+import { IconClose } from './icons';
+
+export interface WealthV2Props {
+  open: boolean;
+  onClose: () => void;
+  accounts: AccountSummary[];
+  physicalAssets: PhysicalAsset[];
+  onRefresh: () => Promise<void>;
+  onToast: (msg: string) => void;
+  /** Abre a tela de Cartões v2 (onde fica o Pluggy Connect). */
+  onOpenCards: () => void;
+}
+
+const ASSET_TYPE_LABEL: Record<PhysicalAsset['type'], string> = {
+  IMOVEL: 'Imóvel',
+  VEICULO: 'Veículo',
+  OUTRO: 'Outro',
+};
+
+function fmtNum(v: number): string {
+  return v.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
+function AssetTypeIcon({ type }: { type: PhysicalAsset['type'] }) {
+  const common = {
+    width: 25,
+    height: 25,
+    viewBox: '0 0 24 24',
+    fill: 'none',
+    stroke: '#fff',
+    strokeWidth: 1.9,
+    strokeLinecap: 'round',
+    strokeLinejoin: 'round',
+  } as const;
+  if (type === 'IMOVEL') {
+    return (
+      <svg {...common}>
+        <path d="M4 11 12 4l8 7" />
+        <path d="M6 9.5V20h12V9.5" />
+        <path d="M10 20v-5h4v5" />
+      </svg>
+    );
+  }
+  if (type === 'VEICULO') {
+    return (
+      <svg {...common}>
+        <path d="M5.6 16.8v-2.9l1.3-4A2.1 2.1 0 0 1 8.9 8.4h6.2a2.1 2.1 0 0 1 2 1.5l1.3 4v2.9" />
+        <path d="M5.6 13.4h12.8" />
+        <path d="M3.9 16.8h16.2" />
+        <path d="M7.1 16.8v1.9M16.9 16.8v1.9" />
+      </svg>
+    );
+  }
+  return (
+    <svg {...common}>
+      <path d="M4 8.5 12 4l8 4.5v7L12 20l-8-4.5Z" />
+      <path d="M4 8.5 12 13l8-4.5M12 13v7" />
+    </svg>
+  );
+}
+
+export default function WealthV2(props: WealthV2Props) {
+  const { open, onClose, accounts, physicalAssets, onRefresh, onToast, onOpenCards } = props;
+
+  /* ── Overlay: montagem + zoom de entrada / reverso ao fechar ── */
+  const [visible, setVisible] = useState(false);
+  const [animIn, setAnimIn] = useState(false);
+  useEffect(() => {
+    if (open) {
+      setVisible(true);
+      const t = window.setTimeout(() => setAnimIn(true), 40);
+      return () => window.clearTimeout(t);
+    }
+    if (!visible) return;
+    setAnimIn(false);
+    const t = window.setTimeout(() => setVisible(false), 340);
+    return () => window.clearTimeout(t);
+  }, [open, visible]);
+
+  const wealth = useMemo(() => computeWealth(accounts, physicalAssets), [accounts, physicalAssets]);
+  const balanceUSD = useMemo(
+    () =>
+      accounts
+        .filter((a) => a.currencyCode === 'USD')
+        .reduce((s, a) => s + a.balance, 0),
+    [accounts],
+  );
+  const investments = useMemo(
+    () => accounts.filter((a) => a.type === 'INVESTMENT'),
+    [accounts],
+  );
+  const investmentsUSD = useMemo(
+    () => investments.filter((a) => (a.currencyCode || 'BRL') === 'USD'),
+    [investments],
+  );
+
+  /* ── Cadastro de bem físico ── */
+  const [assetName, setAssetName] = useState('');
+  const [assetType, setAssetType] = useState<PhysicalAsset['type']>('IMOVEL');
+  const [assetValue, setAssetValue] = useState('');
+  const [savingAsset, setSavingAsset] = useState(false);
+  /* Exclusão em dois toques (sem confirm() nativo): o id em confirmação. */
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!open) {
+      setConfirmDeleteId(null);
+      setAssetName('');
+      setAssetValue('');
+    }
+  }, [open ]);
+
+  if (!visible) return null;
+
+  async function addAsset() {
+    const name = assetName.trim();
+    if (!name) {
+      onToast('Dê um nome ao bem');
+      return;
+    }
+    const value = parseBRLInput(assetValue);
+    if (!Number.isFinite(value) || value <= 0) {
+      onToast('Informe o valor do bem');
+      return;
+    }
+    setSavingAsset(true);
+    try {
+      await createPhysicalAsset({ name, type: assetType, value });
+      await onRefresh();
+      setAssetName('');
+      setAssetValue('');
+      onToast('Bem adicionado ao patrimônio');
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Não foi possível cadastrar o bem.');
+    } finally {
+      setSavingAsset(false);
+    }
+  }
+
+  async function removeAsset(asset: PhysicalAsset) {
+    if (confirmDeleteId !== asset.id) {
+      setConfirmDeleteId(asset.id);
+      return;
+    }
+    setDeletingId(asset.id);
+    try {
+      await deletePhysicalAsset(asset.id);
+      await onRefresh();
+      setConfirmDeleteId(null);
+      onToast(`Bem ${asset.name} removido`);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Não foi possível remover o bem.');
+    } finally {
+      setDeletingId(null);
+    }
+  }
+
+  return (
+    <div className={`overlay ov-home open${animIn ? ' in' : ''}${!open ? ' closing' : ''}`} id="ov-invest" aria-hidden={!open}>
+      <div className="ov-bg" aria-hidden onClick={onClose} />
+      <div className="ov-panel">
+      <div className="topbar">
+        <span className="tb-blur tb-l3" />
+        <span className="tb-blur tb-l4" />
+        <span className="tb-blur tb-l5" />
+        <button type="button" className="close-btn" onClick={onClose} aria-label="Fechar">
+          <IconClose />
+        </button>
+        <p style={{ fontWeight: 700, fontSize: 16 }}>Investimentos</p>
+      </div>
+      <div className="scroll no-nav">
+        <h2 className="screen-title" style={{ fontSize: 30 }}>
+          Patrimônio
+        </h2>
+
+        {/* ── Patrimônio total ── */}
+        <div className="card" style={{ marginTop: 8 }}>
+          <p style={{ fontSize: 14, color: 'var(--ink-55)', fontWeight: 600 }}>Patrimônio total</p>
+          <p style={{ fontSize: 30, fontWeight: 800, marginTop: 4 }}>{formatBRL(wealth.total)}</p>
+          <div className="minirow" style={{ marginTop: 8 }}>
+            <div className="grow">
+              <p className="t1">Saldo em contas</p>
+              <p className="t2">Contas em BRL</p>
+            </div>
+            <p style={{ fontWeight: 700 }}>{formatBRL(wealth.balanceBRL)}</p>
+          </div>
+          {balanceUSD !== 0 && (
+            <div className="minirow">
+              <div className="grow">
+                <p className="t1">Contas em USD</p>
+                <p className="t2">Sem conversão — saldo em dólar</p>
+              </div>
+              <p style={{ fontWeight: 700 }}>US$ {fmtNum(balanceUSD)}</p>
+            </div>
+          )}
+          <div className="minirow">
+            <div className="grow">
+              <p className="t1">Investimentos financeiros</p>
+              <p className="t2">
+                {investments.length > 0
+                  ? investments.map((a) => a.name).slice(0, 2).join(' · ') +
+                    (investments.length > 2 ? ` e mais ${investments.length - 2}` : '')
+                  : 'BTG e XP'}
+              </p>
+            </div>
+            <p style={{ fontWeight: 700 }}>{formatBRL(wealth.investments)}</p>
+          </div>
+          {investmentsUSD.length > 0 && (
+            <div className="minirow">
+              <div className="grow">
+                <p className="t1">Investimentos em USD</p>
+                <p className="t2">Sem conversão — saldo em dólar</p>
+              </div>
+              <p style={{ fontWeight: 700 }}>
+                US$ {fmtNum(investmentsUSD.reduce((s, a) => s + a.balance, 0))}
+              </p>
+            </div>
+          )}
+          <div className="minirow">
+            <div className="grow">
+              <p className="t1">Patrimônio físico</p>
+              <p className="t2">Bens cadastrados por você</p>
+            </div>
+            <p style={{ fontWeight: 700 }}>{formatBRL(wealth.physicalTotal)}</p>
+          </div>
+        </div>
+
+        {/* ── Investimentos financeiros ── */}
+        <div className="sec-head">
+          <h3>Investimentos financeiros</h3>
+        </div>
+        <div className="card">
+          {investments.length === 0 ? (
+            <>
+              <div className="minirow" style={{ paddingTop: 2 }}>
+                <div className="grow">
+                  <p className="t1">BTG Pactual e XP</p>
+                  <p className="t2">Posições e saldos virão do Pluggy, como os cartões</p>
+                </div>
+                <span className="badge" style={{ background: 'rgba(242,184,75,.25)', color: '#ffd98a' }}>
+                  A CONECTAR
+                </span>
+              </div>
+              <button type="button" className="cta ghosty" style={{ marginTop: 12 }} onClick={onOpenCards}>
+                Conectar via Pluggy
+              </button>
+            </>
+          ) : (
+            investments.map((a) => (
+              <div className="minirow" key={a.id}>
+                <div className="grow">
+                  <p className="t1">{a.name}</p>
+                  <p className="t2">Conta de investimento{(a.currencyCode || 'BRL') === 'USD' ? ' · USD' : ''}</p>
+                </div>
+                <p style={{ fontWeight: 700 }}>
+                  {(a.currencyCode || 'BRL') === 'USD' ? `US$ ${fmtNum(a.balance)}` : formatBRL(a.balance)}
+                </p>
+              </div>
+            ))
+          )}
+        </div>
+
+        {/* ── Patrimônio físico ── */}
+        <div className="sec-head">
+          <h3>Patrimônio físico</h3>
+        </div>
+        <div className="card" style={{ padding: '6px 18px' }}>
+          {physicalAssets.length === 0 ? (
+            <p style={{ padding: '16px 2px', color: 'var(--ink-55)', fontSize: '14.5px' }}>
+              Nenhum bem físico cadastrado ainda.
+            </p>
+          ) : (
+            physicalAssets.map((a) => (
+              <div className="minirow phys-row" key={a.id}>
+                <div className="ic">
+                  <AssetTypeIcon type={a.type} />
+                </div>
+                <div className="grow">
+                  <p className="t1">{a.name}</p>
+                  <p className="t2">{ASSET_TYPE_LABEL[a.type]}</p>
+                </div>
+                <p style={{ fontWeight: 700 }}>{formatBRL(a.value)}</p>
+                <button
+                  type="button"
+                  className={`phys-del${confirmDeleteId === a.id ? ' confirming' : ''}`}
+                  onClick={() => removeAsset(a)}
+                  disabled={deletingId === a.id}
+                  aria-label={`Remover ${a.name}`}
+                >
+                  {deletingId === a.id ? '…' : confirmDeleteId === a.id ? 'Confirmar?' : 'Excluir'}
+                </button>
+              </div>
+            ))
+          )}
+        </div>
+
+        {/* ── Cadastrar bem físico ── */}
+        <div className="sec-head">
+          <h3>Cadastrar bem físico</h3>
+        </div>
+        <div className="card">
+          <div className="field">
+            <label htmlFor="ph-name">Nome do bem</label>
+            <input
+              id="ph-name"
+              placeholder="Ex.: Apartamento, Carro, Terreno…"
+              value={assetName}
+              onChange={(e) => setAssetName(e.target.value)}
+            />
+          </div>
+          <div className="frow">
+            <div className="field">
+              <label htmlFor="ph-type">Tipo</label>
+              <select
+                id="ph-type"
+                value={assetType}
+                onChange={(e) => setAssetType(e.target.value as PhysicalAsset['type'])}
+              >
+                <option value="IMOVEL">Imóvel</option>
+                <option value="VEICULO">Veículo</option>
+                <option value="OUTRO">Outro</option>
+              </select>
+            </div>
+            <div className="field">
+              <label htmlFor="ph-value">Valor (R$)</label>
+              <input
+                id="ph-value"
+                inputMode="decimal"
+                placeholder="0,00"
+                value={assetValue}
+                onChange={(e) => setAssetValue(e.target.value)}
+              />
+            </div>
+          </div>
+          <button type="button" className="cta" onClick={addAsset} disabled={savingAsset}>
+            {savingAsset ? 'Adicionando…' : 'Adicionar bem'}
+          </button>
+        </div>
+      </div>
+      </div>
+    </div>
+  );
+}

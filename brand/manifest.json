@@ -1,0 +1,106 @@
+{
+  "manifestVersion": 3,
+  "name": "Settle",
+  "namespace": "Settle",
+  "files": [
+    "assets/Logotipo/README.md",
+    "components/Button/README.md",
+    "components/Field/README.md",
+    "components/Logo/README.md",
+    "components/Tag/README.md",
+    "tokens.css"
+  ],
+  "libraries": [],
+  "components": [
+    {
+      "name": "Button",
+      "group": "Ações",
+      "summary": "Botão de vidro em pílula, em três níveis de destaque mais o estado desabilitado."
+    },
+    {
+      "name": "Field",
+      "group": "Formulário",
+      "summary": "Campo de texto de vidro com rótulo sempre visível acima e uma linha de apoio abaixo."
+    },
+    {
+      "name": "Logo",
+      "group": "Marca",
+      "summary": "Apresentado sobre peças de vidro."
+    },
+    {
+      "name": "Tag",
+      "group": "Status",
+      "summary": "Etiqueta de vidro em pílula que mostra a situação de uma conta ou lançamento."
+    }
+  ],
+  "assetGroups": [
+    {
+      "name": "Logotipo",
+      "tile": "l",
+      "order": [
+        "settle-icone-app.svg",
+        "settle-logotipo-petroleo.svg",
+        "settle-logotipo-creme.svg",
+        "settle-simbolo-petroleo.svg",
+        "settle-simbolo-creme.svg"
+      ],
+      "files": [
+        {
+          "path": "assets/Logotipo/settle-icone-app.svg",
+          "id": "c0328973f785180aff2dd1af77eec19b"
+        },
+        {
+          "path": "assets/Logotipo/settle-logotipo-petroleo.svg",
+          "id": "263c00026efd40e1e83fa753b225b611"
+        },
+        {
+          "path": "assets/Logotipo/settle-logotipo-creme.svg",
+          "id": "9f506f2d54283f213bfa1a2cc731c2c5"
+        },
+        {
+          "path": "assets/Logotipo/settle-simbolo-petroleo.svg",
+          "id": "4f74e156237ad65fee10f72d363e9a90"
+        },
+        {
+          "path": "assets/Logotipo/settle-simbolo-creme.svg",
+          "id": "bce6ba113ac0a330a0169b2a1d386295"
+        }
+      ]
+    }
+  ],
+  "storage": {
+    "files": {
+      "assets/Logotipo/settle-icone-app.svg": {
+        "store": "blob",
+        "id": "c0328973f785180aff2dd1af77eec19b",
+        "bytes": 1131,
+        "type": "image/svg+xml"
+      },
+      "assets/Logotipo/settle-logotipo-creme.svg": {
+        "store": "blob",
+        "id": "9f506f2d54283f213bfa1a2cc731c2c5",
+        "bytes": 2208,
+        "type": "image/svg+xml"
+      },
+      "assets/Logotipo/settle-logotipo-petroleo.svg": {
+        "store": "blob",
+        "id": "263c00026efd40e1e83fa753b225b611",
+        "bytes": 2208,
+        "type": "image/svg+xml"
+      },
+      "assets/Logotipo/settle-simbolo-creme.svg": {
+        "store": "blob",
+        "id": "bce6ba113ac0a330a0169b2a1d386295",
+        "bytes": 674,
+        "type": "image/svg+xml"
+      },
+      "assets/Logotipo/settle-simbolo-petroleo.svg": {
+        "store": "blob",
+        "id": "4f74e156237ad65fee10f72d363e9a90",
+        "bytes": 674,
+        "type": "image/svg+xml"
+      }
+    },
+    "blobBytesUsed": 6895
+  }
+}

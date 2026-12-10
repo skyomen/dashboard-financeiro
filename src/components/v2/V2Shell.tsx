@@ -49,12 +49,14 @@ import AnalysisDeck from './AnalysisDeck';
 import AnalysisV2 from './AnalysisV2';
 import CardsV2 from './CardsV2';
 import CashFlowV2 from './CashFlowV2';
+import CategoriesV2 from './CategoriesV2';
 import FixedV2 from './FixedV2';
 import HomeV2, { type V1PageId } from './HomeV2';
 import MovesV2 from './MovesV2';
 import ParcelsV2 from './ParcelsV2';
 import ProfileV2, { type ProfileData, type ProfileView } from './ProfileV2';
 import SearchV2 from './SearchV2';
+import WealthV2 from './WealthV2';
 import { SETTLE_LOGO_G1 } from './logo';
 import {
   IconAnalysisTab,
@@ -107,13 +109,19 @@ export default function V2Shell() {
   const [cashFlowOpen, setCashFlowOpen] = useState(false);
 
   /* ── Perfil + Configurações + Busca v2 (Fase 6) ── */
-  const [profileOpen, setProfileOpen] = useState(false);
-  const [profileInitialView, setProfileInitialView] = useState<ProfileView | null>(null);
+  const [profileOpen, setProfileOpen] = useState(false);  const [profileInitialView, setProfileInitialView] = useState<ProfileView | null>(null);
   const openProfile = useCallback((view: ProfileView) => {
     setProfileInitialView(view);
     setProfileOpen(true);
   }, []);
   const [searchOpen, setSearchOpen] = useState(false);
+
+  /* ── Categorias com metas + Patrimônio v2 (Fase 7): overlays sobre a
+     Home. Abertos pela Home (seções Patrimônio total e Gastos por
+     categoria) e pela Análise ("Ver categorias e metas" / "Ver patrimônio
+     e investimentos"). ── */
+  const [categoriesOpen, setCategoriesOpen] = useState(false);
+  const [wealthOpen, setWealthOpen] = useState(false);
 
   /* ── Perfil na sessão (G7, decisão pendente): foto (data-URL) e
      nome/usuário/empresa vivem só aqui e somem ao sair. Não há coluna
@@ -401,6 +409,8 @@ export default function V2Shell() {
             onSwitchTab={switchTab}
             onOpenV1Page={openV1Page}
             onOpenCards={openCards}
+            onOpenCategories={() => setCategoriesOpen(true)}
+            onOpenWealth={() => setWealthOpen(true)}
             onOpenMais={() => setMaisOpen(true)}
             onBgChange={handleBgChange}
             onPtrPulling={setPtrPulling}
@@ -435,6 +445,8 @@ export default function V2Shell() {
             onRefresh={refresh}
             onToast={showToast}
             onOpenCashFlow={() => setCashFlowOpen(true)}
+            onOpenCategories={() => setCategoriesOpen(true)}
+            onOpenWealth={() => setWealthOpen(true)}
           />
         )}
 
@@ -530,6 +542,31 @@ export default function V2Shell() {
           onOpenParcels={() => setParcelsOpen(true)}
           onOpenFixed={() => setFixedOpen(true)}
           onOpenCashFlow={() => setCashFlowOpen(true)}
+        />
+
+        {/* Categorias com metas v2 (Fase 7) — overlay sobre a Home */}
+        <CategoriesV2
+          open={categoriesOpen}
+          onClose={() => setCategoriesOpen(false)}
+          month={month}
+          data={data}
+          goals={goals}
+          onRefresh={refresh}
+          onToast={showToast}
+        />
+
+        {/* Patrimônio / Investimentos v2 (Fase 7) — overlay sobre a Home */}
+        <WealthV2
+          open={wealthOpen}
+          onClose={() => setWealthOpen(false)}
+          accounts={accounts}
+          physicalAssets={physicalAssets}
+          onRefresh={refresh}
+          onToast={showToast}
+          onOpenCards={() => {
+            setWealthOpen(false);
+            openCards();
+          }}
         />
 
         {/* Sheet Mais v2 (Fase 6) — mais translúcida que as outras folhas */}

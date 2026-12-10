@@ -1,0 +1,16 @@
+<!-- @dsCard group="Status" height=120 subtitle="Vidro: situação de uma conta" -->
+<!doctype html>
+<html lang="pt-BR"><head><meta charset="utf-8"><link href="https://fonts.googleapis.com/css2?family=Sora:wght@400;500;600&amp;display=swap" rel="stylesheet"><style>
+html,body{margin:0;height:100%}
+body{font-family:var(--font-sans,"Sora",system-ui,sans-serif);color:#F4F1EA}
+.stage{position:relative;box-sizing:border-box;min-height:100%;padding:28px 24px;overflow:hidden;background:linear-gradient(180deg,#24869E 0%,#105369 20%,#0B3C4D 40%,#072632 60%,#091C24 100%)}
+.stage::before{content:"";position:absolute;inset:0;z-index:0;pointer-events:none;background:radial-gradient(150px 110px at 10% 62%,rgba(62,224,174,.42),rgba(62,224,174,0) 72%),radial-gradient(190px 120px at 46% 44%,rgba(36,134,158,.85),rgba(36,134,158,0) 72%),radial-gradient(160px 120px at 86% 58%,rgba(110,200,235,.38),rgba(110,200,235,0) 72%)}
+.stage::after{display:none}
+.stage>*{position:relative;z-index:1}
+.glass{isolation:isolate;position:relative;background:var(--glass-fill,linear-gradient(rgba(255,255,255,.07),rgba(255,255,255,.07)),rgba(4,22,30,.52));border:1px solid var(--glass-border,rgba(255,255,255,.34));-webkit-backdrop-filter:blur(24px) saturate(180%);backdrop-filter:blur(24px) saturate(180%);box-shadow:var(--shadow-glass,0 10px 30px rgba(2,14,20,.38),0 1px 2px rgba(2,14,20,.25),inset 0 1px 1px rgba(255,255,255,.55),inset 0 -1px 1px rgba(255,255,255,.12),inset 0 0 16px rgba(255,255,255,.07))}
+.glass::before{content:"";position:absolute;inset:0;border-radius:inherit;z-index:-1;pointer-events:none;background:linear-gradient(160deg,rgba(255,255,255,.26) 0%,rgba(255,255,255,0) 38%)}
+.row{display:flex;gap:12px;flex-wrap:wrap}
+.t{display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 13px;border-radius:var(--radius-pill,999px);font:500 13px/18px var(--font-sans,"Sora",system-ui,sans-serif);background:rgba(4,22,30,.68)}
+.t i{display:inline-block;width:8px;height:8px;border-radius:50%;background:currentColor}
+.pos{color:#3EE0AE}.neg{color:#FF9A84}.att{color:#F2B84B}.neu{color:#D3E0E3}
+</style></head><body><div class="stage"><div class="row"><span class="t glass pos"><i></i>Pago</span><span class="t glass att"><i></i>A vencer</span><span class="t glass neg"><i></i>Atrasado</span><span class="t glass neu"><i></i>Agendado</span></div></div></body></html>

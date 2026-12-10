@@ -1,0 +1,52 @@
+/**
+ * Fase 7 do porto v2 — Categorias com metas + Patrimônio.
+ *
+ * Copiado da prévia (dashboard-financeiro-segunda-view, #ov-categories e
+ * #ov-invest): bloco por categoria, status abaixo/acima da meta e o botão
+ * de excluir bem físico (dois toques). O resto (.overlay, .ov-bg,
+ * .ov-panel, .card, .minirow, .bar, .open-pill, .cat-ic, .sheet, .field)
+ * já existe em tokens.css / home.css.
+ */
+
+.v2 .cat-block {
+  padding: 15px 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+}
+.v2 .cat-block:last-child {
+  border-bottom: 0;
+}
+.v2 .goal-status {
+  font-size: 13px;
+  font-weight: 600;
+  margin-top: 8px;
+  color: var(--ink-55);
+}
+.v2 .goal-status.ok {
+  color: var(--green-soft);
+}
+.v2 .goal-status.over {
+  color: #ff9a8a;
+}
+
+/* Botão Excluir do bem físico: discreto; no segundo toque vira confirmação. */
+.v2 .phys-row .phys-del {
+  flex: none;
+  min-height: 32px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--ink-72);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.v2 .phys-row .phys-del.confirming {
+  border-color: rgba(255, 138, 128, 0.6);
+  background: rgba(255, 107, 94, 0.16);
+  color: #ff9a8a;
+}
+.v2 .phys-row .phys-del:disabled {
+  opacity: 0.6;
+  cursor: default;
+}

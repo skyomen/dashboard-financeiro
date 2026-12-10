@@ -109,7 +109,7 @@ const FAQ: { q: string; a: string }[] = [
   },
   {
     q: 'Como defino metas por categoria?',
-    a: 'As metas por categoria são editadas na tela Gastos por categoria, que chega na Fase 7. A soma das metas é o total previsto usado no Ritmo de gastos da Análise.',
+    a: 'As metas por categoria são editadas na tela Gastos por categoria (botão Detalhes na seção Gastos por categoria da Home, ou "Ver categorias e metas" na Análise): toque em "Definir meta" ou "Editar meta" numa categoria e salve o teto mensal. A soma das metas é o total previsto usado no Ritmo de gastos da Análise.',
   },
   {
     q: 'Como o app é protegido?',

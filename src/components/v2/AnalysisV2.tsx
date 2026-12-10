@@ -15,8 +15,8 @@
  * meses sem dados mostram estados vazios honestos; o alerta de mês
  * negativo só existe quando `projection[].startsNegative` é true.
  *
- * "Ver categorias e metas" e "Ver patrimônio e investimentos" são Fase 7
- * — por enquanto, toast. "Abrir a projeção" abre o Fluxo de Caixa v2.
+ * "Ver categorias e metas" e "Ver patrimônio e investimentos" abrem as
+ * telas v2 da Fase 7. "Abrir a projeção" abre o Fluxo de Caixa v2.
  */
 import { useMemo, useState } from 'react';
 import { formatBRL, monthLabel, monthShort } from '@/lib/month';
@@ -59,6 +59,8 @@ export interface AnalysisV2Props {
   onRefresh: () => Promise<void>;
   onToast: (msg: string) => void;
   onOpenCashFlow: () => void;
+  onOpenCategories: () => void;
+  onOpenWealth: () => void;
 }
 
 /** Ícone da v2 para a categoria (fallback genérico — nunca "Receita"). */
@@ -82,7 +84,7 @@ function fmtSigned(value: number): string {
 }
 
 export default function AnalysisV2(props: AnalysisV2Props) {
-  const { month, data, transactions, accounts, physicalAssets, goals, loading, loadError, onToast, onOpenCashFlow } =
+  const { month, data, transactions, accounts, physicalAssets, goals, loading, loadError, onToast, onOpenCashFlow, onOpenCategories, onOpenWealth } =
     props;
   const summary = data?.summary;
   const relation = monthRelation(month);
@@ -273,7 +275,7 @@ export default function AnalysisV2(props: AnalysisV2Props) {
           })
         )}
       </div>
-      <button type="button" className="cta ghosty story-cta" onClick={() => onToast('Categorias e metas chegam na Fase 7')}>
+      <button type="button" className="cta ghosty story-cta" onClick={onOpenCategories}>
         Ver categorias e metas
       </button>
 
@@ -342,7 +344,7 @@ export default function AnalysisV2(props: AnalysisV2Props) {
               {formatBRL(ritmo.previstoTotal)} (soma das metas por categoria).
             </>
           ) : (
-            'Sem metas por categoria definidas — o total previsto é a soma das metas, que chegam na Fase 7.'
+            'Sem metas por categoria definidas — defina uma meta por categoria na tela Gastos por categoria; o total previsto é a soma das metas.'
           )}
         </p>
       </div>
@@ -454,7 +456,7 @@ export default function AnalysisV2(props: AnalysisV2Props) {
           type="button"
           className="cta ghosty story-cta"
           style={{ marginTop: 10 }}
-          onClick={() => onToast('Investimentos e patrimônio físico chegam na Fase 7')}
+          onClick={onOpenWealth}
         >
           Ver patrimônio e investimentos
         </button>

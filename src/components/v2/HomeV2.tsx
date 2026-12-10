@@ -53,6 +53,10 @@ export interface HomeV2Props {
   onOpenV1Page: (page: V1PageId) => void;
   /** Abre a tela de Cartões v2 (Fase 3); com id, abre o detalhe do cartão. */
   onOpenCards: (cardId?: string) => void;
+  /** Abre Gastos por categoria com metas v2 (Fase 7). */
+  onOpenCategories: () => void;
+  /** Abre Patrimônio / Investimentos v2 (Fase 7). */
+  onOpenWealth: () => void;
   /** Abre o sheet Mais v2 (Fase 6). */
   onOpenMais: () => void;
   onBgChange: (cls: string) => void;
@@ -141,6 +145,8 @@ export default function HomeV2(props: HomeV2Props) {
     onSwitchTab,
     onOpenV1Page,
     onOpenCards,
+    onOpenCategories,
+    onOpenWealth,
     onOpenMais,
     onBgChange,
     onPtrPulling,
@@ -755,7 +761,7 @@ export default function HomeV2(props: HomeV2Props) {
             <div>
               <div className="sec-head">
                 <h3>Patrimônio total</h3>
-                <button type="button" onClick={() => onToast('Investimentos e patrimônio físico chegam na Fase 7')}>
+                <button type="button" onClick={onOpenWealth}>
                   Investimentos
                 </button>
               </div>
@@ -855,7 +861,7 @@ export default function HomeV2(props: HomeV2Props) {
             <div>
               <div className="sec-head">
                 <h3>Gastos por categoria</h3>
-                <button type="button" onClick={() => onToast('Categorias com metas chegam na Fase 7')}>
+                <button type="button" onClick={onOpenCategories}>
                   Detalhes
                 </button>
               </div>

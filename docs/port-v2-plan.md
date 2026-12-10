@@ -583,10 +583,47 @@ vazios honestos).
 
 ### Fase 7 — Categorias com metas + Patrimônio
 
-`#ov-categories` (gasto vs. meta por categoria, edição de meta — G3) e
-`#ov-invest` (investimentos + patrimônio físico com cadastro — G4).
-**Verificar:** meta salva persiste entre reloads; bem físico adicionado
-entra no Patrimônio total.
+**FEITA em 2026-12-10 (commit a incluir no push Fase 7).** Telas novas em
+`src/components/v2/CategoriesV2.tsx` + `src/components/v2/WealthV2.tsx`
+(CSS em `phase7.css`: `.cat-block`, `.goal-status`, botão Excluir do bem
+em dois toques), ligadas no shell (os toasts "chegam na Fase 7" da Home e
+da Análise viram as telas v2 reais). Categorias (`#ov-categories`): gasto
+do mês por categoria de `summary.categories` (só débitos) + as 6 fixas de
+despesa da v2 sempre visíveis (com R$ 0 quando não há gasto, para a meta
+poder ser definida antes do primeiro gasto) + categorias com meta sem
+gasto; barra de % da meta, status abaixo/acima (com o valor que falta ou
+que estourou) e edição da meta em sheet via G3 (`POST /api/category-goals`
+cria/atualiza, `PUT` atualiza a existente — a API exige meta > 0).
+Categorias de texto livre da Pluggy mapeiam para os 7 ícones fixos da v2
+(exato, depois palavra-chave — ex.: "Alimentação" → Mercado — depois
+genérico; nunca "Receita" como fallback; "Compras parceladas" cai no
+genérico). Patrimônio (`#ov-invest`): Patrimônio total com a mesma
+definição da Home/Análise (`computeWealth`: saldo BRL + investimentos +
+bens físicos; contas USD em linha própria, sem conversão), investimentos
+financeiros (contas tipo INVESTMENT; sem nenhuma, o cartão explica que as
+posições virão do Pluggy e o botão "Conectar via Pluggy" abre a tela de
+Cartões) e patrimônio físico com cadastro (`POST /api/physical-assets`)
+e exclusão em dois toques (`DELETE /api/physical-assets`). O limite
+consumido dos cartões NÃO é patrimônio e não aparece aqui. Nenhuma rota
+nova foi necessária — G3/G4 já existiam desde a Fase 0. Textos
+atualizados de passagem: o "chegam na Fase 7" do Ritmo (Análise) e a
+resposta do FAQ "Como defino metas por categoria?" (Perfil). Sem dados,
+estados vazios honestos. Verificado localmente: typecheck 0 erros, build
+OK, servidor de produção local em modo mock (24/24 checagens de API:
+metas POST 201 → GET persiste → PUT 950 → GET persiste, validações 400,
+PUT inexistente 404; bem POST 201 → GET persiste → DELETE → GET vazio;
+contas 200; login 307→/login, /api/dashboard 401 sem auth, /login 200;
+Home SSR sem "chegam na Fase 7"; interação jsdom 34/34: abrir as telas
+pela Home, definir meta 900 → dentro da meta, editar para 500 → acima
+da meta, cadastrar bem R$ 420.000,00 → Patrimônio total, excluir em dois
+toques) e em modo db (12/12: o erro conhecido do pooler `.co`; APIs
+500/501 honestas, Home 200 com estados vazios). Falta verificar no
+celular do usuário: visual das telas e do sheet de meta, edição de meta
+e cadastro de bem com os dados reais dele (o banco continua inacessível
+pelo pooler `.co`, então hoje veria os estados vazios honestos). A pasta
+`brand/` (kit do Claude, §7) entra neste mesmo push por snapshot, sem
+nenhuma mudança de design aplicada nesta fase — o brand vem logo depois,
+como mudança dedicada.
 
 ### Fase 8 — Limpeza e encerramento
 
@@ -695,3 +732,53 @@ entra no Patrimônio total.
   build com `prisma generate` (postinstall), deploy automático no push.
 - **Versão 1:** prévia e código ficam até o port estar no ar e o usuário
   confirmar o que apagar (decisão registrada em `MEMORY.md`, 2026-12-10).
+
+---
+
+## 7. Brand — Sora + logos do Claude (decisão do usuário, 2026-12-10)
+
+Aplicar na próxima fase que mexer em UI (ou como mudança dedicada logo
+após a fase em curso), com typecheck + build + deploy + verificação ao
+vivo. Não quebrar o login nem o middleware.
+
+- **Fonte: Sora, no modelo híbrido.** Sora (Google Fonts, pesos
+  400/500/600) em títulos, valores grandes (28 px+), botões e logotipo;
+  Inter continua no texto corrido e nos números pequenos/listas
+  (13–17 px). Motivo medido em 2026-12-10: Sora é legível em valores
+  grandes; Inter é mais nítida em texto pequeno. As duas têm dígitos
+  tabulares (`tnum`) — ligar `font-variant-numeric: tabular-nums` em
+  todo valor em dinheiro (o brand já prevê isso; sem ele os dígitos
+  desalinham porque por padrão são proporcionais). Adicionar Sora ao
+  link de fontes em `src/app/layout.tsx` (linha 37) e ajustar o token
+  de fonte em `src/components/v2/tokens.css` (linha 34, `--font-v2`).
+- **Logotipo: a logo do Claude substitui a G1** (G1 era provisória).
+  Usar os arquivos em `brand/assets/Logotipo/`:
+  `settle-logotipo-creme.svg` (fundo escuro/degradê, ponto menta-400) e
+  `settle-logotipo-petroleo.svg` (fundo claro, ponto menta-600);
+  símbolo `settle-simbolo-*.svg`; ícone do app
+  `settle-icone-app.svg`. A logo atual vive em
+  `src/components/v2/logo.ts` como data URI do PNG G1 — trocar pelo
+  SVG do Claude (SVG é texto, passa no push por snapshot; não precisa
+  de data URI). Atualizar splash e login (e qualquer outro lugar que
+  use a logo). Regras do brand: nunca sombra/contorno/rotação no
+  logotipo; ponto sempre menta; área de proteção = altura do "s".
+- **Tagline aprovada: "Suas contas, resolvidas."** — usar na tela de
+  login (e onde fizer sentido); não inventar outra frase.
+- **Botões (correções validadas em
+  `~/workspace/settle-brand/brand-correcao.html`):** manter a receita
+  de vidro do brand, mas **sem borda branca** (border transparente — o
+  brand trazia 1 px branca), **blur neutro sem saturação**
+  (`backdrop-filter: blur(24px)`, sem `saturate(180%)`), e **toque
+  Gota A** (resposta só no toque, scale ~0,97, sem seguir o dedo,
+  esticar no máximo 6%). Botão principal em vidro tingido de menta
+  (`glass-primary`, texto tinta); secundário em vidro `glass-fill`
+  com texto creme; texto sem borda/sombra e sublinhado; desabilitado
+  apagado a 55%.
+- **Degradê: não trocar o fundo do app pelo degradê petróleo do
+  brand** — o app mantém o degradê fiel ao Revolut, já aprovado. O
+  degradê petróleo (`#24869E → #105369 → #0B3C4D → #072632 → #091C24`)
+  fica para momentos de marca (abertura, login, ícone do app).
+- **Pasta `brand/`** (kit completo do Claude, copiado em 2026-12-10
+  de `~/workspace/settle-brand/Settle/`): **incluir no próximo push
+  por snapshot** para ficar registrada no GitHub. São arquivos de
+  texto (md/json/css/html/svg) — passam na validação do snapshot.
