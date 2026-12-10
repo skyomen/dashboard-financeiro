@@ -15,8 +15,9 @@
  * A série falsa `projSeries60()` da prévia (seno + queda de carro
  * inventada) nunca entra aqui — e o alerta só aparece quando um mês do
  * horizonte tem `startsNegative` de verdade: sem mês negativo, sem
- * alerta. Os totais do mês a mês são os mesmos da projeção (nunca o
- * "Comprometido 6 meses" de Parcelas, que soma só parcelas + fixas).
+ * alerta. Os totais do mês a mês são os mesmos da projeção — e o
+ * "Comprometido 6 meses" de Parcelas soma os mesmos `committed` nos
+ * mesmos 6 meses (item 9 da finalização, 2026-12-10).
  */
 import { useEffect, useMemo, useState } from 'react';
 import { formatBRL } from '@/lib/month';

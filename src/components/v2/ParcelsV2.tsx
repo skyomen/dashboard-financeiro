@@ -23,13 +23,17 @@
  *   (acompanha o filtro de cartão); "restam" = soma de remainingAmount.
  * - Série mensal: no mês k (0 = mês de referência) entram as parcelas com
  *   `left >= k` — a que está na última parcela só aparece no mês atual.
- * - "Comprometido 6 meses": parcelas da série + fixas do mês (só as fora
- *   do cartão — as pagas no cartão já estão dentro da fatura e não somam
- *   duas vezes, como em summary.totalFixed e na projeção).
+ * - "Comprometido 6 meses" (item 9 da finalização, 2026-12-10): o
+ *   committed TOTAL da projeção — `projection[].committed` somado nos
+ *   6 meses a partir do mês de referência — a mesma fonte e a mesma
+ *   definição do Fluxo de Caixa. O committed da projeção é a fatura do
+ *   ciclo de cada cartão (parcelas + demais gastos do ciclo) + contas
+ *   fixas fora do cartão; a conta antiga (só parcelas + fixas) era
+ *   menor que a projeção e os números não batiam entre as telas.
  */
 import { useEffect, useMemo, useState } from 'react';
 import { addMonths, formatBRL, monthLabel } from '@/lib/month';
-import { monthAbbr } from '@/lib/v2/analysis';
+import { futureProjection, monthAbbr } from '@/lib/v2/analysis';
 import type { Card, FixedBill, Installment } from '@/lib/types';
 import type { DashboardResponse, FixedBillsResponse } from '@/lib/v2/api';
 import FixedBillSheet from './FixedBillSheet';
@@ -70,7 +74,6 @@ function parcSeriesAll(installments: Installment[]): number[] {
 
 const BLUE = '#6ea8ff';
 const GREEN = '#2ee6a8';
-const PURPLE = '#a78bfa';
 
 /** Gráfico de barras simples (projeção mensal das parcelas). */
 function ParcelsChart({ series, month }: { series: number[]; month: string }) {
@@ -103,33 +106,26 @@ function ParcelsChart({ series, month }: { series: number[]; month: string }) {
   );
 }
 
-/** Gráfico empilhado (parcelas embaixo, fixas em cima) — próximos 6 meses. */
-function CommitChart({
-  parcels,
-  fixedMonthly,
-  month,
-}: {
-  parcels: number[];
-  fixedMonthly: number;
-  month: string;
-}) {
-  const totals = Array.from({ length: 6 }, (_, k) => fixedMonthly + (parcels[k] ?? 0));
-  const max = Math.max(1, ...totals);
+/** Gráfico do comprometido total da projeção — próximos 6 meses.
+ * Uma barra por mês com o `committed` da projeção (mesma fonte do Fluxo
+ * de Caixa): faturas dos cartões + contas fixas. Sem decompor em
+ * parcelas/fixas — o committed inclui também os demais gastos da
+ * fatura, então a decomposição antiga não somava o total. */
+function CommitChart({ committed, month }: { committed: number[]; month: string }) {
+  const max = Math.max(1, ...committed);
   const base = 118;
   const top = 18;
   const slot = 340 / 6;
   const bw = 36;
   return (
-    <svg viewBox="0 0 340 150" style={{ width: '100%', marginTop: 10 }} role="img" aria-label="Gráfico do comprometido nos próximos 6 meses: contas fixas mais parcelas">
-      {totals.map((total, i) => {
-        const hp = ((parcels[i] ?? 0) / max) * (base - top);
-        const hf = (fixedMonthly / max) * (base - top);
+    <svg viewBox="0 0 340 150" style={{ width: '100%', marginTop: 10 }} role="img" aria-label="Gráfico do comprometido total nos próximos 6 meses, igual ao do Fluxo de Caixa">
+      {committed.map((total, i) => {
+        const h = Math.max(3, (total / max) * (base - top));
         const x = slot * i + (slot - bw) / 2;
         return (
           <g key={i}>
-            <rect x={x} y={base - hp} width={bw} height={hp} fill={BLUE} />
-            <rect x={x} y={base - hp - hf} width={bw} height={hf} rx={5} fill={PURPLE} />
-            <text x={x + bw / 2} y={base - hp - hf - 6} textAnchor="middle" fontSize={9.5} fontWeight={700} fill="#fff">
+            <rect x={x} y={base - h} width={bw} height={h} rx={5} fill={i === 0 ? GREEN : BLUE} />
+            <text x={x + bw / 2} y={base - h - 6} textAnchor="middle" fontSize={9.5} fontWeight={700} fill="#fff">
               {Math.round(total).toLocaleString('pt-BR')}
             </text>
             <text x={x + bw / 2} y={base + 16} textAnchor="middle" fontSize={9.5} fill="rgba(255,255,255,.55)">
@@ -208,8 +204,15 @@ export default function ParcelsV2(props: ParcelsV2Props) {
     .filter((b) => b.paymentMethod !== 'cartao')
     .reduce((a, b) => a + b.amount, 0);
   const cardPaidFixed = fixedBills.filter((b) => b.paymentMethod === 'cartao');
-  const commitTotals = Array.from({ length: 6 }, (_, k) => fixedMonthly + (series[k] ?? 0));
-  const commit6Total = commitTotals.reduce((a, v) => a + v, 0);
+  /* ── "Comprometido · próximos 6 meses": o committed TOTAL da projeção
+     (item 9 da finalização) — a mesma fonte e a mesma definição do Fluxo
+     de Caixa. `futureProjection` devolve a projeção a partir do mês de
+     referência (o Fluxo de Caixa usa a mesma função); somar os 6
+     primeiros `committed` é somar as mesmas saídas que o Fluxo de
+     Caixa mostra nesses meses. Nada é recalculado aqui: se a projeção
+     não veio (sem dados), o total é 0, honesto. ── */
+  const commitMonths = useMemo(() => futureProjection(data?.projection ?? [], month).slice(0, 6), [data, month]);
+  const commit6Total = Math.round(commitMonths.reduce((a, p) => a + p.committed, 0) * 100) / 100;
 
   const cardOptions = useMemo(() => {
     return cards
@@ -363,26 +366,21 @@ export default function ParcelsV2(props: ParcelsV2Props) {
               Total nos próximos 6 meses
             </p>
             <p style={{ fontSize: 24, fontWeight: 800, marginTop: 3 }}>{formatBRL(commit6Total)}</p>
-            <div style={{ display: 'flex', gap: 16, fontSize: '12.5px', color: 'var(--ink-72)', marginTop: 10 }}>
-              <span>
-                <i style={{ display: 'inline-block', width: 10, height: 10, borderRadius: 3, background: BLUE, marginRight: 6 }} />
-                Parcelas
-              </span>
-              <span>
-                <i style={{ display: 'inline-block', width: 10, height: 10, borderRadius: 3, background: PURPLE, marginRight: 6 }} />
-                Contas fixas
-              </span>
-            </div>
-            {fixedMonthly > 0 || installments.length > 0 ? (
-              <CommitChart parcels={series} fixedMonthly={fixedMonthly} month={month} />
+            <p style={{ fontSize: '13.5px', color: 'var(--ink-72)', marginTop: 8, lineHeight: 1.5 }}>
+              O mesmo comprometido do Fluxo de Caixa: em cada mês, as faturas dos cartões (parcelas e
+              demais gastos do ciclo) mais as contas fixas.
+            </p>
+            {commitMonths.some((p) => p.committed > 0) ? (
+              <CommitChart committed={commitMonths.map((p) => p.committed)} month={month} />
             ) : (
               <p style={{ fontSize: '14.5px', color: 'var(--ink-55)', padding: '14px 0 4px' }}>
                 Nada comprometido nos próximos 6 meses.
               </p>
             )}
             <p style={{ fontSize: '12.5px', color: 'var(--ink-55)', marginTop: 4 }}>
-              Contas fixas de {formatBRL(fixedMonthly)}/mês somadas às parcelas de todos os cartões em
-              cada mês.
+              Soma do comprometido da projeção nos 6 meses a partir de{' '}
+              {monthLabel(month).toLowerCase()} — o mesmo número que o Fluxo de Caixa mostra como saída
+              nesses meses.
             </p>
           </div>
           <p style={{ fontSize: '13.5px', color: 'var(--ink-55)', lineHeight: 1.55, marginTop: 14 }}>
