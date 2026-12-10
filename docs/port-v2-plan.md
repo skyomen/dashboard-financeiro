@@ -686,7 +686,9 @@ veria os estados vazios honestos). **Pendente de confirmação do
 usuário:** apagar a prévia da v2 (artefato); a definição de Patrimônio
 (possível dupla contagem de contas INVESTMENT em `computeWealth` — não
 alterada nesta fase); a foto
-e o nome do perfil persistentes (G7, hoje só na sessão).
+e o nome do perfil persistentes (G7 — implementado no item 2 da
+finalização, 2026-12-10, commit 412b4af8; falta aplicar a migração no
+banco ao vivo, ver § "ITEM 2").
 
 **Adendo — 3 bugs do celular + auditoria tela a tela (2026-12-10, mesmo
 push da Fase 8).** O usuário testou no iPhone e reportou: (1) o fundo
@@ -781,6 +783,59 @@ verificar no celular do usuário: o 3º slide, a troca de fundo por sinal
 e o arraste com os dados reais dele (o banco continua inacessível pelo
 pooler `.co`, então hoje veria os estados vazios honestos).
 
+**ITEM 2 — Onboarding + perfil persistente — FEITO em 2026-12-10
+(commit 412b4af84382ca54d34a817630b7d8caa41e51ea, deploy
+dpl_D26oNWDEsFg3Wi6icvc1PfBEdWr2 READY).** Colunas novas em `users`:
+`photoUrl`, `displayName`, `username` e `company` — as duas primeiras
+eram as pedidas; `username`/`company` entraram junto porque são os
+demais campos que já existiam na tela de Dados pessoais e o item pedia
+para incluí-los no onboarding sem inventar dado novo (`prisma/
+schema.prisma` + `supabase/schema.sql` + migração
+`supabase/migrations/20261210_profile_columns.sql`). Rotas `GET` +
+`PATCH /api/profile` (`src/app/api/profile/route.ts`, protegida pela
+sessão via middleware, escopo de usuário único 'default'; rejeita nome
+vazio e foto inválida/grande demais com 400; erro de banco vira 500
+genérico amigável, detalhe só no log). Repositório + provedor ganharam
+`getProfile`/`updateProfile` (Prisma, memória, Db, Mock e Pluggy —
+validação centralizada em `src/lib/profile.ts`). Foto guardada no banco
+como data URI (TEXT): o cliente comprime antes de enviar (máx. 256 px,
+JPEG 0.82, `src/lib/v2/photo.ts`, dezenas de KB) — escolhido por ser o
+mais simples que funciona, sem precisar criar bucket no Supabase
+Storage. Onboarding novo em `src/components/v2/OnboardingV2.tsx`:
+depois do login e antes da Home, mini cadastro com foto (mesmos inputs
+nativos galeria/câmera do Perfil) + nome de exibição, nome de usuário
+e empresa; só aparece quando o perfil está incompleto (sem nome ou sem
+foto) e some depois de concluído; se o perfil não carrega (banco fora
+do ar), não trava o usuário — a Home abre com o perfil vazio. O Perfil
+(`ProfileV2.tsx`) passou a ler/salvar do banco (GET + PATCH via shell)
+e perdeu todos os textos de "só nesta sessão"; sem perfil, estado
+vazio honesto (sem 'Meykson'/'meykson'/'MK Data Solutions' fixos).
+Verificado localmente: typecheck 0 erros, build OK, servidor de
+produção local em modo mock (GET vazio → nulls; PATCH persiste; GET
+devolve salvo; 400 para nome vazio/nulo, foto GIF, URL externa e foto
+de 800 mil caracteres; limpar foto/usuário/empresa com null/''; jsdom
+21/21: validações do onboarding, foto comprimida no onSave, gating do
+shell nos 5 casos — incompleto, sem foto, sem nome, completo e GET
+falhando — e salvar Dados pessoais no Perfil) e em modo db (o erro
+conhecido do pooler `.co`; GET /api/profile 500 genérico, Home 200).
+Smoke check ao vivo: GET / → 307 para /login, /api/dashboard → 401,
+GET e PATCH /api/profile → 401 sem auth, /login → 200. **PENDENTE —
+colunas NÃO aplicadas no banco ao vivo:** não há como aplicar a partir
+desta VM (conexões diretas de banco bloqueadas; sem token de API do
+Supabase). Rodar no editor SQL do painel do Supabase (projeto
+DB_SETTLE, ref iqhjesrflaapipbvktuj) o arquivo
+`supabase/migrations/20261210_profile_columns.sql`:
+`ALTER TABLE "users" ADD COLUMN IF NOT EXISTS "displayName" TEXT;`
+`ALTER TABLE "users" ADD COLUMN IF NOT EXISTS "username" TEXT;`
+`ALTER TABLE "users" ADD COLUMN IF NOT EXISTS "company" TEXT;`
+`ALTER TABLE "users" ADD COLUMN IF NOT EXISTS "photoUrl" TEXT;`
+Até as colunas existirem, `GET`/`PATCH /api/profile` em produção
+devolvem 500 e o onboarding não aparece (o app abre com o perfil
+vazio, sem travar). Falta verificar no celular do usuário: o
+onboarding no primeiro acesso (foto pela câmera/galeria + nome),
+o Perfil salvando no banco e a foto no avatar do topo — depois de
+aplicar a migração e de resolver o pooler `.co` (item 10).
+
 - Remover os componentes da v1 (`Dashboard`, `TransactionsPage`,
   `CardsPage`, `FixedBillsPage`, `ProjectionChart`, `MoneyTimeline`,
   `MonthSelector`, `BottomNav`, `ThemeToggle` se substituído) e o CSS
@@ -837,6 +892,11 @@ pooler `.co`, então hoje veria os estados vazios honestos).
    commit 6de60aa3).**
 2. Foto e nome do perfil: onde guardar (nova coluna no banco vs. só na
    sessão)? E o handle "@meykson · MK Data Solutions" — de onde vem?
+   **Respondido — nova coluna no banco (item 2 da finalização,
+   2026-12-10, commit 412b4af8): `users.photoUrl`/`displayName`/
+   `username`/`company`; o handle vem do próprio perfil salvo
+   (usuário + empresa, editáveis em Dados pessoais; sem perfil, vazio
+   honesto). Falta aplicar a migração no banco ao vivo.**
 3. RevPoints: construir ou descartar?
 4. `sheet-data` sai junto com a remoção de "Dados" do Mais?
 5. Confirmar a ordem das fases (a proposta é Home → Movimentações →
@@ -874,8 +934,11 @@ pooler `.co`, então hoje veria os estados vazios honestos).
   `/login`, `/api/auth/*`, `/api/pluggy/webhook`). O onboarding falso
   (PIN/Face ID) da prévia **não** entra.
 - **Banco:** `prisma/schema.prisma` e `supabase/schema.sql` (17 tabelas)
-  não mudam; `category_goals` e `physical_assets` já existem — só ganham
-  rotas. `DATABASE_URL` continua no pooler
+  não mudam — exceto as 4 colunas de perfil em `users` do item 2 da
+  finalização (`photoUrl`/`displayName`/`username`/`company`, migração
+  `supabase/migrations/20261210_profile_columns.sql`, a aplicar no
+  painel do Supabase); `category_goals` e `physical_assets` já existem
+  — só ganham rotas. `DATABASE_URL` continua no pooler
   (`aws-0-sa-east-1.pooler.supabase.co:5432`, role `dashboard_app`).
 - **Pluggy (backend):** `src/lib/pluggy/*` (cliente, mapper, sync),
   rotas `/api/pluggy/*` (connect-token, items, sync, accounts,
@@ -967,7 +1030,16 @@ vivo. Não quebrar o login nem o middleware.
 Decisões do usuário (2026-12-10, todas respondidas) executadas em ordem, um item por vez, cada um com typecheck + build + push + deploy Vercel READY + verificação ao vivo. O teste dele no celular só acontece depois que o onboarding estiver totalmente corrigido.
 
 1. **Saldo previsto (3º valor do carrossel)** — implementar: Saldo previsto = Saldo em contas − Total a pagar.
-2. **Onboarding + perfil persistente** — colunas `users.photoUrl`/`displayName` + `PATCH /api/profile` + tela de onboarding no primeiro acesso (foto + nome, mini cadastro); Perfil passa a ler/salvar do banco.
+2. **Onboarding + perfil persistente** — FEITO em 2026-12-10 (commit
+   412b4af8, deploy dpl_D26oNWDEsFg3Wi6icvc1PfBEdWr2 READY). Colunas
+   `users.photoUrl`/`displayName`/`username`/`company` + `GET`/`PATCH
+   /api/profile + tela de onboarding no primeiro acesso (foto + nome,
+   mini cadastro); Perfil passa a ler/salvar do banco. **PENDENTE:
+   colunas NÃO aplicadas no banco ao vivo** — rodar
+   `supabase/migrations/20261210_profile_columns.sql` no editor SQL do
+   painel do Supabase (DB_SETTLE); até lá, a rota devolve 500 em
+   produção e o onboarding não aparece (ver § "ITEM 2" ao fim da
+   Fase 8).
 3. **RevPoints** — remover todas as referências (não construir).
 4. **Contas em dólar** — remover exibição e tratamento de USD; "Saldo em contas" só BRL.
 5. **NÃO apagar** o artefato de prévia `dashboard-financeiro-segunda-view` (referência da entrega).
