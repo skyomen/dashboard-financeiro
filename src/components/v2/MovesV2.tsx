@@ -23,6 +23,7 @@
  * dispensar).
  */
 import { useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { formatBRL, monthLabel, monthShort, toMonthKey } from '@/lib/month';
 import type { AccountSummary, Card, RecurrenceSuggestion, Transaction } from '@/lib/types';
 import { flagTransaction, resolveSuggestion, updateTransaction, friendlyError } from '@/lib/v2/api';
@@ -122,6 +123,23 @@ export default function MovesV2(props: MovesV2Props) {
   const [category, setCategory] = useState('');
   const [period, setPeriod] = useState<'' | '7' | '15' | '30'>('');
   const [filtersOpen, setFiltersOpen] = useState(false);
+
+  /* ── Raiz do portal das sheets (TAREFA 6 · F1) ──────────────────────
+     As sheets desta tela (Filtros e Editar lançamento) NÃO podem ser
+     filhas do `.screen` (z-index 5): o `.screen` vira o teto de
+     empilhamento de tudo dentro dele, e o scrim (z-40) + sheet (z-41)
+     ficariam pintados ABAIXO da tabbar (z-26, filha direta do
+     `.v2.device`) — o rodapé da sheet (Ver resultados / Salvar) caía
+     sob a pílula e o toque ia para a aba. Foi a mesma classe de bug da
+     Tarefa 3 (sheet Adicionar). Por isso as sheets são portadas para
+     `.v2.device`, como a `#sheet-add` da prévia e a sheet Adicionar do
+     porto: o estado e os handlers continuam aqui, só a pintura muda
+     de lugar. O `deviceEl` só existe após o mount (efeito), então no
+     primeiro render as sheets caem no lugar (fechadas, invisíveis). */
+  const [deviceEl, setDeviceEl] = useState<Element | null>(null);
+  useEffect(() => {
+    setDeviceEl(document.querySelector('.v2.device'));
+  }, []);
 
   /* ── Edição em sheet ── */
   const [editing, setEditing] = useState<Transaction | null>(null);
@@ -372,6 +390,200 @@ export default function MovesV2(props: MovesV2Props) {
   const monthName = monthLabel(month).toLowerCase();
   const totalSource = sourceOptions.find((o) => o.key === source);
 
+  const sheets = (
+    <>
+      {/* ── Folha de Filtros ── */}
+      {filtersOpen && <div className="scrim on" onClick={() => setFiltersOpen(false)} aria-hidden />}
+      <div className={`sheet${filtersOpen ? ' on' : ''}`} role="dialog" aria-label="Filtros das movimentações" aria-hidden={!filtersOpen}>
+        <div className="grab" />
+        <h3>Filtros</h3>
+        <p className="sub">
+          {activeFilters > 0
+            ? `${activeFilters} filtro(s) ativo(s) — a lista já reflete a seleção.`
+            : 'Nenhum filtro ativo — mostrando tudo do mês.'}
+        </p>
+        <p className="mv-sheet-label">Cartão / conta</p>
+        <div style={{ marginBottom: 14 }}>
+          {sourceOptions.map((opt) => {
+            const stats = opt.key === '' ? { count: sortedTx.length, total: monthTotal } : sourceStats.get(opt.key) ?? { count: 0, total: 0 };
+            const on = source === opt.key;
+            return (
+              <button
+                type="button"
+                className="sheet-row"
+                key={opt.key || 'all'}
+                onClick={() => setSource(opt.key)}
+              >
+                <span className="ic">{opt.kind === 'account' || opt.kind === 'label' ? '🏦' : '💳'}</span>
+                <span className="grow">
+                  <span className="t1">{opt.label}</span>
+                  <br />
+                  <span className="t2">
+                    {stats.count} lançamento(s) · {formatBRL(stats.total)} no mês
+                  </span>
+                </span>
+                {on && (
+                  <span style={{ color: 'var(--green)', fontWeight: 800, fontSize: 20, flex: 'none' }}>
+                    <IconCheck />
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+        <div className="field">
+          <label htmlFor="mv-q">Buscar por descrição</label>
+          <input
+            id="mv-q"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Ex.: supermercado, Uber, Pix…"
+          />
+        </div>
+        <div className="field">
+          <label htmlFor="mv-period">Período</label>
+          <select id="mv-period" value={period} onChange={(e) => setPeriod(e.target.value as '' | '7' | '15' | '30')}>
+            <option value="">Todo o mês</option>
+            <option value="7">Últimos 7 dias</option>
+            <option value="15">Últimos 15 dias</option>
+            <option value="30">Últimos 30 dias</option>
+          </select>
+        </div>
+        <div className="frow">
+          <div className="field">
+            <label htmlFor="mv-type">Tipo</label>
+            <select id="mv-type" value={typeFilter} onChange={(e) => setTypeFilter(e.target.value as '' | 'in' | 'out')}>
+              <option value="">Todos</option>
+              <option value="in">Entradas</option>
+              <option value="out">Saídas</option>
+            </select>
+          </div>
+          <div className="field">
+            <label htmlFor="mv-cat">Categoria</label>
+            <select id="mv-cat" value={category} onChange={(e) => setCategory(e.target.value)}>
+              <option value="">Todas</option>
+              {categories.map((c) => (
+                <option key={c} value={c}>
+                  {c}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+        <div style={{ display: 'flex', gap: 10 }}>
+          <button type="button" className="cta ghosty" style={{ flex: 1 }} onClick={clearFilters}>
+            Limpar filtros
+          </button>
+          <button type="button" className="cta" style={{ flex: 1.4 }} onClick={() => setFiltersOpen(false)}>
+            Ver resultados
+          </button>
+        </div>
+      </div>
+
+      {/* ── Folha de edição (card sobre a página, nunca inline) ── */}
+      {editing && <div className="scrim on" onClick={() => setEditing(null)} aria-hidden />}
+      <div className={`sheet${editing ? ' on' : ''}`} role="dialog" aria-label="Editar lançamento" aria-hidden={!editing}>
+        <div className="grab" />
+        <h3>Editar lançamento</h3>
+        <p className="sub">Altere e salve — a lista reordena pela data de lançamento.</p>
+        {editing && (
+          <>
+            <div className="field">
+              <label htmlFor="ed-desc">Descrição</label>
+              <input id="ed-desc" value={edDesc} onChange={(e) => setEdDesc(e.target.value)} />
+            </div>
+            <div className="frow">
+              <div className="field">
+                <label htmlFor="ed-amount">Valor (R$)</label>
+                <input id="ed-amount" inputMode="decimal" value={edAmount} onChange={(e) => setEdAmount(e.target.value)} />
+              </div>
+              <div className="field">
+                <label htmlFor="ed-date">Data de lançamento</label>
+                <input id="ed-date" type="date" value={edDate} onChange={(e) => setEdDate(e.target.value)} />
+              </div>
+            </div>
+            <div className="frow">
+              <div className="field">
+                <label htmlFor="ed-type">Tipo</label>
+                <select id="ed-type" value={edType} onChange={(e) => setEdType(e.target.value as 'in' | 'out')}>
+                  <option value="in">Entrada</option>
+                  <option value="out">Saída</option>
+                </select>
+              </div>
+              <div className="field">
+                <label htmlFor="ed-cat">Categoria</label>
+                <input id="ed-cat" list="ed-cat-list" value={edCategory} onChange={(e) => setEdCategory(e.target.value)} />
+                <datalist id="ed-cat-list">
+                  {categories.map((c) => (
+                    <option key={c} value={c} />
+                  ))}
+                </datalist>
+              </div>
+            </div>
+            <div className="field">
+              <label htmlFor="ed-source">Cartão / conta</label>
+              <select
+                id="ed-source"
+                value={edSource}
+                onChange={(e) => setEdSource(e.target.value)}
+              >
+                <option value="">Sem cartão ou conta</option>
+                {sourceOptions
+                  .filter((o) => o.key !== '')
+                  .map((o) => (
+                    <option key={o.key} value={o.key}>
+                      {o.label}
+                    </option>
+                  ))}
+                {editing.accountLabel &&
+                  !sourceOptions.some((o) => o.key === sourceKeyOf(editing, accountsByName)) && (
+                    <option value={sourceKeyOf(editing, accountsByName)}>{editing.accountLabel}</option>
+                  )}
+              </select>
+            </div>
+
+            {/* Marcação recorrente/fixa — POST /api/transactions/flag */}
+            <div className="mv-flag-row">
+              <button
+                type="button"
+                className={`mv-flag${editing.isRecurring ? ' on' : ''}`}
+                disabled={flagging}
+                onClick={() => toggleFlag('isRecurring')}
+                aria-pressed={!!editing.isRecurring}
+              >
+                <span className="mv-flag-dot" />
+                Recorrente
+              </button>
+              <button
+                type="button"
+                className={`mv-flag${editing.isFixed ? ' on' : ''}`}
+                disabled={flagging}
+                onClick={() => toggleFlag('isFixed')}
+                aria-pressed={!!editing.isFixed}
+              >
+                <span className="mv-flag-dot" />
+                Conta fixa
+              </button>
+            </div>
+            <p className="mv-flag-note">
+              Marcar aqui aprende a regra: os próximos lançamentos com a mesma descrição já chegam
+              classificados sozinhos.
+            </p>
+
+            <div style={{ display: 'flex', gap: 10 }}>
+              <button type="button" className="cta ghosty" style={{ flex: 1 }} onClick={() => setEditing(null)}>
+                Cancelar
+              </button>
+              <button type="button" className="cta" style={{ flex: 1.4 }} onClick={saveEdit} disabled={saving}>
+                {saving ? 'Salvando…' : 'Salvar'}
+              </button>
+            </div>
+          </>
+        )}
+      </div>
+    </>
+  );
+
   return (
     <>
       <div className="scroll" id="moves-scroll">
@@ -579,195 +791,7 @@ export default function MovesV2(props: MovesV2Props) {
         </div>
       </div>
 
-      {/* ── Folha de Filtros ── */}
-      {filtersOpen && <div className="scrim on" onClick={() => setFiltersOpen(false)} aria-hidden />}
-      <div className={`sheet${filtersOpen ? ' on' : ''}`} role="dialog" aria-label="Filtros das movimentações" aria-hidden={!filtersOpen}>
-        <div className="grab" />
-        <h3>Filtros</h3>
-        <p className="sub">
-          {activeFilters > 0
-            ? `${activeFilters} filtro(s) ativo(s) — a lista já reflete a seleção.`
-            : 'Nenhum filtro ativo — mostrando tudo do mês.'}
-        </p>
-        <p className="mv-sheet-label">Cartão / conta</p>
-        <div style={{ marginBottom: 14 }}>
-          {sourceOptions.map((opt) => {
-            const stats = opt.key === '' ? { count: sortedTx.length, total: monthTotal } : sourceStats.get(opt.key) ?? { count: 0, total: 0 };
-            const on = source === opt.key;
-            return (
-              <button
-                type="button"
-                className="sheet-row"
-                key={opt.key || 'all'}
-                onClick={() => setSource(opt.key)}
-              >
-                <span className="ic">{opt.kind === 'account' || opt.kind === 'label' ? '🏦' : '💳'}</span>
-                <span className="grow">
-                  <span className="t1">{opt.label}</span>
-                  <br />
-                  <span className="t2">
-                    {stats.count} lançamento(s) · {formatBRL(stats.total)} no mês
-                  </span>
-                </span>
-                {on && (
-                  <span style={{ color: 'var(--green)', fontWeight: 800, fontSize: 20, flex: 'none' }}>
-                    <IconCheck />
-                  </span>
-                )}
-              </button>
-            );
-          })}
-        </div>
-        <div className="field">
-          <label htmlFor="mv-q">Buscar por descrição</label>
-          <input
-            id="mv-q"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Ex.: supermercado, Uber, Pix…"
-          />
-        </div>
-        <div className="field">
-          <label htmlFor="mv-period">Período</label>
-          <select id="mv-period" value={period} onChange={(e) => setPeriod(e.target.value as '' | '7' | '15' | '30')}>
-            <option value="">Todo o mês</option>
-            <option value="7">Últimos 7 dias</option>
-            <option value="15">Últimos 15 dias</option>
-            <option value="30">Últimos 30 dias</option>
-          </select>
-        </div>
-        <div className="frow">
-          <div className="field">
-            <label htmlFor="mv-type">Tipo</label>
-            <select id="mv-type" value={typeFilter} onChange={(e) => setTypeFilter(e.target.value as '' | 'in' | 'out')}>
-              <option value="">Todos</option>
-              <option value="in">Entradas</option>
-              <option value="out">Saídas</option>
-            </select>
-          </div>
-          <div className="field">
-            <label htmlFor="mv-cat">Categoria</label>
-            <select id="mv-cat" value={category} onChange={(e) => setCategory(e.target.value)}>
-              <option value="">Todas</option>
-              {categories.map((c) => (
-                <option key={c} value={c}>
-                  {c}
-                </option>
-              ))}
-            </select>
-          </div>
-        </div>
-        <div style={{ display: 'flex', gap: 10 }}>
-          <button type="button" className="cta ghosty" style={{ flex: 1 }} onClick={clearFilters}>
-            Limpar filtros
-          </button>
-          <button type="button" className="cta" style={{ flex: 1.4 }} onClick={() => setFiltersOpen(false)}>
-            Ver resultados
-          </button>
-        </div>
-      </div>
-
-      {/* ── Folha de edição (card sobre a página, nunca inline) ── */}
-      {editing && <div className="scrim on" onClick={() => setEditing(null)} aria-hidden />}
-      <div className={`sheet${editing ? ' on' : ''}`} role="dialog" aria-label="Editar lançamento" aria-hidden={!editing}>
-        <div className="grab" />
-        <h3>Editar lançamento</h3>
-        <p className="sub">Altere e salve — a lista reordena pela data de lançamento.</p>
-        {editing && (
-          <>
-            <div className="field">
-              <label htmlFor="ed-desc">Descrição</label>
-              <input id="ed-desc" value={edDesc} onChange={(e) => setEdDesc(e.target.value)} />
-            </div>
-            <div className="frow">
-              <div className="field">
-                <label htmlFor="ed-amount">Valor (R$)</label>
-                <input id="ed-amount" inputMode="decimal" value={edAmount} onChange={(e) => setEdAmount(e.target.value)} />
-              </div>
-              <div className="field">
-                <label htmlFor="ed-date">Data de lançamento</label>
-                <input id="ed-date" type="date" value={edDate} onChange={(e) => setEdDate(e.target.value)} />
-              </div>
-            </div>
-            <div className="frow">
-              <div className="field">
-                <label htmlFor="ed-type">Tipo</label>
-                <select id="ed-type" value={edType} onChange={(e) => setEdType(e.target.value as 'in' | 'out')}>
-                  <option value="in">Entrada</option>
-                  <option value="out">Saída</option>
-                </select>
-              </div>
-              <div className="field">
-                <label htmlFor="ed-cat">Categoria</label>
-                <input id="ed-cat" list="ed-cat-list" value={edCategory} onChange={(e) => setEdCategory(e.target.value)} />
-                <datalist id="ed-cat-list">
-                  {categories.map((c) => (
-                    <option key={c} value={c} />
-                  ))}
-                </datalist>
-              </div>
-            </div>
-            <div className="field">
-              <label htmlFor="ed-source">Cartão / conta</label>
-              <select
-                id="ed-source"
-                value={edSource}
-                onChange={(e) => setEdSource(e.target.value)}
-              >
-                <option value="">Sem cartão ou conta</option>
-                {sourceOptions
-                  .filter((o) => o.key !== '')
-                  .map((o) => (
-                    <option key={o.key} value={o.key}>
-                      {o.label}
-                    </option>
-                  ))}
-                {editing.accountLabel &&
-                  !sourceOptions.some((o) => o.key === sourceKeyOf(editing, accountsByName)) && (
-                    <option value={sourceKeyOf(editing, accountsByName)}>{editing.accountLabel}</option>
-                  )}
-              </select>
-            </div>
-
-            {/* Marcação recorrente/fixa — POST /api/transactions/flag */}
-            <div className="mv-flag-row">
-              <button
-                type="button"
-                className={`mv-flag${editing.isRecurring ? ' on' : ''}`}
-                disabled={flagging}
-                onClick={() => toggleFlag('isRecurring')}
-                aria-pressed={!!editing.isRecurring}
-              >
-                <span className="mv-flag-dot" />
-                Recorrente
-              </button>
-              <button
-                type="button"
-                className={`mv-flag${editing.isFixed ? ' on' : ''}`}
-                disabled={flagging}
-                onClick={() => toggleFlag('isFixed')}
-                aria-pressed={!!editing.isFixed}
-              >
-                <span className="mv-flag-dot" />
-                Conta fixa
-              </button>
-            </div>
-            <p className="mv-flag-note">
-              Marcar aqui aprende a regra: os próximos lançamentos com a mesma descrição já chegam
-              classificados sozinhos.
-            </p>
-
-            <div style={{ display: 'flex', gap: 10 }}>
-              <button type="button" className="cta ghosty" style={{ flex: 1 }} onClick={() => setEditing(null)}>
-                Cancelar
-              </button>
-              <button type="button" className="cta" style={{ flex: 1.4 }} onClick={saveEdit} disabled={saving}>
-                {saving ? 'Salvando…' : 'Salvar'}
-              </button>
-            </div>
-          </>
-        )}
-      </div>
+      {deviceEl ? createPortal(sheets, deviceEl) : sheets}
     </>
   );
 }

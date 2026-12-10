@@ -210,6 +210,20 @@ export default function AnalysisDeck(props: AnalysisDeckProps) {
                   Entrou · <b>{formatBRL(revenue)}</b>
                 </span>
               </div>
+              {/* TAREFA 6 · F11: no mês vigente o "Saiu" é a projeção no
+                  ritmo de hoje (ritmo.projectedEnd), não o gasto já
+                  lançado — a aba Análise já rotula assim ("Projeção no
+                  ritmo de hoje"), o deck não rotulava e o valor
+                  contradizia a Home ("Despesas do mês", só lançados).
+                  Sem o rótulo, o slide afirmava como fato algo que
+                  ainda não aconteceu. */}
+              {relation === 'current' && (
+                <p style={{ fontSize: '13px', color: 'var(--ink-55)', textAlign: 'center', marginTop: 12 }}>
+                  Projeção no ritmo de hoje — mantendo o ritmo, o mês fecha com{' '}
+                  {revenue > 0 ? Math.min(100, Math.round((ritmo.projectedEnd / revenue) * 100)) : 0}% da receita
+                  gasta.
+                </p>
+              )}
             </div>
 
             {/* ── 2 · Para onde foi o dinheiro ── */}

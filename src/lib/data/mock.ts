@@ -150,7 +150,7 @@ const TX_DEFS: TxDef[] = [
  * manuais sobreviverem entre requisições). Sem flags aplicadas — quem
  * aplica regras e flags é getTransactions(). */
 function rawTransactionsFor(month: MonthKey): Transaction[] {
-  return TX_DEFS.map((def) => {
+  const txs: Transaction[] = TX_DEFS.map((def) => {
     const key = normalizeDescription(def.description);
     const amount =
       typeof def.amount === 'number'
@@ -171,6 +171,26 @@ function rawTransactionsFor(month: MonthKey): Transaction[] {
       accountLabel: def.accountLabel,
     };
   });
+  /* TAREFA 6 · F9 (MOCK APENAS — não afeta produção): a receita do mês
+     como lançamento CREDIT no dia INCOME_DAY, com o mesmo valor de
+     `revenueFor(month)` que a Home/Análise mostram como "Receita do
+     mês". Sem ela, Movimentações mostrava "Entradas +R$ 0,00" enquanto
+     Home e Análise mostravam R$ 14.357,00 — números inconsistentes no
+     ambiente de teste. */
+  txs.push({
+    id: `tx:${month}:receita`,
+    cardId: undefined,
+    description: 'Receita · MK Data Solutions',
+    category: 'Receita',
+    amount: revenueFor(month),
+    date: `${month}-${String(INCOME_DAY).padStart(2, '0')}`,
+    type: 'CREDIT' as const,
+    status: 'POSTED' as const,
+    paymentType: 'SINGLE' as const,
+    channel: 'pix',
+    accountLabel: 'Conta corrente',
+  });
+  return txs;
 }
 
 /**

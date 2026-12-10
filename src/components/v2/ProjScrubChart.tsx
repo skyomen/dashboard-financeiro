@@ -96,25 +96,22 @@ export default function ProjScrubChart({ points, selected, onSelect, showAxis, s
     scrubbing.current = false;
   }
 
-  /* Rótulos do eixo em duas linhas (mês em cima, ano embaixo). */
+  /* Rótulos do eixo em duas linhas (mês em cima, ano embaixo).
+     TAREFA 6 · F10: só o primeiro e o último mês, como na prévia — a
+     prévia rotula só os extremos do gráfico; rotular todos os meses
+     deixava o eixo lotado (12 rótulos em ~340px, anos colados). O mês
+     sob o cursor continua aparecendo na linha de leitura acima do
+     gráfico, então nada se perde. */
   let axis = null;
   if (showAxis && n > 0) {
-    const step = n <= 12 ? 1 : n <= 30 ? 2 : 6;
     const lbls: React.ReactNode[] = [];
-    let lastLbl = -1;
-    for (let i = 0; i < n; i++) {
-      let show = i % step === 0;
-      if (!show && i === n - 1 && i - lastLbl >= Math.ceil(step * 0.6)) show = true;
-      if (!show) continue;
-      lastLbl = i;
-      const anchor = i === 0 ? 'start' : i === n - 1 ? 'end' : 'middle';
-      const ax = i === 0 ? 8 : i === n - 1 ? 332 : x(i);
+    const idxs = n === 1 ? [0] : [0, n - 1];
+    for (const i of idxs) {
+      const anchor = i === 0 ? 'start' : 'end';
+      const ax = i === 0 ? 8 : 332;
       const [mon, yr] = [monthAbbr(points[i].month).split('/')[0], points[i].month.slice(0, 4)];
       lbls.push(
         <g key={i}>
-          {step > 1 && (
-            <line x1={x(i)} x2={x(i)} y1={base} y2={base + 3.5} stroke="rgba(255,255,255,.35)" strokeWidth={1} />
-          )}
           <text x={ax} y={base + 14} textAnchor={anchor} fill="rgba(255,255,255,.55)" fontSize={9}>
             {mon}
           </text>

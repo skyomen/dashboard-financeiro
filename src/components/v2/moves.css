@@ -48,6 +48,44 @@
 .v2 .sheet.on {
   transform: none;
 }
+
+/* ── Sheet com rodapé fixo (TAREFA 6 · F8 — modelo da prévia) ──
+   O detalhe do cartão (`#sheet-card` na prévia) usa `.sheet-scroll`
+   para o conteúdo rolável e deixa o rodapé fora do scroller, sempre
+   visível. `.sheet-topblur` desfoca o conteúdo que passa sob o topo. */
+.v2 .sheet.sheet-card-detail {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 0;
+}
+.v2 .sheet-card-detail .sheet-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: none;
+  padding: 10px 22px 12px;
+}
+.v2 .sheet-card-detail .sheet-foot {
+  flex: none;
+  padding: 12px 22px calc(22px + max(env(safe-area-inset-bottom, 0px), var(--bottom-padding, 0px)));
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
+}
+.v2 .sheet-topblur {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 6;
+  height: 54px;
+  pointer-events: none;
+  border-radius: 30px 30px 0 0;
+  background: transparent;
+  -webkit-backdrop-filter: blur(15px);
+  backdrop-filter: blur(15px);
+  -webkit-mask-image: linear-gradient(180deg, #000 42%, transparent 100%);
+  mask-image: linear-gradient(180deg, #000 42%, transparent 100%);
+}
 .v2 .sheet .grab {
   width: 44px;
   height: 22px;

@@ -25,6 +25,7 @@ import { currentMonthKey, formatBRL, monthLabel, monthShort, parseMonthKey, toMo
 import { cycleRange, formatCycleRange } from '@/lib/billing';
 import type { AccountSummary, Card, PhysicalAsset, Transaction } from '@/lib/types';
 import type { DashboardResponse } from '@/lib/v2/api';
+import { bankLogoSrc, brandLogo } from './cardLogos';
 import {
   categoryIcon,
   IconAdd,
@@ -370,8 +371,13 @@ export default function HomeV2(props: HomeV2Props) {
         const pull = 110 * (1 - Math.exp(-dy / 90));
         setPtrSnap(false);
         setPtrOffset(pull);
-        setPtrVisible(Math.min(1, pull / 120));
-        p.ready = pull >= PTR_TRIGGER;
+        /* TAREFA 6 · F3: o gatilho e a opacidade do spinner usam o
+           arraste BRUTO (dy), como na prévia (THRESH=260, spinner a
+           partir de 175px). O `pull` com resistência tende a no máximo
+           110, então comparar `pull >= PTR_TRIGGER (260)` nunca
+           disparava o refresh — só a resposta visual funcionava. */
+        setPtrVisible(Math.max(0, Math.min(1, (dy - PTR_SPIN_FROM) / 65)));
+        p.ready = dy >= PTR_TRIGGER;
         onPtrPulling(pull > 2);
       }
     }
@@ -447,7 +453,7 @@ export default function HomeV2(props: HomeV2Props) {
           className="ptr-spin"
           style={
             !ptrLoading && ptrOffset > 0
-              ? { transform: `rotate(${Math.min(ptrOffset, PTR_TRIGGER) * 1.4}deg)` }
+              ? { transform: `rotate(${ptrOffset * 4.2}deg)` } // prévia: rotate(off*4.2), off = arraste com resistência
               : undefined
           }
         />
@@ -644,13 +650,30 @@ export default function HomeV2(props: HomeV2Props) {
                         <p style={{ fontSize: '13.5px', color: 'var(--ink-55)', marginTop: 3, lineHeight: 1.5 }}>
                           {period ? (
                             <>
-                              Os dias {period.startDay} e {period.endDay} somam{' '}
-                              <strong style={{ color: '#fff' }}>{formatBRL(periodTotalDue)}</strong> dos{' '}
-                              {formatBRL(revenue)} de receita. Depois de pagá-los, sobram{' '}
-                              <strong className={periodBalanceAfter >= 0 ? 'pos' : 'neg'}>
-                                {formatBRL(periodBalanceAfter)}
-                              </strong>
-                              .
+                              {/* TAREFA 6 · F7: quando o período é um dia só
+                                  (startDay === endDay), o singular — "O dia 5
+                                  soma …" em vez de "Os dias 5 e 5 somam …". */}
+                              {period.startDay === period.endDay ? (
+                                <>
+                                  O dia {period.startDay} soma{' '}
+                                  <strong style={{ color: '#fff' }}>{formatBRL(periodTotalDue)}</strong> dos{' '}
+                                  {formatBRL(revenue)} de receita. Depois de pagá-lo, sobram{' '}
+                                  <strong className={periodBalanceAfter >= 0 ? 'pos' : 'neg'}>
+                                    {formatBRL(periodBalanceAfter)}
+                                  </strong>
+                                  .
+                                </>
+                              ) : (
+                                <>
+                                  Os dias {period.startDay} e {period.endDay} somam{' '}
+                                  <strong style={{ color: '#fff' }}>{formatBRL(periodTotalDue)}</strong> dos{' '}
+                                  {formatBRL(revenue)} de receita. Depois de pagá-los, sobram{' '}
+                                  <strong className={periodBalanceAfter >= 0 ? 'pos' : 'neg'}>
+                                    {formatBRL(periodBalanceAfter)}
+                                  </strong>
+                                  .
+                                </>
+                              )}
                             </>
                           ) : (
                             <>
@@ -667,7 +690,11 @@ export default function HomeV2(props: HomeV2Props) {
                     </div>
                     <p style={{ fontSize: '12.5px', color: 'var(--ink-55)', marginTop: 8 }}>
                       {periodPct}% da receita comprometida com os vencimentos
-                      {period ? ` dos dias ${period.startDay} e ${period.endDay}` : ' do mês'}
+                      {period
+                        ? period.startDay === period.endDay
+                          ? ` do dia ${period.startDay}`
+                          : ` dos dias ${period.startDay} e ${period.endDay}`
+                        : ' do mês'}
                     </p>
                     <div style={{ height: 1, background: 'rgba(255,255,255,.07)', margin: '14px 0 2px' }} />
                     {timeline.slice(0, 4).map((ev) => (
@@ -755,6 +782,8 @@ export default function HomeV2(props: HomeV2Props) {
                     const pct = inv ? Math.round(inv.limitUsedPct) : 0;
                     const range = cycleRange(card, month);
                     const rangeLabel = formatCycleRange(range.start, range.end);
+                    const bankSrc = bankLogoSrc(card.gradient);
+                    const brand = brandLogo(card.variant);
                     return (
                       <button
                         type="button"
@@ -763,18 +792,31 @@ export default function HomeV2(props: HomeV2Props) {
                         onClick={() => onOpenCards(card.id)}
                       >
                         <span className={`mini-card ${cardSkin(card.gradient)}`}>
-                          <span
-                            className="mc-logo"
-                            style={{ fontSize: 10, fontWeight: 800, color: '#fff', letterSpacing: '.06em', textTransform: 'uppercase' }}
-                          >
-                            {card.name.split('·')[0].trim()}
-                          </span>
-                          <span
-                            className="mc-brand"
-                            style={{ fontSize: 9.5, fontWeight: 700, color: 'rgba(255,255,255,.9)' }}
-                          >
-                            {card.variant || `final ${card.last4}`}
-                          </span>
+                          {/* TAREFA 6 · F6: logos em imagem, como na prévia. */}
+                          {bankSrc ? (
+                            <span className="mc-logo" data-bank={card.gradient}>
+                              <img src={bankSrc} alt={card.name.split('·')[0].trim()} />
+                            </span>
+                          ) : (
+                            <span
+                              className="mc-logo"
+                              style={{ fontSize: 10, fontWeight: 800, color: '#fff', letterSpacing: '.06em', textTransform: 'uppercase' }}
+                            >
+                              {card.name.split('·')[0].trim()}
+                            </span>
+                          )}
+                          {brand ? (
+                            <span className={`mc-brand ${brand.cls}`}>
+                              <img src={brand.src} alt={brand.alt} />
+                            </span>
+                          ) : (
+                            <span
+                              className="mc-brand"
+                              style={{ fontSize: 9.5, fontWeight: 700, color: 'rgba(255,255,255,.9)' }}
+                            >
+                              {card.variant || `final ${card.last4}`}
+                            </span>
+                          )}
                         </span>
                         <span className="grow">
                           <span className="n" style={{ display: 'block' }}>

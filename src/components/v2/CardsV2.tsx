@@ -38,6 +38,7 @@ import { createCard,
   type DashboardResponse,
   type PluggyItem, friendlyError, isFriendlyErrorMessage } from '@/lib/v2/api';
 import PluggyConnectLauncher from '@/components/PluggyConnectLauncher';
+import { bankLogoSrc, brandLogo } from './cardLogos';
 import { cardSkin } from './HomeV2';
 import { IconCheck, IconClose } from './icons';
 
@@ -396,6 +397,8 @@ export default function CardsV2(props: CardsV2Props) {
               const inv = invoiceByCard.get(card.id);
               const used = inv && card.limit > 0 ? (card.limit * inv.limitUsedPct) / 100 : 0;
               const pct = inv && card.limit > 0 ? Math.round(inv.limitUsedPct) : 0;
+              const bankSrc = bankLogoSrc(card.gradient);
+              const brand = brandLogo(card.variant);
               return (
                 <button
                   type="button"
@@ -404,12 +407,31 @@ export default function CardsV2(props: CardsV2Props) {
                   onClick={() => setSelected(card)}
                 >
                   <span className={`mini-card ${cardSkin(card.gradient)}`}>
-                    <span className="mc-logo" style={{ fontSize: 10, fontWeight: 800, color: '#fff', letterSpacing: '.06em', textTransform: 'uppercase' }}>
-                      {card.name.split('·')[0].trim()}
-                    </span>
-                    <span className="mc-brand" style={{ fontSize: 9.5, fontWeight: 700, color: 'rgba(255,255,255,.9)' }}>
-                      {card.variant || `final ${card.last4}`}
-                    </span>
+                    {/* TAREFA 6 · F6: logos em imagem, como na prévia —
+                        logo do banco em cima, bandeira embaixo à direita.
+                        Antes era texto ("NUBANK" / "Ultravioleta") e o
+                        chip amarelo (::after) cobria o texto da variant. */}
+                    {bankSrc ? (
+                      <span className="mc-logo" data-bank={card.gradient}>
+                        <img src={bankSrc} alt={card.name.split('·')[0].trim()} />
+                      </span>
+                    ) : (
+                      <span
+                        className="mc-logo"
+                        style={{ fontSize: 10, fontWeight: 800, color: '#fff', letterSpacing: '.06em', textTransform: 'uppercase' }}
+                      >
+                        {card.name.split('·')[0].trim()}
+                      </span>
+                    )}
+                    {brand ? (
+                      <span className={`mc-brand ${brand.cls}`}>
+                        <img src={brand.src} alt={brand.alt} />
+                      </span>
+                    ) : (
+                      <span className="mc-brand" style={{ fontSize: 9.5, fontWeight: 700, color: 'rgba(255,255,255,.9)' }}>
+                        {card.variant || `final ${card.last4}`}
+                      </span>
+                    )}
                   </span>
                   <span className="grow">
                     <span className="n" style={{ display: 'block' }}>
@@ -428,9 +450,9 @@ export default function CardsV2(props: CardsV2Props) {
                   </span>
                   {card.limit > 0 ? (
                     <span className="ccard-amt" style={{ textAlign: 'right' }}>
-                      <span style={{ display: 'block', fontWeight: 700 }}>R$ {formatBRL(used)}</span>
+                      <span style={{ display: 'block', fontWeight: 700 }}>{formatBRL(used)}</span>
                       <span style={{ display: 'block', fontSize: 12.5, color: 'var(--ink-55)' }}>
-                        de R$ {formatBRL(card.limit)}
+                        de {formatBRL(card.limit)}
                       </span>
                     </span>
                   ) : (
@@ -568,14 +590,20 @@ export default function CardsV2(props: CardsV2Props) {
         </button>
       </div>
 
-      {/* Detalhe do cartão */}
-      <div className={`sheet${selected ? ' on' : ''}`} role="dialog" aria-label="Detalhe do cartão" aria-hidden={!selected}>
+      {/* Detalhe do cartão — TAREFA 6 · F8: o rodapé (Fecha/Vence +
+          Fechar/Salvar ciclo) é fixo fora do scroller, no modelo da
+          prévia (`#sheet-card` → `.sheet-scroll` + `.sheet-topblur`).
+          Antes a sheet inteira rolava e o rodapé caía abaixo da dobra
+          (scrollH 851 vs clientH 725). */}
+      <div className={`sheet sheet-card-detail${selected ? ' on' : ''}`} role="dialog" aria-label="Detalhe do cartão" aria-hidden={!selected}>
         {selected &&
           (() => {
             const inv = invoiceByCard.get(selected.id);
             const used = inv && selected.limit > 0 ? (selected.limit * inv.limitUsedPct) / 100 : 0;
             const pct = inv && selected.limit > 0 ? Math.round(inv.limitUsedPct) : 0;
             const avail = selected.limit > 0 ? selected.limit - used : 0;
+            const bankSrc = bankLogoSrc(selected.gradient);
+            const brand = brandLogo(selected.variant);
             const range = cycleRange(selected, month);
             const account = accountByCardId.get(selected.id);
             const item = account?.itemId ? itemById.get(account.itemId) : undefined;
@@ -583,12 +611,21 @@ export default function CardsV2(props: CardsV2Props) {
             const isSynced = syncedId === selected.id;
             return (
               <>
-                <div className="grab" />
-                <div className={`big-card cc-${selected.gradient}`}>
+                <div className="sheet-scroll">
+                  <div className="grab" />
+                  <div className={`big-card cc-${selected.gradient}`}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', position: 'relative', zIndex: 1 }}>
-                    <span style={{ fontSize: 11.5, fontWeight: 700, letterSpacing: '.14em', textTransform: 'uppercase', opacity: 0.92 }}>
-                      {selected.name.split('·')[0].trim()}
-                    </span>
+                    {/* TAREFA 6 · F6: logo do banco em imagem (prévia) no
+                        lugar do nome em texto; sem logo, o nome em texto. */}
+                    {bankSrc ? (
+                      <span className="mc-logo" data-bank={selected.gradient}>
+                        <img src={bankSrc} alt={selected.name.split('·')[0].trim()} />
+                      </span>
+                    ) : (
+                      <span style={{ fontSize: 11.5, fontWeight: 700, letterSpacing: '.14em', textTransform: 'uppercase', opacity: 0.92 }}>
+                        {selected.name.split('·')[0].trim()}
+                      </span>
+                    )}
                     <span style={{ fontSize: 11.5, fontWeight: 700, letterSpacing: '.14em', textTransform: 'uppercase', opacity: 0.92 }}>
                       {selected.variant || ''}
                     </span>
@@ -598,6 +635,11 @@ export default function CardsV2(props: CardsV2Props) {
                   <p style={{ fontSize: 13.5, fontWeight: 600, opacity: 0.92, position: 'relative', zIndex: 1 }}>
                     {selected.name}
                   </p>
+                  {brand && (
+                    <span className={`mc-brand ${brand.cls}`}>
+                      <img src={brand.src} alt={brand.alt} />
+                    </span>
+                  )}
                 </div>
 
                 <div className="kv">
@@ -617,12 +659,12 @@ export default function CardsV2(props: CardsV2Props) {
                 </div>
                 <div className="kv">
                   <span>Limite</span>
-                  <strong>{selected.limit > 0 ? `R$ ${formatBRL(selected.limit)}` : 'não informado'}</strong>
+                  <strong>{selected.limit > 0 ? formatBRL(selected.limit) : 'não informado'}</strong>
                 </div>
                 <div className="kv">
                   <span>Limite consumido</span>
                   <strong>
-                    {selected.limit > 0 ? `R$ ${formatBRL(used)} · ${pct}%` : '—'}
+                    {selected.limit > 0 ? `${formatBRL(used)} · ${pct}%` : '—'}
                   </strong>
                 </div>
                 {selected.limit > 0 && (
@@ -631,7 +673,7 @@ export default function CardsV2(props: CardsV2Props) {
                       <i style={{ width: `${pct}%` }} />
                     </div>
                     <p style={{ fontSize: 13, color: 'var(--ink-55)' }}>
-                      Disponível: R$ {formatBRL(avail)} · o consumido é liberado conforme as faturas são pagas.
+                      Disponível: {formatBRL(avail)} · o consumido é liberado conforme as faturas são pagas.
                     </p>
                   </>
                 )}
@@ -672,7 +714,7 @@ export default function CardsV2(props: CardsV2Props) {
                 )}
 
                 <p style={{ fontSize: 15, fontWeight: 700, margin: '18px 0 2px' }}>
-                  Fatura atual: R$ {formatBRL(inv ? inv.invoiceTotal : 0)}
+                  Fatura atual: {formatBRL(inv ? inv.invoiceTotal : 0)}
                 </p>
                 <p style={{ fontSize: 13, color: 'var(--ink-55)' }}>
                   {inv
@@ -680,24 +722,28 @@ export default function CardsV2(props: CardsV2Props) {
                     : 'Sem fatura neste mês.'}
                 </p>
 
-                <div className="frow" style={{ marginTop: 16 }}>
-                  <div className="field">
-                    <label htmlFor="cd-close">Fecha dia</label>
-                    <input id="cd-close" type="number" min={1} max={31} value={editClose} onChange={(e) => setEditClose(e.target.value)} />
+                </div>
+                <div className="sheet-foot">
+                  <div className="frow">
+                    <div className="field">
+                      <label htmlFor="cd-close">Fecha dia</label>
+                      <input id="cd-close" type="number" min={1} max={31} value={editClose} onChange={(e) => setEditClose(e.target.value)} />
+                    </div>
+                    <div className="field">
+                      <label htmlFor="cd-due">Vence dia</label>
+                      <input id="cd-due" type="number" min={1} max={31} value={editDue} onChange={(e) => setEditDue(e.target.value)} />
+                    </div>
                   </div>
-                  <div className="field">
-                    <label htmlFor="cd-due">Vence dia</label>
-                    <input id="cd-due" type="number" min={1} max={31} value={editDue} onChange={(e) => setEditDue(e.target.value)} />
+                  <div style={{ display: 'flex', gap: 10 }}>
+                    <button type="button" className="cta ghosty" style={{ flex: 1 }} onClick={() => setSelected(null)}>
+                      Fechar
+                    </button>
+                    <button type="button" className="cta" style={{ flex: 1.4 }} onClick={() => void saveCycle()} disabled={savingCycle}>
+                      {savingCycle ? 'Salvando…' : 'Salvar ciclo'}
+                    </button>
                   </div>
                 </div>
-                <div style={{ display: 'flex', gap: 10 }}>
-                  <button type="button" className="cta ghosty" style={{ flex: 1 }} onClick={() => setSelected(null)}>
-                    Fechar
-                  </button>
-                  <button type="button" className="cta" style={{ flex: 1.4 }} onClick={() => void saveCycle()} disabled={savingCycle}>
-                    {savingCycle ? 'Salvando…' : 'Salvar ciclo'}
-                  </button>
-                </div>
+                <div className="sheet-topblur" aria-hidden />
               </>
             );
           })()}

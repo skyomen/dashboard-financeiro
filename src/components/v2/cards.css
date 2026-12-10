@@ -228,6 +228,15 @@
   z-index: 1;
 }
 
+/* ── Logos no cartão grande (TAREFA 6 · F6 — copiado da prévia) ──
+   O `.mc-logo` do mini-card é absoluto; no cartão grande ele é
+   estático, na linha do topo. A bandeira fica embaixo à direita. */
+.v2 .big-card .mc-logo { position: static; padding: 0; }
+.v2 .big-card .mc-logo img { height: 22px; max-width: 84px; }
+.v2 .big-card .mc-brand { right: 18px; bottom: 18px; }
+.v2 .big-card .mc-brand img { height: 30px; }
+.v2 .big-card .mc-brand.sm img { height: 16px; }
+
 /* ── Linhas chave/valor do detalhe ── */
 .v2 .kv {
   display: flex;

@@ -107,28 +107,13 @@ section[id] {
 
 /* ── Cartões de crédito (gradientes suaves, menos saturados).
    Usado pela v2 (CardsV2 monta `cc-<gradient>` no cartão grande e
-   `cardSkin()` no mini-card) — não apagar. ── */
-.ccard {
-  border-radius: 24px;
-  padding: 20px;
-  min-height: 238px;
-  display: flex;
-  flex-direction: column;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  position: relative;
-  overflow: hidden;
-  color: #fff;
-}
-.ccard::before {
-  content: '';
-  position: absolute;
-  width: 220px;
-  height: 220px;
-  border-radius: 50%;
-  right: -70px;
-  top: -90px;
-  background: rgba(255, 255, 255, 0.09);
-}
+   `cardSkin()` no mini-card) — não apagar os `.cc-*`.
+   TAREFA 6 · F5: a regra `.ccard` (v1: cartão grande vertical, 238px,
+   `flex-direction: column` + círculo decorativo `::before`) foi
+   removida — ela colidia com a linha horizontal `.v2.ccard` da v2
+   (home.css), que não declara flex-direction e depende do `row`
+   padrão; as linhas da lista de cartões renderizavam como pilhas
+   verticais altas com o círculo decorativo aparecendo. ── */
 .cc-nubank { background: linear-gradient(135deg, #4b2a72, #6d3a9e 60%, #3d235e); }
 .cc-btg { background: linear-gradient(135deg, #16233d, #24365c 60%, #111b30); }
 .cc-xp { background: linear-gradient(135deg, #2a2620, #3d382e 60%, #201d18); }

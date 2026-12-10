@@ -54,6 +54,7 @@
 .v2 .avatar.has-photo .dot {z-index:2}
 .v2 .avatar {width:44px;height:44px;border-radius:50%;flex:none;display:grid;place-items:center;font-weight:800;font-size:16px;background:linear-gradient(135deg,#ffb35c,#ff5e7a);color:#22100a;position:relative;border:2px solid rgba(255,255,255,.25);transition:transform .28s var(--spring),opacity .2s}
 .v2 .avatar .dot {position:absolute;top:-1px;right:-1px;width:11px;height:11px;border-radius:50%;background:#ff453a;border:2px solid #0c2b33}
+.v2 .search-pill svg {width:19px;height:19px;flex:none}
 .v2 .search-pill {flex:1;display:flex;align-items:center;gap:8px;background:rgba(255,255,255,.13);border:1px solid var(--stroke);border-radius:999px;padding:0 16px;height:44px;color:var(--ink-55);font-size:15px;font-weight:500;text-align:left;-webkit-backdrop-filter:blur(18px) saturate(160%);backdrop-filter:blur(18px) saturate(160%);transition:transform .28s var(--spring),opacity .2s,background .25s}
 .v2 .icon-btn {width:44px;height:44px;flex:none;border-radius:50%;position:relative;display:grid;place-items:center;
   background:
