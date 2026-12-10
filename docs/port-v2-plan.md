@@ -1115,7 +1115,26 @@ Decisões do usuário (2026-12-10, todas respondidas) executadas em ordem, um it
    no celular do usuário: visual da sheet e o fluxo completo com os dados
    reais dele (o banco continua inacessível pelo pooler `.co`, então hoje
    veria os estados vazios honestos).
-9. **"Comprometido 6 meses"** — usar o committed total da projeção (mesmo do Fluxo de Caixa).
+9. **"Comprometido 6 meses"** — FEITO em 2026-12-10 (commit
+   679af947247352e11b024d4b8680b15dda515cc5, deploy
+   dpl_YCfYVazKn7q4bAAuT7ELBRLbTtVy READY). "Comprometido · próximos 6
+   meses" de Parcelas passou a usar o committed TOTAL da projeção
+   (`projection[].committed` somado nos 6 meses a partir do mês de
+   referência, via `futureProjection` — a mesma fonte e a mesma definição
+   do Fluxo de Caixa, que mostra os mesmos `committed` como "Sai" mês a
+   mês); o gráfico empilhado parcelas+fixas virou gráfico de uma série
+   com o `committed` por mês; textos em pt-BR atualizados; no Fluxo de
+   Caixa só o comentário de cabeçalho mudou. Verificado com dados (modo
+   mock, mês 2026-12, projeção de 66 meses): dez/26 R$ 6.791,41 + jan/27
+   R$ 6.966,89 + fev/27 R$ 6.977,58 + mar/27 R$ 6.641,69 + abr/27 R$
+   6.965,22 + mai/27 R$ 5.769,13 = R$ 40.111,92 — exatamente igual à soma
+   dos "Sai" do Fluxo de Caixa nos mesmos 6 meses (diferença R$ 0,00).
+   Ressalva: o banco continua inalcançável a partir desta VM (o pooler
+   `.com` não aceita conexão direta daqui), então a verificação com dados
+   usou o provedor mock; com dados reais a igualdade vale por construção
+   (mesma fonte, mesma função, mesmo recorte) — a prova com os dados dele
+   aguarda o login no celular. Typecheck 0 erros, build OK, ao vivo: GET
+   / 307→/login, /api/dashboard 401, /login 200.
 10. **Banco (.com)** — FEITO em 2026-12-10 (redeploy dpl_B9cY7SRBVeTKdxMnHk7G6FD2Hjhn READY, promovido a produção via assign_alias dos dois domínios). Host do pooler trocado de `.co` para `.com` (`aws-0-sa-east-1.pooler.supabase.com:5432`) na variável `DATABASE_URL` do Vercel (todos os targets) + `.env.local`; redeploy do commit 5a9c2cab; verificação ao vivo 307/401/200; sem erros de runtime na última hora; host `.com` resolve e aceita TCP 5432. Ressalva: nenhuma rota pré-login toca o banco (o login é só comparação de hash), então a prova definitiva de ponta a ponta aguarda o login dele no celular. Nada pago foi comprado.
 11. **Pluggy** — registrar o webhook, verificar o endpoint (401 sem assinatura é o esperado) e a geração de connect-token; preparar o fluxo para ele completar no celular.
 12. **Teste no celular** — só depois do onboarding corrigido; não pedir teste intermediário.
