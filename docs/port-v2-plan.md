@@ -1090,8 +1090,9 @@ Decisões do usuário (2026-12-10, todas respondidas) executadas em ordem, um it
    dobrado). Typecheck 0 erros, build OK, ao vivo: GET / 307→/login,
    /api/dashboard 401, /login 200.
 7. **Fundos sólidos vs vidro** — EM ESPERA, não mexer.
-8. **Adicionar (Home)** — FEITO em 2026-12-10 (commit a incluir no push
-   deste item, deploy a verificar). Sheet "Nova movimentação" totalmente
+8. **Adicionar (Home)** — FEITO em 2026-12-10 (commit
+   1b632ae76725947faf55535883f66d4f784254bb, deploy
+   dpl_AkXdMowoRXNvL5MxGbwQW3MeASCm READY). Sheet "Nova movimentação" totalmente
    funcional (`src/components/v2/AddTransactionSheet.tsx`, ligada no botão
    Adicionar da Home em `src/components/v2/HomeV2.tsx`, que perdeu o toast
    "Adicionar chega na Fase 2"): segmento Despesa/Receita, descrição,
