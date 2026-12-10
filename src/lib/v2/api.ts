@@ -78,6 +78,54 @@ export async function createTransaction(input: CreateTransactionInput): Promise<
   return transaction;
 }
 
+// ── Movimentações — edição, marcação e sugestões (Fase 2) ───────────────
+
+export interface UpdateTransactionPatch {
+  description?: string;
+  amount?: number;
+  date?: string;
+  category?: string;
+  cardId?: string;
+  channel?: 'cartao' | 'pix' | 'boleto' | 'debito';
+  accountLabel?: string;
+  type?: 'DEBIT' | 'CREDIT';
+  isRecurring?: boolean;
+  isFixed?: boolean;
+}
+
+export async function updateTransaction(
+  id: string,
+  patch: UpdateTransactionPatch,
+): Promise<Transaction> {
+  const { transaction } = await apiFetch<{ transaction: Transaction }>(
+    `/api/transactions/${encodeURIComponent(id)}`,
+    { method: 'PATCH', body: JSON.stringify(patch) },
+  );
+  return transaction;
+}
+
+export async function flagTransaction(
+  id: string,
+  flags: { isRecurring?: boolean; isFixed?: boolean },
+): Promise<Transaction> {
+  const { transaction } = await apiFetch<{ transaction: Transaction }>('/api/transactions/flag', {
+    method: 'POST',
+    body: JSON.stringify({ id, ...flags }),
+  });
+  return transaction;
+}
+
+export async function resolveSuggestion(
+  id: string,
+  action: 'confirm' | 'dismiss',
+  kind?: 'fixed' | 'recurring',
+): Promise<{ suggestion: RecurrenceSuggestion; bill: unknown }> {
+  return apiFetch<{ suggestion: RecurrenceSuggestion; bill: unknown }>(
+    '/api/recurrence/suggestions',
+    { method: 'POST', body: JSON.stringify({ id, action, kind }) },
+  );
+}
+
 // ── Contas (G2) ──────────────────────────────────────────────────────────
 
 export async function fetchAccounts(): Promise<AccountSummary[]> {

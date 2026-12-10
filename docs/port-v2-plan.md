@@ -353,6 +353,36 @@ entrada no app.
 
 ### Fase 2 — Movimentações
 
+**FEITA em 2026-12-10 (commit a incluir no push Fase 2).** Tela nova em
+`src/components/v2/MovesV2.tsx` (CSS em `moves.css`: sheets/scrim/fields
+extraídos da prévia + estilos próprios) e ligada no shell (a aba
+Movimentações deixa de embutir a `TransactionsPage` v1). Total
+movimentado do mês no centro (entradas/saídas/saldo do período,
+derivados da lista filtrada), seletor de mês (mesmo mês compartilhado
+com a Home), "Filtros" em sheet com pills de cartão/conta derivadas dos
+cartões e contas reais do usuário (mais os rótulos de origem que de fato
+aparecem nos lançamentos — nunca hardcoded), período, tipo e categoria;
+filtros combinam, com badge de contagem. Busca por nome, cartão/conta ou
+valor no período selecionado (na tela e dentro da folha de Filtros).
+Edição em sheet (`PATCH /api/transactions/[id]`) — editor abre como
+card sobre a página, nunca inline. Marcação recorrente/fixa
+(`POST /api/transactions/flag`, com aprendizado de regra) dentro do
+sheet de edição. Sugestões de recorrência (`GET /api/transactions` →
+`suggestions[]`; `POST /api/recurrence/suggestions` para confirmar como
+fixa/recorrente ou dispensar). Nenhuma rota nova foi necessária — todas
+já existiam. Dados: `GET /api/transactions` + `GET /api/dashboard`
+(cartões) + `GET /api/accounts`; meses sem dados mostram estados vazios
+honestos. Verificado localmente: typecheck 0 erros, build OK, servidor
+de produção local em modo db (login 307→/login, /api/dashboard 401 sem
+auth, /login 200; com auth o banco devolve o erro conhecido do pooler
+`.co` — estados vazios honestos, como esperado) e em modo mock
+(11 lançamentos + 6 sugestões em dez/2026; PATCH muda fatura
++100,00, categorias e projeção comprometida de dez/2026; flag persiste
+com `recurrenceSource: manual`; confirmar sugestão 6→5; render SSR 17/17
+e interação jsdom 18/18: busca por nome/cartão/valor, filtros combinam,
+badge, edição abre com os dados). Falta verificar no celular do usuário:
+visual, troca de mês, sheets, busca e edição.
+
 Lista do mês, total/entradas/saídas, "Filtros" (sheet com pills de
 cartão/conta), busca, edição em sheet (`PATCH /api/transactions/[id]`),
 marcar recorrente/fixa (`POST /api/transactions/flag`), sugestões

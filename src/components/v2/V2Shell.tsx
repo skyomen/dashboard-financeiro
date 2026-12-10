@@ -10,8 +10,8 @@
  *
  * Abas:
  *   - Home: HomeV2 (visual v2, dados reais).
- *   - Movimentações: página v1 (TransactionsPage) embutida — a Fase 2
- *     a reconstrói em v2; por enquanto funciona como está.
+ *   - Movimentações: MovesV2 (Fase 2) — lista do mês, filtros, busca,
+ *     edição em sheet, marcação recorrente/fixa e sugestões.
  *   - Análise: gráfico v1 de projeção (ProjectionChart) embutido — a
  *     Fase 5 a reconstrói em v2; por enquanto funciona como está.
  *
@@ -22,7 +22,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { currentMonthKey } from '@/lib/month';
-import type { AccountSummary, PhysicalAsset, Transaction } from '@/lib/types';
+import type { AccountSummary, PhysicalAsset, RecurrenceSuggestion, Transaction } from '@/lib/types';
 import {
   fetchAccounts,
   fetchDashboard,
@@ -32,9 +32,9 @@ import {
   type DashboardResponse,
 } from '@/lib/v2/api';
 import Dashboard, { type Page } from '@/components/Dashboard';
-import TransactionsPage from '@/components/TransactionsPage';
 import ProjectionChart from '@/components/ProjectionChart';
 import HomeV2, { type V1PageId } from './HomeV2';
+import MovesV2 from './MovesV2';
 import { SETTLE_LOGO_G1 } from './logo';
 import {
   IconAnalysisTab,
@@ -53,6 +53,7 @@ export default function V2Shell() {
   const [month, setMonth] = useState<string>(currentMonthKey());
   const [data, setData] = useState<DashboardResponse | null>(null);
   const [transactions, setTransactions] = useState<Transaction[]>([]);
+  const [suggestions, setSuggestions] = useState<RecurrenceSuggestion[]>([]);
   const [accounts, setAccounts] = useState<AccountSummary[]>([]);
   const [physicalAssets, setPhysicalAssets] = useState<PhysicalAsset[]>([]);
   const [pluggyCount, setPluggyCount] = useState(0);
@@ -135,12 +136,14 @@ export default function V2Shell() {
       ]);
       setData(dash);
       setTransactions(tx.transactions);
+      setSuggestions(tx.suggestions ?? []);
       setAccounts(accs);
       setPhysicalAssets(assets);
       setPluggyCount(pluggy);
     } catch (err) {
       setData(null);
       setTransactions([]);
+      setSuggestions([]);
       setAccounts([]);
       setPhysicalAssets([]);
       setLoadError(err instanceof Error ? err.message : 'Falha ao carregar os dados.');
@@ -264,11 +267,18 @@ export default function V2Shell() {
         )}
 
         {tab === 'moves' && (
-          <div className="scroll" id="moves-scroll">
-            <div className="fade-in" style={{ paddingTop: 8 }}>
-              <TransactionsPage month={month} cards={cards} />
-            </div>
-          </div>
+          <MovesV2
+            month={month}
+            onMonthChange={setMonth}
+            transactions={transactions}
+            suggestions={suggestions}
+            cards={cards}
+            accounts={accounts}
+            loading={loading}
+            loadError={loadError}
+            onRefresh={refresh}
+            onToast={showToast}
+          />
         )}
 
         {tab === 'analysis' && (

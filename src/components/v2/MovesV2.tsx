@@ -1,0 +1,766 @@
+'use client';
+
+/**
+ * Movimentações da versão 2 — Fase 2 do porto.
+ *
+ * Visual copiado da prévia (dashboard-financeiro-segunda-view, #tab-moves
+ * + sheet-filters + sheet-edit): total movimentado do mês no centro,
+ * entradas/saídas/saldo do período, seletor de mês (mesmo mês da Home),
+ * botão "Filtros" com badge, busca, lista ordenada por data de
+ * lançamento, edição em sheet (card sobre a página, nunca inline).
+ *
+ * Zero dados fictícios: tudo vem de GET /api/transactions (+ suggestions),
+ * GET /api/dashboard (cartões) e GET /api/accounts — as pills de
+ * cartão/conta são derivadas dos cartões e contas reais do usuário (e
+ * dos rótulos que de fato aparecem nos lançamentos), nunca hardcoded.
+ * Totais, contagens e filtros são derivados da lista do mês; mês sem
+ * dados mostra estado vazio honesto.
+ *
+ * Edição: PATCH /api/transactions/[id] (reflete em fatura/categoria/
+ * projeção, via o provedor). Marcação recorrente/fixa:
+ * POST /api/transactions/flag (vira regra aprendida). Sugestões:
+ * POST /api/recurrence/suggestions (confirmar como fixa/recorrente ou
+ * dispensar).
+ */
+import { useEffect, useMemo, useState } from 'react';
+import { formatBRL, monthLabel, monthShort, toMonthKey } from '@/lib/month';
+import type { AccountSummary, Card, RecurrenceSuggestion, Transaction } from '@/lib/types';
+import { flagTransaction, resolveSuggestion, updateTransaction } from '@/lib/v2/api';
+import { IconCheck } from './icons';
+
+export interface MovesV2Props {
+  month: string;
+  onMonthChange: (m: string) => void;
+  transactions: Transaction[];
+  suggestions: RecurrenceSuggestion[];
+  cards: Card[];
+  accounts: AccountSummary[];
+  loading: boolean;
+  loadError: string | null;
+  onRefresh: () => Promise<void>;
+  onToast: (msg: string) => void;
+}
+
+/** 24 meses do strip da Home: jan/2026 – dez/2027. */
+const STRIP_MONTHS: string[] = Array.from({ length: 24 }, (_, i) => toMonthKey(2026, i));
+
+type SourceKey = string; // '' = todos · 'card:<id>' · 'account:<id>' · 'label:<rótulo>'
+
+interface SourceOption {
+  key: SourceKey;
+  label: string;
+  kind: 'all' | 'card' | 'account' | 'label';
+  cardId?: string;
+  accountId?: string;
+  accountLabel?: string;
+}
+
+function dateBR(iso: string): string {
+  const [, m, d] = iso.split('-');
+  const short = monthShort(`2026-${m}`).toLowerCase();
+  return `${Number(d)}/${short}`;
+}
+
+function initials(desc: string): string {
+  const words = desc.trim().split(/\s+/).filter(Boolean);
+  return (words[0]?.[0] ?? '?').toUpperCase() + (words[1]?.[0] ?? '').toUpperCase();
+}
+
+function fmtAmountInput(v: number): string {
+  return v.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
+/** "1.234,56" ou "1234.56" → 1234.56; qualquer outra coisa → NaN. */
+function parseBRL(raw: string): number {
+  let s = raw.trim().replace(/[^\d,.-]/g, '');
+  if (s.includes(',')) s = s.replace(/\./g, '').replace(',', '.');
+  const v = Number(s);
+  return Number.isFinite(v) ? v : NaN;
+}
+
+function sourceKeyOf(
+  tx: Transaction,
+  accountsByName: Map<string, AccountSummary>,
+): SourceKey {
+  if (tx.cardId) return `card:${tx.cardId}`;
+  if (tx.accountLabel) {
+    const acc = accountsByName.get(tx.accountLabel);
+    if (acc) return `account:${acc.id}`;
+    return `label:${tx.accountLabel}`;
+  }
+  return '';
+}
+
+function sourceLabelOf(
+  tx: Transaction,
+  cardsById: Map<string, Card>,
+  accountsByName: Map<string, AccountSummary>,
+): string {
+  if (tx.cardId) return cardsById.get(tx.cardId)?.name ?? 'Cartão';
+  if (tx.accountLabel) return tx.accountLabel;
+  return tx.channel === 'pix' ? 'Pix' : tx.channel === 'boleto' ? 'Boleto' : 'Conta';
+}
+
+export default function MovesV2(props: MovesV2Props) {
+  const {
+    month,
+    onMonthChange,
+    transactions,
+    suggestions,
+    cards,
+    accounts,
+    loading,
+    loadError,
+    onRefresh,
+    onToast,
+  } = props;
+
+  /* ── Filtros (combinam; o badge conta quantos estão ativos) ── */
+  const [query, setQuery] = useState('');
+  const [source, setSource] = useState<SourceKey>('');
+  const [typeFilter, setTypeFilter] = useState<'' | 'in' | 'out'>('');
+  const [category, setCategory] = useState('');
+  const [period, setPeriod] = useState<'' | '7' | '15' | '30'>('');
+  const [filtersOpen, setFiltersOpen] = useState(false);
+
+  /* ── Edição em sheet ── */
+  const [editing, setEditing] = useState<Transaction | null>(null);
+  const [edDesc, setEdDesc] = useState('');
+  const [edAmount, setEdAmount] = useState('');
+  const [edDate, setEdDate] = useState('');
+  const [edType, setEdType] = useState<'in' | 'out'>('out');
+  const [edCategory, setEdCategory] = useState('');
+  const [edSource, setEdSource] = useState<SourceKey>('');
+  const [saving, setSaving] = useState(false);
+  const [flagging, setFlagging] = useState(false);
+
+  const [resolvingId, setResolvingId] = useState<string | null>(null);
+
+  // Trocar de mês fecha os sheets (o lançamento editado pertence a outro mês).
+  useEffect(() => {
+    setEditing(null);
+    setFiltersOpen(false);
+  }, [month]);
+
+  const cardsById = useMemo(() => {
+    const map = new Map<string, Card>();
+    cards.forEach((c) => map.set(c.id, c));
+    return map;
+  }, [cards]);
+  const accountsByName = useMemo(() => {
+    const map = new Map<string, AccountSummary>();
+    accounts.forEach((a) => map.set(a.name, a));
+    return map;
+  }, [accounts]);
+
+  const sortedTx = useMemo(
+    () => [...transactions].sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0)),
+    [transactions],
+  );
+
+  /* ── Opções de cartão/conta — só o que existe de verdade ── */
+  const sourceOptions = useMemo<SourceOption[]>(() => {
+    const opts: SourceOption[] = [{ key: '', label: 'Todos', kind: 'all' }];
+    cards.forEach((c) => opts.push({ key: `card:${c.id}`, label: c.name, kind: 'card', cardId: c.id }));
+    accounts.forEach((a) =>
+      opts.push({ key: `account:${a.id}`, label: a.name, kind: 'account', accountId: a.id, accountLabel: a.name }),
+    );
+    // Rótulos de origem que aparecem nos lançamentos mas não são uma conta
+    // conhecida (ex.: "Conta corrente" da Pluggy) — também filtráveis.
+    const seen = new Set(opts.map((o) => o.label));
+    sortedTx.forEach((tx) => {
+      if (!tx.cardId && tx.accountLabel && !seen.has(tx.accountLabel)) {
+        seen.add(tx.accountLabel);
+        opts.push({ key: `label:${tx.accountLabel}`, label: tx.accountLabel, kind: 'label', accountLabel: tx.accountLabel });
+      }
+    });
+    return opts;
+  }, [cards, accounts, sortedTx]);
+
+  const categories = useMemo(() => {
+    const counts = new Map<string, number>();
+    transactions.forEach((t) => counts.set(t.category, (counts.get(t.category) ?? 0) + 1));
+    return [...counts.entries()].sort((a, b) => b[1] - a[1]).map(([name]) => name);
+  }, [transactions]);
+
+  /* ── Lista filtrada (filtros combinam) ── */
+  const filtered = useMemo(() => {
+    let minDate = '';
+    if (period && sortedTx.length > 0) {
+      const latest = sortedTx[0].date.slice(0, 10);
+      const d = new Date(`${latest}T12:00:00`);
+      d.setDate(d.getDate() - Number(period));
+      minDate = d.toISOString().slice(0, 10);
+    }
+    const q = query.trim().toLowerCase();
+    return sortedTx.filter((tx) => {
+      if (source && sourceKeyOf(tx, accountsByName) !== source) return false;
+      if (typeFilter === 'in' && tx.type !== 'CREDIT') return false;
+      if (typeFilter === 'out' && tx.type !== 'DEBIT') return false;
+      if (category && tx.category !== category) return false;
+      if (minDate && tx.date.slice(0, 10) < minDate) return false;
+      if (q) {
+        const hay = `${tx.description} ${tx.category} ${sourceLabelOf(tx, cardsById, accountsByName)}`.toLowerCase();
+        if (!hay.includes(q)) {
+          // Busca por valor: "120", "120,50" ou "1.234,56" acham o lançamento.
+          const digits = q.replace(/[^\d]/g, '');
+          const cents = String(Math.round(tx.amount * 100));
+          const formatted = fmtAmountInput(tx.amount);
+          if (!digits || (!cents.includes(digits) && !formatted.replace(/[^\d]/g, '').includes(digits))) {
+            return false;
+          }
+        }
+      }
+      return true;
+    });
+  }, [sortedTx, source, typeFilter, category, period, query, accountsByName, cardsById]);
+
+  /* ── Totais do período filtrado (como na prévia) ── */
+  const totals = useMemo(() => {
+    let tin = 0;
+    let tout = 0;
+    filtered.forEach((t) => {
+      if (t.type === 'CREDIT') tin += t.amount;
+      else tout += t.amount;
+    });
+    return { in: tin, out: tout, total: tin + tout, net: tin - tout };
+  }, [filtered]);
+
+  /* ── Total do mês inteiro (linha "Todos" da folha de Filtros) ── */
+  const monthTotal = useMemo(
+    () => sortedTx.reduce((s, t) => s + t.amount, 0),
+    [sortedTx],
+  );
+
+  const activeFilters =
+    (query.trim() ? 1 : 0) + (source ? 1 : 0) + (typeFilter ? 1 : 0) + (category ? 1 : 0) + (period ? 1 : 0);
+
+  function clearFilters() {
+    setQuery('');
+    setSource('');
+    setTypeFilter('');
+    setCategory('');
+    setPeriod('');
+  }
+
+  /* ── Totais por fonte (linhas da folha de Filtros) ── */
+  const sourceStats = useMemo(() => {
+    const map = new Map<SourceKey, { count: number; total: number }>();
+    sortedTx.forEach((tx) => {
+      const key = sourceKeyOf(tx, accountsByName);
+      const cur = map.get(key) ?? { count: 0, total: 0 };
+      cur.count += 1;
+      cur.total += tx.amount;
+      map.set(key, cur);
+    });
+    return map;
+  }, [sortedTx, accountsByName]);
+
+  /* ── Edição ── */
+  function openEdit(tx: Transaction) {
+    setEditing(tx);
+    setEdDesc(tx.description);
+    setEdAmount(fmtAmountInput(tx.amount));
+    setEdDate(tx.date.slice(0, 10));
+    setEdType(tx.type === 'CREDIT' ? 'in' : 'out');
+    setEdCategory(tx.category);
+    setEdSource(sourceKeyOf(tx, accountsByName));
+  }
+
+  async function saveEdit() {
+    if (!editing || saving) return;
+    const amount = parseBRL(edAmount);
+    if (!Number.isFinite(amount) || amount <= 0) {
+      onToast('Informe um valor maior que zero');
+      return;
+    }
+    if (!edDesc.trim()) {
+      onToast('Informe uma descrição');
+      return;
+    }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(edDate)) {
+      onToast('Informe uma data válida');
+      return;
+    }
+    if (!edCategory.trim()) {
+      onToast('Informe uma categoria');
+      return;
+    }
+    const patch: Parameters<typeof updateTransaction>[1] = {
+      description: edDesc.trim(),
+      amount: Math.round(amount * 100) / 100,
+      date: edDate,
+      category: edCategory.trim(),
+      type: edType === 'in' ? 'CREDIT' : 'DEBIT',
+    };
+    const opt = sourceOptions.find((o) => o.key === edSource);
+    if (opt?.kind === 'card' && opt.cardId) {
+      patch.cardId = opt.cardId;
+      patch.channel = 'cartao';
+    } else if (opt?.kind === 'account' && opt.accountLabel) {
+      patch.channel = editing.channel && editing.channel !== 'cartao' ? editing.channel : 'debito';
+      patch.accountLabel = opt.accountLabel;
+    } else if (opt?.kind === 'label' && opt.accountLabel) {
+      patch.channel = editing.channel && editing.channel !== 'cartao' ? editing.channel : 'debito';
+      patch.accountLabel = opt.accountLabel;
+    } else if (edSource === '') {
+      patch.channel = editing.channel && editing.channel !== 'cartao' ? editing.channel : 'debito';
+      patch.accountLabel = '';
+    }
+    setSaving(true);
+    try {
+      await updateTransaction(editing.id, patch);
+      setEditing(null);
+      onToast('Lançamento salvo');
+      await onRefresh();
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Não consegui salvar a edição.');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function toggleFlag(flag: 'isRecurring' | 'isFixed') {
+    if (!editing || flagging) return;
+    const next = !(flag === 'isRecurring' ? editing.isRecurring : editing.isFixed);
+    setFlagging(true);
+    try {
+      const updated = await flagTransaction(editing.id, { [flag]: next });
+      setEditing(updated);
+      onToast(
+        next
+          ? flag === 'isRecurring'
+            ? 'Marcado como recorrente — próximos iguais já chegam classificados'
+            : 'Marcado como conta fixa'
+          : flag === 'isRecurring'
+            ? 'Desmarcado como recorrente'
+            : 'Desmarcado como conta fixa',
+      );
+      await onRefresh();
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Não consegui marcar o lançamento.');
+    } finally {
+      setFlagging(false);
+    }
+  }
+
+  /* ── Sugestões de recorrência ── */
+  async function resolve(id: string, action: 'confirm' | 'dismiss', kind?: 'fixed' | 'recurring') {
+    if (resolvingId) return;
+    setResolvingId(id);
+    try {
+      await resolveSuggestion(id, action, kind);
+      onToast(
+        action === 'dismiss'
+          ? 'Sugestão dispensada'
+          : kind === 'fixed'
+            ? 'Virou conta fixa — próximos meses já chegam classificados'
+            : 'Virou recorrente — próximos meses já chegam classificados',
+      );
+      await onRefresh();
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Não consegui resolver a sugestão.');
+    } finally {
+      setResolvingId(null);
+    }
+  }
+
+  const monthName = monthLabel(month).toLowerCase();
+  const totalSource = sourceOptions.find((o) => o.key === source);
+
+  return (
+    <>
+      <div className="scroll" id="moves-scroll">
+        <div className="fade-in">
+          <h2 className="screen-title">Movimentações</h2>
+
+          {/* ── Total do mês ── */}
+          <div style={{ textAlign: 'center', padding: '8px 0 2px' }}>
+            <p className="kicker">Total movimentado · {monthName}</p>
+            <p className="mv-total">{formatBRL(totals.total)}</p>
+            <div className="mv-totals">
+              <span>
+                Entradas <strong className="pos">+{formatBRL(totals.in)}</strong>
+              </span>
+              <span>
+                Saídas <strong>−{formatBRL(totals.out)}</strong>
+              </span>
+              <span>
+                Saldo do período{' '}
+                <strong className={totals.net >= 0 ? 'pos' : ''} style={totals.net < 0 ? { color: 'var(--red)' } : undefined}>
+                  {totals.net >= 0 ? '+' : '−'}
+                  {formatBRL(Math.abs(totals.net))}
+                </strong>
+              </span>
+            </div>
+            <div style={{ marginTop: 13 }}>
+              <select
+                className="chip"
+                value={month}
+                onChange={(e) => onMonthChange(e.target.value)}
+                aria-label="Mês das movimentações"
+              >
+                {STRIP_MONTHS.map((key) => (
+                  <option key={key} value={key}>
+                    {monthLabel(key)}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <p className="mv-note">
+            Lançamentos de todos os cartões e contas, ordenados por <strong>data de lançamento</strong>, como
+            chegam do Pluggy. Toque em uma linha para editar.
+          </p>
+
+          {/* ── Busca ── */}
+          <label className="mv-search" aria-label="Buscar lançamentos">
+            <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden>
+              <circle cx="11" cy="11" r="7" />
+              <path d="m20 20-3.8-3.8" />
+            </svg>
+            <input
+              type="search"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Buscar por nome, cartão ou valor…"
+              aria-label="Buscar por nome, cartão ou valor"
+            />
+            {query && (
+              <button type="button" onClick={() => setQuery('')} aria-label="Limpar busca">
+                ✕
+              </button>
+            )}
+          </label>
+
+          {/* ── Filtros ── */}
+          <div className="mv-filter-row">
+            <button type="button" className="ghost-pill" onClick={() => setFiltersOpen(true)}>
+              <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" aria-hidden>
+                <path d="M4 7h10M18 7h2M4 17h4M12 17h8" />
+                <circle cx="16" cy="7" r="2.2" />
+                <circle cx="10" cy="17" r="2.2" />
+              </svg>
+              Filtros
+              {activeFilters > 0 && <span className="count-badge">{activeFilters}</span>}
+            </button>
+            <span className="mv-filter-hint">
+              {activeFilters > 0 ? `${activeFilters} filtro(s) ativo(s)` : 'Nenhum filtro ativo'}
+            </span>
+          </div>
+
+          <p className="mv-summary">
+            {filtered.length} lançamento(s) no período
+            {totalSource && totalSource.key !== '' ? ` · ${totalSource.label}` : ''} · toque em uma linha para
+            editar
+          </p>
+
+          {loadError && (
+            <div className="card" role="alert" style={{ borderColor: 'rgba(255,107,94,.4)', marginBottom: 14 }}>
+              <p style={{ fontSize: '15px', fontWeight: 700, lineHeight: 1.35 }}>Não consegui carregar seus dados</p>
+              <p style={{ fontSize: '13.5px', color: 'var(--ink-55)', marginTop: 4, lineHeight: 1.5 }}>
+                O banco está inacessível no momento ({loadError}). Os números abaixo estão em zero até a conexão
+                voltar — nada foi inventado.
+              </p>
+            </div>
+          )}
+
+          {/* ── Sugestões de recorrência ── */}
+          {suggestions.length > 0 && (
+            <div className="card mv-sugg-card">
+              <p className="mv-sugg-title">Sugestões de recorrência</p>
+              <p className="mv-sugg-sub">
+                Cobranças que se repetem todo mês — confirme para classificar os próximos automaticamente.
+              </p>
+              {suggestions.map((s) => (
+                <div className="mv-sugg" key={s.id}>
+                  <div className="grow">
+                    <p className="t1">{s.description}</p>
+                    <p className="t2">
+                      {formatBRL(s.amount)} · {s.occurrences} meses ·{' '}
+                      {Math.round(s.confidence * 100)}% de confiança
+                      {s.amountStable ? ' · valor estável' : ''}
+                    </p>
+                  </div>
+                  <div className="mv-sugg-actions">
+                    <button
+                      type="button"
+                      className="mv-sugg-btn"
+                      disabled={resolvingId === s.id}
+                      onClick={() => resolve(s.id, 'confirm', 'fixed')}
+                    >
+                      Conta fixa
+                    </button>
+                    <button
+                      type="button"
+                      className="mv-sugg-btn"
+                      disabled={resolvingId === s.id}
+                      onClick={() => resolve(s.id, 'confirm', 'recurring')}
+                    >
+                      Recorrente
+                    </button>
+                    <button
+                      type="button"
+                      className="mv-sugg-x"
+                      disabled={resolvingId === s.id}
+                      onClick={() => resolve(s.id, 'dismiss')}
+                      aria-label={`Dispensar sugestão ${s.description}`}
+                    >
+                      ✕
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {/* ── Lista ── */}
+          <div className="card" style={{ padding: '6px 18px' }}>
+            {loading && transactions.length === 0 ? (
+              <p className="mv-empty">Carregando seus dados…</p>
+            ) : filtered.length === 0 ? (
+              <p className="mv-empty">
+                {transactions.length === 0
+                  ? `Nenhum lançamento em ${monthName}.`
+                  : 'Nenhum lançamento neste mês com esses filtros.'}
+              </p>
+            ) : (
+              filtered.map((tx) => {
+                const sub = [
+                  dateBR(tx.date.slice(0, 10)),
+                  tx.category,
+                  tx.installmentNumber && tx.totalInstallments
+                    ? `${tx.installmentNumber}/${tx.totalInstallments}`
+                    : null,
+                  sourceLabelOf(tx, cardsById, accountsByName),
+                ]
+                  .filter(Boolean)
+                  .join(' · ');
+                const flags = [
+                  tx.isFixed ? 'Fixa' : null,
+                  tx.isRecurring ? 'Recorrente' : null,
+                ]
+                  .filter(Boolean)
+                  .join(' · ');
+                return (
+                  <button type="button" className={`tx${tx.type === 'CREDIT' ? ' tx-in' : ''}`} key={tx.id} onClick={() => openEdit(tx)}>
+                    <span className="tav">{initials(tx.description)}</span>
+                    <span className="tbody">
+                      <span className="tname" style={{ display: 'block' }}>
+                        {tx.description}
+                      </span>
+                      <span className="tsub" style={{ display: 'block' }}>
+                        {sub}
+                        {flags && (
+                          <>
+                            {' · '}
+                            <span style={{ color: 'var(--green-soft)', fontWeight: 600 }}>{flags}</span>
+                          </>
+                        )}
+                      </span>
+                    </span>
+                    <strong className={`tval ${tx.type === 'CREDIT' ? 'pos' : 'neg'}`}>
+                      {tx.type === 'CREDIT' ? '+' : '−'}
+                      {formatBRL(tx.amount)}
+                    </strong>
+                  </button>
+                );
+              })
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* ── Folha de Filtros ── */}
+      {filtersOpen && <div className="scrim on" onClick={() => setFiltersOpen(false)} aria-hidden />}
+      <div className={`sheet${filtersOpen ? ' on' : ''}`} role="dialog" aria-label="Filtros das movimentações" aria-hidden={!filtersOpen}>
+        <div className="grab" />
+        <h3>Filtros</h3>
+        <p className="sub">
+          {activeFilters > 0
+            ? `${activeFilters} filtro(s) ativo(s) — a lista já reflete a seleção.`
+            : 'Nenhum filtro ativo — mostrando tudo do mês.'}
+        </p>
+        <p className="mv-sheet-label">Cartão / conta</p>
+        <div style={{ marginBottom: 14 }}>
+          {sourceOptions.map((opt) => {
+            const stats = opt.key === '' ? { count: sortedTx.length, total: monthTotal } : sourceStats.get(opt.key) ?? { count: 0, total: 0 };
+            const on = source === opt.key;
+            return (
+              <button
+                type="button"
+                className="sheet-row"
+                key={opt.key || 'all'}
+                onClick={() => setSource(opt.key)}
+              >
+                <span className="ic">{opt.kind === 'account' || opt.kind === 'label' ? '🏦' : '💳'}</span>
+                <span className="grow">
+                  <span className="t1">{opt.label}</span>
+                  <br />
+                  <span className="t2">
+                    {stats.count} lançamento(s) · {formatBRL(stats.total)} no mês
+                  </span>
+                </span>
+                {on && (
+                  <span style={{ color: 'var(--green)', fontWeight: 800, fontSize: 20, flex: 'none' }}>
+                    <IconCheck />
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+        <div className="field">
+          <label htmlFor="mv-q">Buscar por descrição</label>
+          <input
+            id="mv-q"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Ex.: supermercado, Uber, Pix…"
+          />
+        </div>
+        <div className="field">
+          <label htmlFor="mv-period">Período</label>
+          <select id="mv-period" value={period} onChange={(e) => setPeriod(e.target.value as '' | '7' | '15' | '30')}>
+            <option value="">Todo o mês</option>
+            <option value="7">Últimos 7 dias</option>
+            <option value="15">Últimos 15 dias</option>
+            <option value="30">Últimos 30 dias</option>
+          </select>
+        </div>
+        <div className="frow">
+          <div className="field">
+            <label htmlFor="mv-type">Tipo</label>
+            <select id="mv-type" value={typeFilter} onChange={(e) => setTypeFilter(e.target.value as '' | 'in' | 'out')}>
+              <option value="">Todos</option>
+              <option value="in">Entradas</option>
+              <option value="out">Saídas</option>
+            </select>
+          </div>
+          <div className="field">
+            <label htmlFor="mv-cat">Categoria</label>
+            <select id="mv-cat" value={category} onChange={(e) => setCategory(e.target.value)}>
+              <option value="">Todas</option>
+              {categories.map((c) => (
+                <option key={c} value={c}>
+                  {c}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+        <div style={{ display: 'flex', gap: 10 }}>
+          <button type="button" className="cta ghosty" style={{ flex: 1 }} onClick={clearFilters}>
+            Limpar filtros
+          </button>
+          <button type="button" className="cta" style={{ flex: 1.4 }} onClick={() => setFiltersOpen(false)}>
+            Ver resultados
+          </button>
+        </div>
+      </div>
+
+      {/* ── Folha de edição (card sobre a página, nunca inline) ── */}
+      {editing && <div className="scrim on" onClick={() => setEditing(null)} aria-hidden />}
+      <div className={`sheet${editing ? ' on' : ''}`} role="dialog" aria-label="Editar lançamento" aria-hidden={!editing}>
+        <div className="grab" />
+        <h3>Editar lançamento</h3>
+        <p className="sub">Altere e salve — a lista reordena pela data de lançamento.</p>
+        {editing && (
+          <>
+            <div className="field">
+              <label htmlFor="ed-desc">Descrição</label>
+              <input id="ed-desc" value={edDesc} onChange={(e) => setEdDesc(e.target.value)} />
+            </div>
+            <div className="frow">
+              <div className="field">
+                <label htmlFor="ed-amount">Valor (R$)</label>
+                <input id="ed-amount" inputMode="decimal" value={edAmount} onChange={(e) => setEdAmount(e.target.value)} />
+              </div>
+              <div className="field">
+                <label htmlFor="ed-date">Data de lançamento</label>
+                <input id="ed-date" type="date" value={edDate} onChange={(e) => setEdDate(e.target.value)} />
+              </div>
+            </div>
+            <div className="frow">
+              <div className="field">
+                <label htmlFor="ed-type">Tipo</label>
+                <select id="ed-type" value={edType} onChange={(e) => setEdType(e.target.value as 'in' | 'out')}>
+                  <option value="in">Entrada</option>
+                  <option value="out">Saída</option>
+                </select>
+              </div>
+              <div className="field">
+                <label htmlFor="ed-cat">Categoria</label>
+                <input id="ed-cat" list="ed-cat-list" value={edCategory} onChange={(e) => setEdCategory(e.target.value)} />
+                <datalist id="ed-cat-list">
+                  {categories.map((c) => (
+                    <option key={c} value={c} />
+                  ))}
+                </datalist>
+              </div>
+            </div>
+            <div className="field">
+              <label htmlFor="ed-source">Cartão / conta</label>
+              <select
+                id="ed-source"
+                value={edSource}
+                onChange={(e) => setEdSource(e.target.value)}
+              >
+                <option value="">Sem cartão ou conta</option>
+                {sourceOptions
+                  .filter((o) => o.key !== '')
+                  .map((o) => (
+                    <option key={o.key} value={o.key}>
+                      {o.label}
+                    </option>
+                  ))}
+                {editing.accountLabel &&
+                  !sourceOptions.some((o) => o.key === sourceKeyOf(editing, accountsByName)) && (
+                    <option value={sourceKeyOf(editing, accountsByName)}>{editing.accountLabel}</option>
+                  )}
+              </select>
+            </div>
+
+            {/* Marcação recorrente/fixa — POST /api/transactions/flag */}
+            <div className="mv-flag-row">
+              <button
+                type="button"
+                className={`mv-flag${editing.isRecurring ? ' on' : ''}`}
+                disabled={flagging}
+                onClick={() => toggleFlag('isRecurring')}
+                aria-pressed={!!editing.isRecurring}
+              >
+                <span className="mv-flag-dot" />
+                Recorrente
+              </button>
+              <button
+                type="button"
+                className={`mv-flag${editing.isFixed ? ' on' : ''}`}
+                disabled={flagging}
+                onClick={() => toggleFlag('isFixed')}
+                aria-pressed={!!editing.isFixed}
+              >
+                <span className="mv-flag-dot" />
+                Conta fixa
+              </button>
+            </div>
+            <p className="mv-flag-note">
+              Marcar aqui aprende a regra: os próximos lançamentos com a mesma descrição já chegam
+              classificados sozinhos.
+            </p>
+
+            <div style={{ display: 'flex', gap: 10 }}>
+              <button type="button" className="cta ghosty" style={{ flex: 1 }} onClick={() => setEditing(null)}>
+                Cancelar
+              </button>
+              <button type="button" className="cta" style={{ flex: 1.4 }} onClick={saveEdit} disabled={saving}>
+                {saving ? 'Salvando…' : 'Salvar'}
+              </button>
+            </div>
+          </>
+        )}
+      </div>
+    </>
+  );
+}

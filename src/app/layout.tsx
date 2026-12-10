@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from 'next';
 import './globals.css';
 import '@/components/v2/tokens.css';
 import '@/components/v2/home.css';
+import '@/components/v2/moves.css';
 
 export const metadata: Metadata = {
   title: 'Settle',
