@@ -43,7 +43,9 @@ import {
   fetchFixedBills,
   fetchPhysicalAssets,
   fetchPluggyItemCount,
+  fetchProfile,
   fetchTransactions,
+  updateProfile,
   type DashboardResponse,
   type FixedBillsResponse,
 } from '@/lib/v2/api';
@@ -56,6 +58,7 @@ import CategoriesV2 from './CategoriesV2';
 import FixedV2 from './FixedV2';
 import HomeV2, { type V1PageId } from './HomeV2';
 import MovesV2 from './MovesV2';
+import OnboardingV2, { type OnboardingData } from './OnboardingV2';
 import ParcelsV2 from './ParcelsV2';
 import ProfileV2, { type ProfileData, type ProfileView } from './ProfileV2';
 import SearchV2 from './SearchV2';
@@ -123,15 +126,45 @@ export default function V2Shell() {
   const [categoriesOpen, setCategoriesOpen] = useState(false);
   const [wealthOpen, setWealthOpen] = useState(false);
 
-  /* ── Perfil na sessão (G7, decisão pendente): foto (data-URL) e
-     nome/usuário/empresa vivem só aqui e somem ao sair. Não há coluna
-     no banco nem localStorage para dado de usuário. ── */
+  /* ── Perfil persistente (item 2 da finalização): foto (data URI
+     comprimida) + nome/usuário/empresa vivem na tabela users (GET + PATCH
+     /api/profile). Sem perfil, o estado é vazio honesto — nunca valor
+     inventado. `profileStatus` distingue "ainda carregando" de "não foi
+     possível carregar" (ex.: banco fora do ar): nesse caso o onboarding
+     não aparece e a Home abre com o perfil vazio, em vez de travar o
+     usuário numa tela que não consegue salvar. ── */
   const [photoUrl, setPhotoUrl] = useState<string | null>(null);
-  const [profile, setProfile] = useState<ProfileData>({
-    name: 'Meykson',
-    username: 'meykson',
-    company: 'MK Data Solutions',
-  });
+  const [profile, setProfile] = useState<ProfileData>({ name: '', username: '', company: '' });
+  const [profileStatus, setProfileStatus] = useState<'loading' | 'ready' | 'unavailable'>(
+    'loading',
+  );
+
+  useEffect(() => {
+    let cancelled = false;
+    fetchProfile()
+      .then((saved) => {
+        if (cancelled) return;
+        setProfile({
+          name: saved.displayName ?? '',
+          username: saved.username ?? '',
+          company: saved.company ?? '',
+        });
+        setPhotoUrl(saved.photoUrl);
+        setProfileStatus('ready');
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setProfileStatus('unavailable');
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  /* Onboarding do primeiro acesso: só quando o perfil foi carregado e
+     está incompleto (sem nome ou sem foto). Some depois de concluído. */
+  const showOnboarding =
+    profileStatus === 'ready' && (!profile.name.trim() || !photoUrl);
 
   /* ── Preferências de exibição (G8): tema, ocultar valores, reduzir
      animações e notificações — persistem em localStorage (só prefs). ── */
@@ -230,6 +263,59 @@ export default function V2Shell() {
     [],
   );
 
+  /* ── Salvamento do perfil (PATCH /api/profile) ── */
+  const applySavedProfile = useCallback((saved: {
+    displayName: string | null;
+    username: string | null;
+    company: string | null;
+    photoUrl: string | null;
+  }) => {
+    setProfile({
+      name: saved.displayName ?? '',
+      username: saved.username ?? '',
+      company: saved.company ?? '',
+    });
+    setPhotoUrl(saved.photoUrl);
+  }, []);
+
+  /** Dados pessoais (Perfil): salva nome/usuário/empresa no banco. */
+  const saveProfile = useCallback(
+    async (p: ProfileData) => {
+      const saved = await updateProfile({
+        displayName: p.name.trim(),
+        username: p.username.trim() || null,
+        company: p.company.trim() || null,
+      });
+      applySavedProfile(saved);
+    },
+    [applySavedProfile],
+  );
+
+  /** Foto (Perfil): salva ou remove a foto no banco. */
+  const savePhoto = useCallback(
+    async (url: string | null) => {
+      const saved = await updateProfile({ photoUrl: url });
+      applySavedProfile(saved);
+    },
+    [applySavedProfile],
+  );
+
+  /** Onboarding: salva o mini cadastro e fecha a tela (o perfil passa a
+   * estar completo, então `showOnboarding` desliga sozinho). */
+  const saveOnboarding = useCallback(
+    async (data: OnboardingData) => {
+      const saved = await updateProfile({
+        displayName: data.displayName,
+        username: data.username,
+        company: data.company,
+        photoUrl: data.photoUrl,
+      });
+      applySavedProfile(saved);
+      showToast('Perfil salvo. Bem-vindo ao Settle.');
+    },
+    [applySavedProfile, showToast],
+  );
+
   /* ── Véu de transição entre abas ── */
   const [veilOn, setVeilOn] = useState(false);
   const veilTimer = useRef<number | null>(null);
@@ -308,7 +394,7 @@ export default function V2Shell() {
   }, []);
 
   const cards = data?.cards ?? [];
-  const profileInitial = profile.name.trim().charAt(0).toUpperCase() || 'M';
+  const profileInitial = profile.name.trim().charAt(0).toUpperCase() || '?';
   const deviceThemeCls =
     prefs.theme === 'escuro' ? ' theme-escuro' : prefs.theme === 'vibrante' ? ' theme-vibrante' : '';
   const devicePrefsCls = `${deviceThemeCls}${prefs.hideValues ? ' values-hidden' : ''}${
@@ -499,9 +585,9 @@ export default function V2Shell() {
           initialView={profileInitialView}
           onInitialViewConsumed={() => setProfileInitialView(null)}
           photoUrl={photoUrl}
-          onPhotoChange={setPhotoUrl}
+          onPhotoChange={savePhoto}
           profile={profile}
-          onProfileChange={setProfile}
+          onProfileChange={saveProfile}
           prefs={prefs}
           onPrefsChange={updatePrefs}
           pluggyCount={pluggyCount}
@@ -692,6 +778,10 @@ export default function V2Shell() {
             </div>
           </div>
         )}
+
+        {/* Onboarding do primeiro acesso (item 2): antes da Home, só
+            quando o perfil está incompleto (sem nome ou sem foto). */}
+        <OnboardingV2 open={showOnboarding} onSave={saveOnboarding} onToast={showToast} />
       </div>
     </div>
   );

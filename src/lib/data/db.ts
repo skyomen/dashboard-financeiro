@@ -13,8 +13,10 @@ import type {
   ProjectionMonth,
   RecurrenceSuggestion,
   Transaction,
+  UserProfile,
 } from '@/lib/types';
 import { PAYMENT_METHOD_LABELS } from '@/lib/types';
+import { validateProfilePatch } from '@/lib/profile';
 import {
   addMonths,
   currentMonthKey,
@@ -653,6 +655,17 @@ export class DbFinanceProvider implements FinanceProvider {
     };
     await this.repo.upsertCard(USER_ID, card);
     return card;
+  }
+
+  // ── Perfil do usuário ──────────────────────────────────────────────────
+
+  async getProfile(): Promise<UserProfile> {
+    return this.repo.getProfile(USER_ID);
+  }
+
+  async updateProfile(patch: Partial<UserProfile>): Promise<UserProfile> {
+    const valid = validateProfilePatch(patch);
+    return this.repo.updateProfile(USER_ID, valid);
   }
 
   // ── Resumo, projeção e checklist ───────────────────────────────────────

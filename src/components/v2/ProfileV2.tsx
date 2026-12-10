@@ -20,13 +20,14 @@
  * - "Saldo previsto" no FAQ do Total a pagar: o 3º valor do carrossel
  *   existe desde o item 1 da finalização (saldo em contas − total a pagar).
  *
- * Foto e nome (G7, decisão pendente com o usuário): SÓ NA SESSÃO.
- * A foto (data-URL) e o nome/usuário/empresa editados vivem no estado
- * do shell e somem ao sair — não há coluna no banco nem solução
- * persistente. Não usar localStorage para dado de usuário.
+ * Foto e nome (G7 — persistente no banco desde o item 2 da
+ * finalização): foto (data URI comprimida no cliente) e nome/usuário/
+ * empresa vivem na tabela users e são lidos/salvos por GET + PATCH
+ * /api/profile, via o shell. Sem perfil, o estado é vazio honesto.
  */
 import { useEffect, useRef, useState } from 'react';
 import type { V2Prefs, V2Theme } from '@/lib/v2/prefs';
+import { fileToProfilePhoto } from '@/lib/v2/photo';
 import {
   IconBell,
   IconBolt,
@@ -44,7 +45,8 @@ import {
 
 export type ProfileView = 'profile' | 'personal' | 'security' | 'faq' | 'settings';
 
-/** Nome/usuário/empresa exibidos — só na sessão (G7). */
+/** Nome/usuário/empresa exibidos — persistentes no banco (GET + PATCH
+ * /api/profile, via o shell). Sem perfil, os campos são ''. */
 export interface ProfileData {
   name: string;
   username: string;
@@ -58,9 +60,11 @@ export interface ProfileV2Props {
   initialView: ProfileView | null;
   onInitialViewConsumed: () => void;
   photoUrl: string | null;
-  onPhotoChange: (url: string | null) => void;
+  /** Salva a foto no banco (null = remover). Lança erro quando falhar. */
+  onPhotoChange: (url: string | null) => Promise<void>;
   profile: ProfileData;
-  onProfileChange: (p: ProfileData) => void;
+  /** Salva nome/usuário/empresa no banco. Lança erro quando falhar. */
+  onProfileChange: (p: ProfileData) => Promise<void>;
   prefs: V2Prefs;
   onPrefsChange: (p: V2Prefs) => void;
   pluggyCount: number;
@@ -119,7 +123,7 @@ const FAQ: { q: string; a: string }[] = [
 
 function initialOf(name: string): string {
   const c = name.trim().charAt(0);
-  return c ? c.toUpperCase() : 'M';
+  return c ? c.toUpperCase() : '?';
 }
 
 export default function ProfileV2(props: ProfileV2Props) {
@@ -179,19 +183,20 @@ export default function ProfileV2(props: ProfileV2Props) {
   const galleryRef = useRef<HTMLInputElement | null>(null);
   const cameraRef = useRef<HTMLInputElement | null>(null);
 
-  const onPhotoFile = (file: File | undefined) => {
+  const onPhotoFile = async (file: File | undefined) => {
     if (!file) return;
-    if (!file.type.startsWith('image/')) {
-      onToast('Escolha um arquivo de imagem.');
-      return;
-    }
-    const reader = new FileReader();
-    reader.onload = () => {
-      onPhotoChange(typeof reader.result === 'string' ? reader.result : null);
+    try {
+      const dataUrl = await fileToProfilePhoto(file);
+      if (!dataUrl) {
+        onToast('Escolha um arquivo de imagem.');
+        return;
+      }
+      await onPhotoChange(dataUrl);
       setPhotoSheet(false);
-      onToast('Foto atualizada nesta sessão.');
-    };
-    reader.readAsDataURL(file);
+      onToast('Foto atualizada.');
+    } catch {
+      onToast('Não foi possível salvar a foto. Tente de novo.');
+    }
   };
 
   const logout = async () => {
@@ -277,10 +282,12 @@ export default function ProfileV2(props: ProfileV2Props) {
                   </button>
                 </div>
                 <h2 style={{ fontSize: 29, fontWeight: 800, letterSpacing: '.01em', marginTop: 16 }}>
-                  {profile.name.trim().toUpperCase() || 'MEYKSON'}
+                  {profile.name.trim().toUpperCase() || 'SEU NOME'}
                 </h2>
                 <p style={{ color: 'var(--ink-55)', fontSize: 15, marginTop: 3 }}>
-                  @{profile.username} · {profile.company}
+                  {[profile.username ? `@${profile.username}` : null, profile.company || null]
+                    .filter(Boolean)
+                    .join(' · ') || 'Complete seu perfil em Dados pessoais'}
                 </p>
               </div>
 
@@ -355,7 +362,7 @@ export default function ProfileV2(props: ProfileV2Props) {
               >
                 Settle · versão 2
                 <br />
-                Foto e nome valem só nesta sessão
+                Foto e nome ficam salvos na sua conta
               </p>
             </>
           )}
@@ -387,10 +394,12 @@ export default function ProfileV2(props: ProfileV2Props) {
                   </button>
                 </div>
                 <h2 style={{ fontSize: 24, fontWeight: 800, marginTop: 13 }}>
-                  {(draft.name.trim() || 'MEYKSON').toUpperCase()}
+                  {(draft.name.trim() || 'SEU NOME').toUpperCase()}
                 </h2>
                 <p style={{ color: 'var(--ink-55)', fontSize: 14.5, marginTop: 2 }}>
-                  @{draft.username} · {draft.company}
+                  {[draft.username ? `@${draft.username}` : null, draft.company || null]
+                    .filter(Boolean)
+                    .join(' · ')}
                 </p>
               </div>
 
@@ -443,15 +452,19 @@ export default function ProfileV2(props: ProfileV2Props) {
                 type="button"
                 className="cta"
                 style={{ marginTop: 16 }}
-                onClick={() => {
+                onClick={async () => {
                   const name = draft.name.trim();
                   if (!name) {
                     onToast('Informe um nome de exibição.');
                     return;
                   }
-                  onProfileChange({ ...draft, name });
-                  onToast('Dados salvos nesta sessão.');
-                  setView('profile');
+                  try {
+                    await onProfileChange({ ...draft, name });
+                    onToast('Dados salvos.');
+                    setView('profile');
+                  } catch {
+                    onToast('Não foi possível salvar os dados. Tente de novo.');
+                  }
                 }}
               >
                 Salvar alterações
@@ -465,9 +478,8 @@ export default function ProfileV2(props: ProfileV2Props) {
                   textAlign: 'center',
                 }}
               >
-                Ao salvar, o nome e o usuário mudam na hora no cabeçalho do Perfil. A foto e o
-                nome somem ao sair — a forma definitiva de guardar o perfil ainda está em
-                decisão.
+                Ao salvar, o nome e o usuário mudam na hora no cabeçalho do Perfil. A foto e
+                os dados ficam salvos na sua conta.
               </p>
             </>
           )}
@@ -740,7 +752,7 @@ export default function ProfileV2(props: ProfileV2Props) {
       <div className={`sheet${photoSheet ? ' on' : ''}`} role="dialog" aria-label="Foto do perfil" aria-hidden={!photoSheet}>
         <div className="grab" />
         <h3>Foto do perfil</h3>
-        <p className="sub">A foto aparece no perfil e no avatar do topo das telas. Vale só nesta sessão.</p>
+        <p className="sub">A foto aparece no perfil e no avatar do topo das telas.</p>
         <button type="button" className="sheet-row" onClick={() => galleryRef.current?.click()}>
           <span className="ic">
             <svg width="27" height="27" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
@@ -771,10 +783,14 @@ export default function ProfileV2(props: ProfileV2Props) {
           <button
             type="button"
             className="sheet-row"
-            onClick={() => {
-              onPhotoChange(null);
-              setPhotoSheet(false);
-              onToast('Foto removida.');
+            onClick={async () => {
+              try {
+                await onPhotoChange(null);
+                setPhotoSheet(false);
+                onToast('Foto removida.');
+              } catch {
+                onToast('Não foi possível remover a foto. Tente de novo.');
+              }
             }}
           >
             <span className="ic" style={{ color: '#ff8a80' }}>

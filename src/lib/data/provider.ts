@@ -12,6 +12,7 @@ import type {
   ProjectionMonth,
   RecurrenceSuggestion,
   Transaction,
+  UserProfile,
 } from '@/lib/types';
 
 /**
@@ -135,4 +136,10 @@ export interface FinanceProvider {
     gradient: Card['gradient'];
     variant?: string;
   }): Promise<Card>;
+  /** Perfil do usuário (tabela users): foto + nome de exibição + nome de
+   * usuário + empresa. Sem perfil, todos os campos são null. */
+  getProfile(): Promise<UserProfile>;
+  /** Atualiza o perfil (patch parcial; `null` limpa username, company ou
+   * foto). Rejeita nome vazio e foto inválida ou grande demais. */
+  updateProfile(patch: Partial<UserProfile>): Promise<UserProfile>;
 }

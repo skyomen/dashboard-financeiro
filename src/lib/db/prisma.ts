@@ -32,6 +32,8 @@ import type {
   FinanceRepository,
   PhysicalAssetRecord,
   PluggyItemRecord,
+  ProfilePatch,
+  ProfileRecord,
   RecurrenceRule,
   RevenueRecord,
   TxFlag,
@@ -780,6 +782,56 @@ export class PrismaFinanceRepository implements FinanceRepository {
   async deletePhysicalAsset(userId: string, id: string): Promise<void> {
     await this.ensureDefaultUser();
     await this.db.physicalAsset.deleteMany({ where: { userId, id } });
+  }
+
+  // ── Perfil do usuário ──────────────────────────────────────────────────
+
+  private static toProfile(row: {
+    displayName: string | null;
+    username: string | null;
+    company: string | null;
+    photoUrl: string | null;
+  }): ProfileRecord {
+    return {
+      displayName: row.displayName,
+      username: row.username,
+      company: row.company,
+      photoUrl: row.photoUrl,
+    };
+  }
+
+  async getProfile(userId: string): Promise<ProfileRecord> {
+    const row = await this.db.user.findUnique({ where: { id: userId } });
+    if (!row) {
+      return { displayName: null, username: null, company: null, photoUrl: null };
+    }
+    return PrismaFinanceRepository.toProfile(row);
+  }
+
+  async updateProfile(userId: string, patch: ProfilePatch): Promise<ProfileRecord> {
+    const data: {
+      displayName?: string | null;
+      username?: string | null;
+      company?: string | null;
+      photoUrl?: string | null;
+    } = {};
+    if (patch.displayName !== undefined) data.displayName = patch.displayName;
+    if (patch.username !== undefined) data.username = patch.username;
+    if (patch.company !== undefined) data.company = patch.company;
+    if (patch.photoUrl !== undefined) data.photoUrl = patch.photoUrl;
+    const row = await this.db.user.upsert({
+      where: { id: userId },
+      update: data,
+      create: {
+        id: userId,
+        email: DEFAULT_USER_EMAIL,
+        displayName: data.displayName ?? null,
+        username: data.username ?? null,
+        company: data.company ?? null,
+        photoUrl: data.photoUrl ?? null,
+      },
+    });
+    return PrismaFinanceRepository.toProfile(row);
   }
 
   // ── Pagamento de contas fixas no mês ───────────────────────────────────

@@ -114,6 +114,27 @@ export interface PhysicalAssetRecord {
   value: number;
 }
 
+/**
+ * Perfil do usuário (tabela users): nome de exibição, nome de usuário,
+ * empresa e foto (data URI). `null` = sem valor (estado vazio honesto).
+ */
+export interface ProfileRecord {
+  displayName: string | null;
+  username: string | null;
+  company: string | null;
+  photoUrl: string | null;
+}
+
+/** Patch parcial do perfil: `undefined` = não muda; `null` = limpa o campo
+ * (só username, company e photoUrl podem ser limpos — displayName nulo é
+ * rejeitado, porque o perfil incompleto reabre o onboarding). */
+export interface ProfilePatch {
+  displayName?: string | null;
+  username?: string | null;
+  company?: string | null;
+  photoUrl?: string | null;
+}
+
 export interface FinanceRepository {
   // Cartões
   listCards(userId: string): Promise<Card[]>;
@@ -187,4 +208,8 @@ export interface FinanceRepository {
   // Pagamento de contas fixas no mês (a fixa marcada como paga)
   listPaidFixedBills(userId: string, month: string): Promise<string[]>;
   markFixedBillPaid(userId: string, billId: string, month: string): Promise<void>;
+  // Perfil do usuário (tabela users): foto + nome de exibição + nome de
+  // usuário + empresa. getProfile devolve nulls quando não há perfil.
+  getProfile(userId: string): Promise<ProfileRecord>;
+  updateProfile(userId: string, patch: ProfilePatch): Promise<ProfileRecord>;
 }

@@ -282,6 +282,23 @@ export async function deleteFixedBill(id: string): Promise<void> {
   });
 }
 
+// ── Perfil (G7 — persistente no banco desde o item 2 da finalização) ─
+
+import type { UserProfile } from '@/lib/types';
+
+export async function fetchProfile(): Promise<UserProfile> {
+  const { profile } = await apiFetch<{ profile: UserProfile }>('/api/profile');
+  return profile;
+}
+
+export async function updateProfile(patch: Partial<UserProfile>): Promise<UserProfile> {
+  const { profile } = await apiFetch<{ profile: UserProfile }>('/api/profile', {
+    method: 'PATCH',
+    body: JSON.stringify(patch),
+  });
+  return profile;
+}
+
 // ── Pluggy (Fase 3: integração "N de 5" + sync por cartão) ─────────────
 
 /** Item Pluggy como devolve GET /api/pluggy/items (lastSyncAt em ISO). */

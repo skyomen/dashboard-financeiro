@@ -16,6 +16,7 @@ import type {
   ProjectionMonth,
   RecurrenceSuggestion,
   Transaction,
+  UserProfile,
 } from '@/lib/types';
 
 /**
@@ -191,5 +192,11 @@ export class PluggyFinanceProvider implements FinanceProvider {
     variant?: string;
   }): Promise<Card> {
     return this.delegate.createCard(input);
+  }
+  getProfile(): Promise<UserProfile> {
+    return this.delegate.getProfile();
+  }
+  updateProfile(patch: Partial<UserProfile>): Promise<UserProfile> {
+    return this.delegate.updateProfile(patch);
   }
 }

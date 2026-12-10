@@ -83,6 +83,19 @@ export interface CategoryGoal {
   targetAmount: number;
 }
 
+/**
+ * Perfil do usuário (tabela users): os mesmos campos da tela de Dados
+ * pessoais — nome de exibição, nome de usuário, empresa e foto (data URI
+ * comprimida no cliente). Sem perfil, todos os campos são null: estado
+ * vazio honesto, nunca valor inventado.
+ */
+export interface UserProfile {
+  displayName: string | null;
+  username: string | null;
+  company: string | null;
+  photoUrl: string | null;
+}
+
 /** Bem físico (tabela physical_assets): imóvel, veículo ou outro. */
 export interface PhysicalAsset {
   id: string;

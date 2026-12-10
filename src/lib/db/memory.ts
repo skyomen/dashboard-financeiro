@@ -15,6 +15,8 @@ import type {
   FinanceRepository,
   PhysicalAssetRecord,
   PluggyItemRecord,
+  ProfilePatch,
+  ProfileRecord,
   RecurrenceRule,
   RevenueRecord,
   TxFlag,
@@ -288,6 +290,32 @@ export class MemoryRepository implements FinanceRepository {
   async deletePhysicalAsset(userId: string, id: string): Promise<void> {
     const rec = this.physicalAssets.get(id);
     if (rec?.userId === userId) this.physicalAssets.delete(id);
+  }
+
+  // ── Perfil do usuário ──
+  private profiles = new Map<string, ProfileRecord>();
+
+  async getProfile(userId: string): Promise<ProfileRecord> {
+    return (
+      this.profiles.get(userId) ?? {
+        displayName: null,
+        username: null,
+        company: null,
+        photoUrl: null,
+      }
+    );
+  }
+
+  async updateProfile(userId: string, patch: ProfilePatch): Promise<ProfileRecord> {
+    const current = await this.getProfile(userId);
+    const next: ProfileRecord = {
+      displayName: patch.displayName !== undefined ? patch.displayName : current.displayName,
+      username: patch.username !== undefined ? patch.username : current.username,
+      company: patch.company !== undefined ? patch.company : current.company,
+      photoUrl: patch.photoUrl !== undefined ? patch.photoUrl : current.photoUrl,
+    };
+    this.profiles.set(userId, next);
+    return next;
   }
 }
 
