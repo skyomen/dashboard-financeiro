@@ -1136,7 +1136,78 @@ Decisões do usuário (2026-12-10, todas respondidas) executadas em ordem, um it
    aguarda o login no celular. Typecheck 0 erros, build OK, ao vivo: GET
    / 307→/login, /api/dashboard 401, /login 200.
 10. **Banco (.com)** — FEITO em 2026-12-10 (redeploy dpl_B9cY7SRBVeTKdxMnHk7G6FD2Hjhn READY, promovido a produção via assign_alias dos dois domínios). Host do pooler trocado de `.co` para `.com` (`aws-0-sa-east-1.pooler.supabase.com:5432`) na variável `DATABASE_URL` do Vercel (todos os targets) + `.env.local`; redeploy do commit 5a9c2cab; verificação ao vivo 307/401/200; sem erros de runtime na última hora; host `.com` resolve e aceita TCP 5432. Ressalva: nenhuma rota pré-login toca o banco (o login é só comparação de hash), então a prova definitiva de ponta a ponta aguarda o login dele no celular. Nada pago foi comprado.
-11. **Pluggy** — registrar o webhook, verificar o endpoint (401 sem assinatura é o esperado) e a geração de connect-token; preparar o fluxo para ele completar no celular.
+11. **Pluggy** — PARCIALMENTE FEITO em 2026-12-10 (só doc; sem commit de
+   código — nada no app precisou mudar). **O registro do webhook NÃO foi
+   concluído: depende do usuário no painel da Pluggy** (ver abaixo).
+   Endpoint e connect-token verificados ao vivo; fluxo no celular preparado.
+   - **Endpoint verificado ao vivo** (`POST /api/pluggy/webhook`,
+     produção): sem assinatura → `401 {"error":"Assinatura do webhook
+     inválida."}` (log: "assinatura inválida — rejeitado."); com assinatura
+     HMAC-SHA256 válida (`t=<unix>,v1=<hmac hex>` de `"<t>.<corpo>"`,
+     segredo `PLUGGY_WEBHOOK_SECRET` do `.env.local`) → `200
+     {"received":true}` para evento desconhecido (`test/ping`, ignorado
+     com log) e para `item/updated` com itemId falso
+     (`item-teste-inexistente-11`, log "evento recebido", sem gravar nada
+     — `updateItemStatus` retorna cedo quando o item não existe e o
+     `item/updated` nunca chama `savePluggyItem`; nenhum dado de teste
+     foi persistido). `GET /api/pluggy/webhook` → 405. Rota continua
+     fail-closed em produção sem segredo.
+   - **Connect-token verificado no que é testável sem login:** `POST
+     /api/pluggy/connect-token` sem sessão → `401 {"error":"Não
+     autenticado."}` (o `middleware.ts` protege a rota; só
+     `/api/pluggy/webhook` e `/api/auth` ficam fora dele). O caminho de
+     código confere: rota → `createConnectToken` (`src/lib/pluggy/
+     client.ts`) → SDK `createConnectToken(undefined, { clientUserId })`
+     → API da Pluggy com as credenciais do servidor; o frontend só
+     recebe o `accessToken` (30 min). A chamada autenticada (que geraria
+     um token real) NÃO foi testada — exige a senha do app, que só o
+     usuário tem no celular.
+   - **Registro do webhook — BLOQUEADO, fica para o usuário:** o
+     mecanismo existe na API (`POST /webhooks`, `createWebhook` no
+     `pluggy-sdk@0.98`), mas (a) a gestão de webhooks por API é opt-in e
+     vem DESABILITADA por padrão — sem ela a Pluggy responde `403
+     WEBHOOKS_API_FEATURE_NOT_ENABLED` (docs Pluggy + tipos do SDK); e
+     (b) as credenciais `PLUGGY_CLIENT_ID`/`PLUGGY_CLIENT_SECRET` não
+     puderam ser obtidas: estão só no Vercel e o conector Vercel
+     (`get_project_env`) devolveu só metadados (`decrypted: false`, sem
+     valor) nas duas tentativas; não há cópia local (`.env.local` não as
+     tem; o build local mantém `process.env.*` como referência, sem
+     embutir o valor). O caminho suportado é o painel da Pluggy com o
+     login dele (não há login da Pluggy salvo para o agente).
+   - **O que o usuário precisa fazer (painel da Pluggy):** entrar em
+     https://dashboard.pluggy.ai → Applications → escolher a aplicação
+     do Settle → Configure → Webhooks → criar UM webhook com evento
+     `all` e URL
+     `https://dashboard-settle-meyksons-projects.vercel.app/api/pluggy/webhook`
+     (o `all` cobre todos os eventos que a rota trata: `item/created`,
+     `item/updated`, `item/error`, `item/deleted`,
+     `item/login_succeeded`, `item/waiting_user_input`,
+     `item/waiting_user_action`, `transactions/created|updated|deleted`,
+     `connector/status_updated`). Confirmar que o segredo de assinatura
+     (`whsec_…`) gerado lá é o mesmo que já está em
+     `PLUGGY_WEBHOOK_SECRET` no Vercel — se gerar um novo, atualizar a
+     variável no Vercel (Production + Preview + Development) e avisar
+     para o redeploy; o segredo antigo pode ficar em
+     `PLUGGY_WEBHOOK_SECRET_OLD` durante a rotação (a rota já aceita os
+     dois). Depois de registrar, a primeira conexão real no app vai
+     disparar `item/created` e o sync automático — dá para confirmar nos
+     logs do Vercel (`[pluggy-webhook] evento recebido: item/created`).
+   - **Fluxo no celular (quando ele for conectar o banco):** abrir o
+     app → Cartões → botão de texto no canto superior direito → "Add
+     via OpenFinance" → o widget Pluggy Connect abre (o app pede o
+     connect-token ao servidor; nada de credencial aparece na tela) →
+     escolher o banco → login bancário / autorização Open Finance →
+     ao concluir, o app salva a conexão e sincroniza contas, faturas e
+     parcelas sozinho; se a sincronização falhar, a conexão fica salva e
+     há o botão "Sincronizar novamente". Sem o webhook registrado, a
+     conexão e o sync inicial funcionam do mesmo jeito (vêm do
+     `onSuccess` do widget); o que falta sem ele é só a atualização
+     automática depois (novas transações, erro de login no banco, item
+     apagado) — nesses casos o sync manual por cartão continua
+     funcionando.
+   - Ao vivo (sem login, após esta atualização de doc): GET / 307→/login,
+     /api/dashboard 401, /login 200. Sem alteração de código: typecheck e
+     build não rodaram (nada para compilar).
 12. **Teste no celular** — só depois do onboarding corrigido; não pedir teste intermediário.
 13. **Arquivos v1 no GitHub** — remover com commit COM deleção (snapshot não apaga arquivos).
 14. **Mensagens de erro amigáveis em todo o app** (pedido 2026-12-10 12:28, após o item 13 ou junto com a revisão final) — nenhuma rota devolve mensagem interna; mensagem genérica amigável + detalhe técnico só no log do servidor; cliente nunca interpola texto técnico na interface; auditar todas as mensagens visíveis (banners, toasts, erros de formulário, sheets, estados vazios) e reescrever em português claro, sem jargão (nada de prisma, upsert, 500, fetch, stack). Verificar ao menos um caminho de erro ao vivo. Incluir no relatório final a lista das mensagens alteradas.
