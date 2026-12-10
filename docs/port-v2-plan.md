@@ -90,9 +90,9 @@ O onboarding falso some no port; a tela de login real (`src/app/login/page.tsx`)
 continua sendo a porta de entrada. (Se um dia houver biometria de verdade, é
 WebAuthn — fora deste port.)
 
-**Ausente na prévia, mas no escopo aprovado:** RevPoints. Não há tela,
-overlay ou referência a RevPoints no HTML final. Decidir com o usuário:
-construir ou descartar.
+**Ausente na prévia e descartado por decisão do usuário (2026-12-10, item 3
+da finalização):** RevPoints não será construído — não há tela, overlay ou
+referência a ele no app nem no plano (ver §8, item 3).
 
 ### 1.3 Efeitos e tokens visuais (copiar verbatim — ver `revolut-design-briefing.md`)
 
@@ -878,7 +878,8 @@ aplicar a migração e de resolver o pooler `.co` (item 10).
 - Oferta de trocar os ícones emoji restantes: sem resposta.
 - Top blur do sheet de cartões: **não confirmado** no celular.
 - RevPoints: estava no escopo aprovado, mas **não existe** na prévia —
-  construir ou descartar?
+  **descartado por decisão do usuário (2026-12-10, item 3 da finalização);
+  nenhuma referência permanece no projeto.**
 - `sheet-data` (Dados): "Dados" foi removido do Mais — **o sheet saiu
   junto na Fase 6 (2026-12-10)**.
 - O vídeo do Revolut mostrava 4 itens na barra inferior sem aba Crypto,
@@ -897,7 +898,8 @@ aplicar a migração e de resolver o pooler `.co` (item 10).
    `username`/`company`; o handle vem do próprio perfil salvo
    (usuário + empresa, editáveis em Dados pessoais; sem perfil, vazio
    honesto). Falta aplicar a migração no banco ao vivo.**
-3. RevPoints: construir ou descartar?
+3. RevPoints: construir ou descartar? **Respondido — descartado; nenhuma
+   referência permanece no projeto (item 3 da finalização, 2026-12-10).**
 4. `sheet-data` sai junto com a remoção de "Dados" do Mais?
 5. Confirmar a ordem das fases (a proposta é Home → Movimentações →
    Cartões → Parcelas/Fixas → Análise/Fluxo → Perfil → Categorias/
