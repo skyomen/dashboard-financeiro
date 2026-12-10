@@ -17,7 +17,11 @@
 
 /* ── Quadro do aparelho / página ── */
 .v2-page {
-  min-height: 100dvh;
+  /* Altura travada na viewport dinâmica + overflow escondido: o
+     documento nunca rola (só o `.scroll` interno de cada tela rola);
+     sem isso o gesto caía no body e movia topbar/tabbar junto. */
+  height: 100dvh;
+  overflow: hidden;
   display: flex;
   justify-content: center;
 }

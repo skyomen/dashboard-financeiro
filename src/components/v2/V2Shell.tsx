@@ -358,62 +358,73 @@ export default function V2Shell() {
           </button>
         </div>
 
-        {/* Abas */}
+        {/* Abas — cada tela é um `.screen` (como na prévia): o wrapper
+            absoluto com flex-column é o que dá altura limitada ao
+            `.scroll` (flex: 1 + overflow-y: auto). Sem ele o `.scroll`
+            crescia até a altura do conteúdo e nunca rolava; o gesto
+            caía no documento e arrastava o aparelho inteiro, levando
+            topbar e tabbar junto (bugs 2 e 3). */}
         {tab === 'home' && (
-          <HomeV2
-            month={month}
-            onMonthChange={setMonth}
-            data={data}
-            transactions={transactions}
-            accounts={accounts}
-            physicalAssets={physicalAssets}
-            pluggyCount={pluggyCount}
-            loading={loading}
-            loadError={loadError}
-            onRefresh={refresh}
-            onToast={showToast}
-            onSwitchTab={switchTab}
-            onOpenV1Page={openV1Page}
-            onOpenCards={openCards}
-            onOpenCategories={() => setCategoriesOpen(true)}
-            onOpenWealth={() => setWealthOpen(true)}
-            onOpenMais={() => setMaisOpen(true)}
-            onBgChange={handleBgChange}
-            onPtrPulling={setPtrPulling}
-          />
+          <div className="screen active">
+            <HomeV2
+              month={month}
+              onMonthChange={setMonth}
+              data={data}
+              transactions={transactions}
+              accounts={accounts}
+              physicalAssets={physicalAssets}
+              pluggyCount={pluggyCount}
+              loading={loading}
+              loadError={loadError}
+              onRefresh={refresh}
+              onToast={showToast}
+              onSwitchTab={switchTab}
+              onOpenV1Page={openV1Page}
+              onOpenCards={openCards}
+              onOpenCategories={() => setCategoriesOpen(true)}
+              onOpenWealth={() => setWealthOpen(true)}
+              onOpenMais={() => setMaisOpen(true)}
+              onBgChange={handleBgChange}
+              onPtrPulling={setPtrPulling}
+            />
+          </div>
         )}
 
         {tab === 'moves' && (
-          <MovesV2
-            month={month}
-            onMonthChange={setMonth}
-            transactions={transactions}
-            suggestions={suggestions}
-            cards={cards}
-            accounts={accounts}
-            loading={loading}
-            loadError={loadError}
-            onRefresh={refresh}
-            onToast={showToast}
-          />
+          <div className="screen active">
+            <MovesV2
+              month={month}
+              onMonthChange={setMonth}
+              transactions={transactions}
+              suggestions={suggestions}
+              cards={cards}
+              accounts={accounts}
+              loading={loading}
+              loadError={loadError}
+              onRefresh={refresh}
+              onToast={showToast}
+            />
+          </div>
         )}
 
         {tab === 'analysis' && (
-          <AnalysisV2
-            month={month}
-            data={data}
-            transactions={transactions}
-            accounts={accounts}
-            physicalAssets={physicalAssets}
-            goals={goals}
-            loading={loading}
-            loadError={loadError}
-            onRefresh={refresh}
-            onToast={showToast}
-            onOpenCashFlow={() => setCashFlowOpen(true)}
-            onOpenCategories={() => setCategoriesOpen(true)}
-            onOpenWealth={() => setWealthOpen(true)}
-          />
+          <div className="screen active">
+            <AnalysisV2
+              month={month}
+              data={data}
+              transactions={transactions}
+              accounts={accounts}
+              physicalAssets={physicalAssets}
+              goals={goals}
+              loading={loading}
+              loadError={loadError}
+              onRefresh={refresh}
+              onToast={showToast}
+              onOpenCashFlow={() => setCashFlowOpen(true)}
+              onOpenCategories={() => setCategoriesOpen(true)}
+              onOpenWealth={() => setWealthOpen(true)}
+            />
+          </div>
         )}
 
         {/* Véu de transição */}

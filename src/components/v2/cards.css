@@ -1,18 +1,22 @@
 /* ── Cartões v2 (Fase 3) ──────────────────────────────────────────────
  * Regras extraídas da prévia (dashboard-financeiro-segunda-view,
  * #ov-cards + sheet-card + sheet-addcard + sheet-manualcard +
- * sheet-pluggy + .mini-atm): overlay com fundo verde-escuro sólido,
- * mini-mapa de ATMs, cartão grande no detalhe, botão de sync.
+ * sheet-pluggy + .mini-atm). Na prévia a seção de Cartões é
+ * `<section class="overlay ov-home" id="ov-cards">` — classe ov-home,
+ * NÃO ov-cards: o painel é um vidro translúcido no tom da Home (o
+ * fundo REFLETE o fundo da Home; o `.solid` existe no HTML mas está
+ * `display:none`). Não há fundo verde sólido próprio.
  * O que já existe não foi duplicado: .ccard/.mini-card/.bar/
  * .screen-title/.kicker/.card/.open-pill/.pill-btn/.close-btn estão em
  * home.css; .sheet/.scrim/.field/.frow/.cta em moves.css; o zoom do
  * overlay (.overlay/.ov-bg/.ov-panel/.in/.closing) em tokens.css. ── */
 
-/* ── Overlay de Cartões (fundo sólido verde-escuro da prévia) ── */
+/* ── Overlay de Cartões: mesmo vidro translúcido da Home (.ov-home),
+   blur neutro sem saturação (padrão do projeto). ── */
 .v2 .overlay.ov-cards .ov-panel {
-  background: linear-gradient(180deg, #042c24, #031d17 48%, #081010);
-  -webkit-backdrop-filter: blur(26px) saturate(150%);
-  backdrop-filter: blur(26px) saturate(150%);
+  background: linear-gradient(180deg, rgba(22, 84, 104, 0.32), rgba(8, 42, 54, 0.44) 52%, rgba(6, 24, 32, 0.55));
+  -webkit-backdrop-filter: blur(26px);
+  backdrop-filter: blur(26px);
 }
 
 /* ── Integração Pluggy "N de 5" ── */
@@ -63,6 +67,14 @@
 .v2 .atm-mini-map .leaflet-container {
   background: #12181f;
   font-family: inherit;
+  /* O mapa é não-interativo (dragging: false no Leaflet) — o gesto
+     vertical sobre ele deve rolar a lista da página, não ser engolido
+     pelo touch-action: none/pinch-zoom que o Leaflet aplica. */
+  touch-action: pan-y !important;
+}
+.v2 .atm-mini-map .leaflet-pane,
+.v2 .atm-mini-map .leaflet-map-pane {
+  touch-action: pan-y !important;
 }
 .v2 .atm-mini-map .leaflet-control-attribution {
   background: rgba(7, 10, 14, 0.55);

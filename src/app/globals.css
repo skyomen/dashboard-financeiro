@@ -62,6 +62,11 @@ body {
     linear-gradient(180deg, var(--bg2), var(--bg) 340px);
   background-color: var(--bg);
   min-height: 100vh;
+  /* 100dvh (viewport dinâmica) no lugar de 100vh (viewport grande):
+     no iOS Safari 100vh é maior que a área visível com a barra de
+     ferramentas aberta, e o documento ficava rolável por essa diferença
+     — o gesto arrastava o aparelho inteiro e levava topbar/tabbar junto. */
+  min-height: 100dvh;
   transition: background-color 0.35s ease, color 0.35s ease;
   -webkit-tap-highlight-color: transparent;
 }

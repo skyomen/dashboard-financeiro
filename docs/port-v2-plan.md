@@ -681,6 +681,73 @@ usuário:** apagar a prévia da v2 (artefato); a definição de Patrimônio
 alterada nesta fase); o 3º valor do carrossel (Saldo previsto); a foto
 e o nome do perfil persistentes (G7, hoje só na sessão).
 
+**Adendo — 3 bugs do celular + auditoria tela a tela (2026-12-10, mesmo
+push da Fase 8).** O usuário testou no iPhone e reportou: (1) o fundo
+de Cartões não refletia a Home; (2) a rolagem de Cartões estava
+estranha (não ia até o fim nem voltava ao topo); (3) topbar e tabbar
+não ficavam fixos ao rolar. Causas encontradas e corrigidas:
+(1) em `cards.css` o `.ov-cards .ov-panel` tinha um gradiente sólido
+opaco verde (`#042c24…`) — valor copiado da camada `.solid-cards` da
+prévia, que lá está `display:none`: na prévia a seção de Cartões é
+`<section class="overlay ov-home" id="ov-cards">` (classe `ov-home`,
+não `ov-cards`) e o painel é o vidro translúcido da Home. Corrigido
+para o gradiente com alfa da `.ov-home` (`.32–.55`) + `blur(26px)`
+neutro, sem `saturate`; o comentário errado do arquivo foi corrigido.
+(2 e 3, causa raiz comum) o porto não usava o wrapper `.screen`: o
+`V2Shell` renderizava `HomeV2`/`MovesV2`/`AnalysisV2` direto dentro
+de `.v2.device` (que não é flex), então o `.scroll` (`flex: 1`,
+`overflow-y: auto`) não tinha altura limitada — crescia até a altura
+do conteúdo (4.219px na Home) e nunca rolava; o gesto caía no
+documento. No iOS Safari o documento era rolável porque o `body`
+tinha `min-height: 100vh` (viewport grande, maior que a `100dvh`
+dinâmica com a barra de ferramentas visível) — o aparelho inteiro se
+movia e levava topbar e tabbar junto. Corrigido: cada aba agora é
+`<div className="screen active">` (como na prévia), `body` ganhou
+`min-height: 100dvh` e `.v2-page` virou `height: 100dvh` +
+`overflow: hidden`. Contribuintes do bug 2, também corrigidos: o
+`.ov-panel` assentado mantinha `filter: blur(0)` + `will-change`
+permanentes (filtro não-none no ancestral do `.scroll` quebra a
+rolagem por toque no iOS Safari) — agora `.overlay.in .ov-panel` usa
+`filter: none; will-change: auto` (a animação de abertura
+blur(10px)→none e a de fechamento →blur(8px) continuam valendo); e o
+mini-mapa do Leaflet aplicava `touch-action: none/pinch-zoom` sobre a
+lista — como o mapa é não-interativo (`dragging: false`), o
+`.leaflet-container`/panes agora têm `touch-action: pan-y` para o
+gesto vertical rolar a lista. Verificado em Chromium headless
+390×844 (a navegação direta a localhost é bloqueada pelo build do
+navegador da VM; o harness usa documento `file://` + interceptação
+CDP servindo `/_next/` e `/api/` pelo servidor mock local): Home,
+Movimentações e Análise rolam internamente (`scrollTop` 0→~350→~800
+e volta), `documentElement.scrollTop` fica 0 e topbar/tabbar não se
+movem em nenhuma medição; Cartões, Parcelas, Contas fixas, Fluxo de
+Caixa, Perfil, Busca, Categorias e Patrimônio rolam até o fim e de
+volta ao topo; o painel de Cartões mede o gradiente translúcido +
+`blur(26px)` sem saturação e assenta com `filter: none`; o
+pull-to-refresh da Home responde ao arraste longo (opacidade 0→0,9)
+e reseta; o deck avança 1 de 6 → 2 de 6; as sheets de add-card,
+cartão manual, editar lançamento e filtros abrem com os campos
+certos; desktop 1280×800 com o aparelho centralizado (430×768) sem
+rolagem do documento; login renderiza com tagline, senha e logo.
+**Auditoria sistemática (prévia × porto, todas as telas + sheets):**
+conferidas Home, Movimentações, Análise (aba + deck), Cartões,
+Parcelas, Contas fixas, Fluxo de Caixa, Perfil (incl. sub-telas),
+Busca, Categorias, Patrimônio e sheets — títulos, topbars, textos,
+KPIs, horizontes (12/24/60) e campos batem com a prévia; sem
+divergência de conteúdo para corrigir. Ficam registradas, para
+decisão do usuário (não alteradas unilateralmente): (a) Parcelas,
+Contas fixas, Fluxo de Caixa, Categorias e Patrimônio usam na prévia
+fundos SÓLIDOS opacos (`.solid-deep`/`.solid-neutral`/`.solid-analysis`)
+e no porto vidro translúcido como a Home — sistema visual vivo desde
+as Fases 4–7; (b) `saturate()` permanece nos demais
+`backdrop-filter`s (o próprio oracle o usa; só o painel de Cartões
+foi neutralizado, conforme a instrução do bug 1); (c) a seção
+\"Parcelas abertas\" existe só na tela de Cartões da prévia (aba,
+removida por decisão — não há aba Cartões); (d) o botão \"Adicionar\"
+da Home ainda mostra o toast \"chega na Fase 2\" — o sheet \"Nova
+movimentação\" da prévia nunca foi construído (é feature, fora desta
+fase). O teste final no celular do usuário continua sendo a
+verificação última, sobretudo a rolagem no Safari real.
+
 - Remover os componentes da v1 (`Dashboard`, `TransactionsPage`,
   `CardsPage`, `FixedBillsPage`, `ProjectionChart`, `MoneyTimeline`,
   `MonthSelector`, `BottomNav`, `ThemeToggle` se substituído) e o CSS
