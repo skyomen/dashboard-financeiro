@@ -4,7 +4,7 @@
  * Home da versão 2 — Fase 1 do porto.
  *
  * Visual copiado da prévia (dashboard-financeiro-segunda-view, v63): month
- * strip sincronizado, carousel com 2 slides, quick actions, aviso Pluggy,
+ * strip sincronizado, carousel com 3 slides, quick actions, aviso Pluggy,
  * próximos vencimentos, transações recentes, cartões, patrimônio, gasto do
  * mês, gastos por categoria e receita × despesas. Pull-to-refresh só na
  * Home (puxada longa, ~260px).
@@ -15,8 +15,10 @@
  * estados vazios honestos. O modelo de faturamento vive em
  * src/lib/billing.ts — nunca nos arrays da prévia.
  *
- * O 3º slide do carousel ("Saldo previsto") NÃO foi implementado: o
- * usuário ainda não confirmou esse valor (plano §5).
+ * O 3º slide do carousel ("Saldo previsto") é derivado dos dois valores
+ * confirmados: saldo em contas (BRL) − total a pagar do mês. O fundo
+ * segue o sinal como na prévia: positivo mantém o azul (bg-all),
+ * negativo vira vinho avermelhado (bg-redwine).
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { currentMonthKey, formatBRL, monthLabel, monthShort, parseMonthKey, toMonthKey } from '@/lib/month';
@@ -190,13 +192,16 @@ export default function HomeV2(props: HomeV2Props) {
   );
   const revenue = summary?.revenue ?? 0;
   const totalToPay = summary?.totalToPay ?? 0;
+  /** Saldo previsto = saldo em contas (BRL) − total a pagar do mês. Sem
+   *  dados, ambos são 0 e o previsto é 0 — nunca um número inventado. */
+  const projectedBalance = balanceBRL - totalToPay;
   const categories = useMemo(
     () => [...(summary?.categories ?? [])].sort((a, b) => b.amount - a.amount),
     [summary],
   );
   const maxCategory = categories[0]?.amount ?? 0;
 
-  /* ── Carousel (2 slides confirmados) ── */
+  /* ── Carousel (3 slides) ── */
   const [slide, setSlide] = useState(0);
   const [dragX, setDragX] = useState(0);
   const [dragging, setDragging] = useState(false);
@@ -208,14 +213,26 @@ export default function HomeV2(props: HomeV2Props) {
   });
   const trackRef = useRef<HTMLDivElement>(null);
 
+  /** Fundo segue o slide e o sinal do valor (como na prévia):
+   *  0 = Total a pagar (bg-brl); 1 = Saldo em contas (verde/vermelho
+   *  escuro); 2 = Saldo previsto (azul bg-all / vinho bg-redwine). */
   const bgForSlide = useCallback(
-    (s: number) => (s === 0 ? 'bg-brl' : balanceBRL >= 0 ? 'bg-green' : 'bg-reddark'),
-    [balanceBRL],
+    (s: number) =>
+      s === 0
+        ? 'bg-brl'
+        : s === 1
+          ? balanceBRL >= 0
+            ? 'bg-green'
+            : 'bg-reddark'
+          : projectedBalance >= 0
+            ? 'bg-all'
+            : 'bg-redwine',
+    [balanceBRL, projectedBalance],
   );
 
   const goSlide = useCallback(
     (s: number) => {
-      const next = Math.max(0, Math.min(1, s));
+      const next = Math.max(0, Math.min(2, s));
       setSlide(next);
       onBgChange(bgForSlide(next));
     },
@@ -229,6 +246,7 @@ export default function HomeV2(props: HomeV2Props) {
 
   const totalToPayShown = useCountUp(totalToPay);
   const balanceShown = useCountUp(balanceBRL);
+  const projectedShown = useCountUp(projectedBalance);
 
   function onCarouselPointerDown(e: React.PointerEvent<HTMLDivElement>) {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
@@ -242,9 +260,9 @@ export default function HomeV2(props: HomeV2Props) {
     const dy = e.clientY - d.startY;
     if (!dragging && Math.abs(dx) > 8 && Math.abs(dx) > Math.abs(dy)) setDragging(true);
     if (!dragging) return;
-    // Resistência nas bordas (não há 3º slide).
+    // Resistência nas bordas (não há 4º slide).
     let resisted = dx;
-    if ((slide === 0 && dx > 0) || (slide === 1 && dx < 0)) resisted = dx * 0.4;
+    if ((slide === 0 && dx > 0) || (slide === 2 && dx < 0)) resisted = dx * 0.4;
     setDragX(resisted);
   }
   function onCarouselPointerUp(e: React.PointerEvent<HTMLDivElement>) {
@@ -505,10 +523,22 @@ export default function HomeV2(props: HomeV2Props) {
                   </p>
                 </div>
               </div>
+              <div className="slide" aria-hidden={slide !== 2}>
+                <div className="hero">
+                  <p className="acct-label">Saldo previsto · fim do mês</p>
+                  <p className="balance">
+                    <small>R$</small> <span>{fmtNum(projectedShown)}</span>
+                  </p>
+                  <button type="button" className="contas-pill" onClick={() => onSwitchTab('moves')}>
+                    Contas <span style={{ color: 'var(--ink-55)' }}>›</span>
+                  </button>
+                  <p className="hero-sub">Saldo atual menos o total a pagar do mês</p>
+                </div>
+              </div>
             </div>
           </div>
           <div className="dots" id="acct-dots">
-            {[0, 1].map((i) => (
+            {[0, 1, 2].map((i) => (
               <i key={i} className={slide === i ? 'on' : ''} onClick={() => goSlide(i)} />
             ))}
           </div>

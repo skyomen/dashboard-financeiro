@@ -18,7 +18,7 @@
  * - "3 de 5 conexões (Nubank, XP e Inter)" do FAQ: mock — virou o número
  *   real de conexões ativas.
  * - "Saldo previsto" no FAQ do Total a pagar: o 3º valor do carrossel
- *   não existe — o carrossel tem só Total a pagar e Saldo em contas.
+ *   existe desde o item 1 da finalização (saldo em contas − total a pagar).
  *
  * Foto e nome (G7, decisão pendente com o usuário): SÓ NA SESSÃO.
  * A foto (data-URL) e o nome/usuário/empresa editados vivem no estado
@@ -89,7 +89,7 @@ const FAQ: { q: string; a: string }[] = [
   },
   {
     q: 'O que é o “Total a pagar” da Home?',
-    a: 'É a soma das faturas e contas fixas com vencimento dentro do mês, até o último vencimento. Ao lado, o carrossel mostra o saldo atual de todas as contas. Na Home, a receita do dia 5 é comparada com os vencimentos dos dias 7 e 10 para mostrar se ela cobre o começo do mês.',
+    a: 'É a soma das faturas e contas fixas com vencimento dentro do mês, até o último vencimento. Ao lado, o carrossel mostra o saldo atual de todas as contas e o saldo previsto no fim do mês (saldo atual menos o total a pagar). Na Home, a receita do dia 5 é comparada com os vencimentos dos dias 7 e 10 para mostrar se ela cobre o começo do mês.',
   },
   {
     q: 'Como funcionam as parcelas?',
