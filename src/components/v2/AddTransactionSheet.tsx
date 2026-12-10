@@ -11,6 +11,18 @@
  * salvar, recarrega os dados da tela (e muda o mês quando a data cai em
  * outro mês, para o lançamento aparecer na hora).
  *
+ * POSICIONAMENTO OBRIGATÓRIO (Tarefa 3, 2026-12-10): esta sheet só pode
+ * ser renderizada como filha DIRETA do `.v2.device` (no V2Shell, como o
+ * sheet Mais) — nunca dentro de um `.screen` ou de outro componente da
+ * aba. O `.screen` é `position:absolute` com z-index 5 e vira o teto de
+ * empilhamento da sheet: o scrim e a sheet ficavam pintados ABAIXO da
+ * tabbar (z-26) e da topbar (z-24), e os botões Cancelar/Adicionar do
+ * rodapé — que ficam exatamente na faixa da tabbar — eram cobertos por
+ * ela e não recebiam o toque. No DOM e no getBoundingClientRect tudo
+ * parecia certo (o jsdom 26/26 do item 8 não enxerga pintura); só o
+ * elementFromPoint + o screenshot revelaram a oclusão. Na prévia a
+ * `#sheet-add` é filha direta do `.device` (z-41 > tabbar z-26).
+ *
  * Zero dados fictícios: cartões e contas são só os que existem de verdade
  * (contas em USD nunca aparecem — item 4 da finalização); categorias
  * sugeridas são as 6 fixas da v2 + as que já existem nos lançamentos.

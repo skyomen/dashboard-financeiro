@@ -17,11 +17,11 @@
  *     Fechamento), com os dados reais. O ícone de Análise do topo abre
  *     o deck de 6 slides (AnalysisDeck).
  *
- * Atalhos que ainda não têm tela v2 (Adicionar) são toast com a
- * fase de chegada. Parcelas e Contas fixas já são v2 (Fase 4), Cartões
- * já é v2 (Fase 3), o Fluxo de Caixa já é v2 (Fase 5, CashFlowV2) e
- * Perfil/Configurações/Mais/Busca já são v2 (Fase 6) — overlays e sheet
- * sobre a Home, com dados reais.
+ * Adicionar já é v2 (item 8, sheet "Nova movimentação" renderizada aqui
+ * no shell, filha direta do `.v2.device`). Parcelas e Contas fixas já
+ * são v2 (Fase 4), Cartões já é v2 (Fase 3), o Fluxo de Caixa já é v2
+ * (Fase 5, CashFlowV2) e Perfil/Configurações/Mais/Busca já são v2
+ * (Fase 6) — overlays e sheet sobre a Home, com dados reais.
  *
  * Fase 8: a ponte para as páginas v1 saiu — todos os destinos do
  * `openV1Page` já são overlays v2 e os componentes v1 foram removidos
@@ -51,6 +51,7 @@ import { fetchAccounts,
 import { loadPrefs, savePrefs, type V2Prefs } from '@/lib/v2/prefs';
 import AnalysisDeck from './AnalysisDeck';
 import AnalysisV2 from './AnalysisV2';
+import AddTransactionSheet from './AddTransactionSheet';
 import CardsV2 from './CardsV2';
 import CashFlowV2 from './CashFlowV2';
 import CategoriesV2 from './CategoriesV2';
@@ -109,6 +110,18 @@ export default function V2Shell() {
      "Abrir a projeção" da Análise e do deck. ── */
   const [deckOpen, setDeckOpen] = useState(false);
   const [cashFlowOpen, setCashFlowOpen] = useState(false);
+
+  /* ── Adicionar v2 (item 8): sheet "Nova movimentação". O estado vive
+     aqui porque a sheet é renderizada como filha DIRETA do `.v2.device`
+     (junto ao sheet Mais), nunca dentro da Home/`.screen`: o `.screen`
+     tem z-index 5 e deixava a sheet pintada ABAIXO da tabbar (z-26),
+     cobrindo os botões Cancelar/Adicionar e roubando o toque
+     (Tarefa 3, 2026-12-10). Trocar de mês fecha a sheet (o lançamento
+     pertence a outro mês). ── */
+  const [addOpen, setAddOpen] = useState(false);
+  useEffect(() => {
+    setAddOpen(false);
+  }, [month]);
 
   /* ── Perfil + Configurações + Busca v2 (Fase 6) ── */
   const [profileOpen, setProfileOpen] = useState(false);  const [profileInitialView, setProfileInitialView] = useState<ProfileView | null>(null);
@@ -485,6 +498,7 @@ export default function V2Shell() {
               onOpenCategories={() => setCategoriesOpen(true)}
               onOpenWealth={() => setWealthOpen(true)}
               onOpenMais={() => setMaisOpen(true)}
+              onOpenAdd={() => setAddOpen(true)}
               onBgChange={handleBgChange}
               onPtrPulling={setPtrPulling}
             />
@@ -645,6 +659,23 @@ export default function V2Shell() {
             setWealthOpen(false);
             openCards();
           }}
+        />
+
+        {/* Sheet "Nova movimentação" (item 8 / Tarefa 3) — filha DIRETA do
+            `.v2.device`, como a `#sheet-add` da prévia e o sheet Mais:
+            scrim (z-40) + sheet (z-41) acima da tabbar (z-26) e da
+            topbar (z-24). Dentro do `.screen` a sheet ficava abaixo
+            da tabbar e os botões do rodapé sumiam atrás dela. */}
+        <AddTransactionSheet
+          open={addOpen}
+          month={month}
+          cards={cards}
+          accounts={accounts}
+          transactions={transactions}
+          onClose={() => setAddOpen(false)}
+          onRefresh={refresh}
+          onMonthChange={setMonth}
+          onToast={showToast}
         />
 
         {/* Sheet Mais v2 (Fase 6) — mais translúcida que as outras folhas */}
