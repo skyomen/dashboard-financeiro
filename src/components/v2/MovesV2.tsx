@@ -162,9 +162,13 @@ export default function MovesV2(props: MovesV2Props) {
   const sourceOptions = useMemo<SourceOption[]>(() => {
     const opts: SourceOption[] = [{ key: '', label: 'Todos', kind: 'all' }];
     cards.forEach((c) => opts.push({ key: `card:${c.id}`, label: c.name, kind: 'card', cardId: c.id }));
-    accounts.forEach((a) =>
-      opts.push({ key: `account:${a.id}`, label: a.name, kind: 'account', accountId: a.id, accountLabel: a.name }),
-    );
+    // Só contas em BRL viram opção de filtro — contas em USD não aparecem
+    // em nenhuma lista (decisão do usuário, 2026-12-10, item 4).
+    accounts
+      .filter((a) => (a.currencyCode || 'BRL') === 'BRL')
+      .forEach((a) =>
+        opts.push({ key: `account:${a.id}`, label: a.name, kind: 'account', accountId: a.id, accountLabel: a.name }),
+      );
     // Rótulos de origem que aparecem nos lançamentos mas não são uma conta
     // conhecida (ex.: "Conta corrente" da Pluggy) — também filtráveis.
     const seen = new Set(opts.map((o) => o.label));

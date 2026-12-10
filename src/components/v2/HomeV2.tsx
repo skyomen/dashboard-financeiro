@@ -164,11 +164,14 @@ export default function HomeV2(props: HomeV2Props) {
     () => accounts.filter((a) => (a.currencyCode || 'BRL') === 'BRL'),
     [accounts],
   );
-  const accountsUSD = useMemo(() => accounts.filter((a) => a.currencyCode === 'USD'), [accounts]);
   const balanceBRL = useMemo(() => accountsBRL.reduce((s, a) => s + a.balance, 0), [accountsBRL]);
-  const balanceUSD = useMemo(() => accountsUSD.reduce((s, a) => s + a.balance, 0), [accountsUSD]);
+  // Investimentos: só contas INVESTMENT em BRL — contas em USD não entram
+  // em nenhum total (decisão do usuário, 2026-12-10, item 4).
   const investments = useMemo(
-    () => accounts.filter((a) => a.type === 'INVESTMENT').reduce((s, a) => s + a.balance, 0),
+    () =>
+      accounts
+        .filter((a) => a.type === 'INVESTMENT' && (a.currencyCode || 'BRL') === 'BRL')
+        .reduce((s, a) => s + a.balance, 0),
     [accounts],
   );
   const physicalTotal = useMemo(() => physicalAssets.reduce((s, a) => s + a.value, 0), [physicalAssets]);
@@ -516,11 +519,7 @@ export default function HomeV2(props: HomeV2Props) {
                   <button type="button" className="contas-pill" onClick={() => onSwitchTab('moves')}>
                     Contas <span style={{ color: 'var(--ink-55)' }}>›</span>
                   </button>
-                  <p className="hero-sub">
-                    {accountsUSD.length > 0
-                      ? 'Contas em BRL, no saldo de hoje · o saldo em USD está no Patrimônio'
-                      : 'Contas em BRL, no saldo de hoje'}
-                  </p>
+                  <p className="hero-sub">Contas em BRL, no saldo de hoje</p>
                 </div>
               </div>
               <div className="slide" aria-hidden={slide !== 2}>
@@ -811,22 +810,6 @@ export default function HomeV2(props: HomeV2Props) {
                   </div>
                   <p style={{ fontWeight: 700 }}>{formatBRL(balanceBRL)}</p>
                 </div>
-                {accountsUSD.length > 0 && (
-                  <div className="minirow">
-                    <div className="ic">
-                      <svg width="25" height="25" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
-                        <path d="M3.5 7.5A2.5 2.5 0 0 1 6 5h12a2.5 2.5 0 0 1 2.5 2.5V9" />
-                        <path d="M3.5 7.5V17A2.5 2.5 0 0 0 6 19.5h13A2.5 2.5 0 0 0 21.5 17v-5A2.5 2.5 0 0 0 19 9.5H6A2.5 2.5 0 0 1 3.5 7.5Z" />
-                        <circle cx="16.8" cy="14.2" r="1.15" fill="#fff" stroke="none" />
-                      </svg>
-                    </div>
-                    <div className="grow">
-                      <p className="t1">Contas em USD</p>
-                      <p className="t2">Sem conversão — saldo em dólar</p>
-                    </div>
-                    <p style={{ fontWeight: 700 }}>US$ {fmtNum(balanceUSD)}</p>
-                  </div>
-                )}
                 <div className="minirow">
                   <div className="ic">
                     <svg width="25" height="25" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">

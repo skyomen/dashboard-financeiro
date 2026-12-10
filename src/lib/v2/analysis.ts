@@ -193,8 +193,11 @@ export function computeWealth(accounts: AccountSummary[], physicalAssets: Physic
   const balanceBRL = accounts
     .filter((a) => (a.currencyCode || 'BRL') === 'BRL')
     .reduce((s, a) => s + a.balance, 0);
+  // Investimentos: só contas INVESTMENT em BRL. Contas em USD não entram
+  // em nenhum total (decisão do usuário, 2026-12-10, item 4) — somar um
+  // saldo em dólar como se fosse real seria número inventado.
   const investments = accounts
-    .filter((a) => a.type === 'INVESTMENT')
+    .filter((a) => a.type === 'INVESTMENT' && (a.currencyCode || 'BRL') === 'BRL')
     .reduce((s, a) => s + a.balance, 0);
   const physicalTotal = physicalAssets.reduce((s, a) => s + a.value, 0);
   return { balanceBRL, investments, physicalTotal, total: balanceBRL + investments + physicalTotal };

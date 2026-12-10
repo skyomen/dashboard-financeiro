@@ -227,6 +227,12 @@ Contas de cartão de crédito também aparecem aqui; o modelo `Card` do app
 (com `closeDay`/`dueDay`/limite) é derivado delas + das faturas
 (`mapPluggyAccountToCard`).
 
+> Decisão do usuário (2026-12-10, item 4 da finalização): contas em USD
+> não são exibidas nem entram em nenhum total ou lista — `GET
+> /api/accounts` já as exclui da resposta. A coluna `currencyCode`
+> continua existindo (campo da Pluggy), mas nada no app soma, lista ou
+> mostra saldo em dólar.
+
 ## 11. `recurrence_rules` — regras aprendidas (camada 2)
 
 | Campo | Tipo | Origem | Usa em |

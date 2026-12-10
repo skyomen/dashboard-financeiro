@@ -8,11 +8,12 @@
  * cadastro de bem).
  *
  * Zero dados fictícios: tudo vem de `GET /api/accounts` (saldos persistidos
- * — BRL e USD, sem conversão, porque não há taxa de câmbio no app) e de
- * `GET /api/physical-assets`; o cadastro usa `POST /api/physical-assets`
- * e a remoção `DELETE /api/physical-assets` (G4). O Patrimônio total é a
- * mesma definição da Home e da Análise (`computeWealth`): saldo em contas
- * BRL + investimentos + bens físicos. O limite consumido dos cartões NÃO
+ * em BRL) e de `GET /api/physical-assets`; o cadastro usa
+ * `POST /api/physical-assets` e a remoção `DELETE /api/physical-assets`
+ * (G4). O Patrimônio total é a mesma definição da Home e da Análise
+ * (`computeWealth`): saldo em contas BRL + investimentos + bens físicos.
+ * Contas em USD não são exibidas nem entram em nenhum total (decisão do
+ * usuário, 2026-12-10, item 4). O limite consumido dos cartões NÃO
  * é patrimônio e não aparece aqui.
  *
  * Investimentos são as contas de tipo INVESTMENT vindas do Pluggy (o sync
@@ -44,10 +45,6 @@ const ASSET_TYPE_LABEL: Record<PhysicalAsset['type'], string> = {
   VEICULO: 'Veículo',
   OUTRO: 'Outro',
 };
-
-function fmtNum(v: number): string {
-  return v.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-}
 
 function AssetTypeIcon({ type }: { type: PhysicalAsset['type'] }) {
   const common = {
@@ -106,20 +103,11 @@ export default function WealthV2(props: WealthV2Props) {
   }, [open, visible]);
 
   const wealth = useMemo(() => computeWealth(accounts, physicalAssets), [accounts, physicalAssets]);
-  const balanceUSD = useMemo(
-    () =>
-      accounts
-        .filter((a) => a.currencyCode === 'USD')
-        .reduce((s, a) => s + a.balance, 0),
-    [accounts],
-  );
+  // Investimentos: só contas INVESTMENT em BRL — contas em USD não entram
+  // em nenhuma lista ou total (decisão do usuário, 2026-12-10, item 4).
   const investments = useMemo(
-    () => accounts.filter((a) => a.type === 'INVESTMENT'),
+    () => accounts.filter((a) => a.type === 'INVESTMENT' && (a.currencyCode || 'BRL') === 'BRL'),
     [accounts],
-  );
-  const investmentsUSD = useMemo(
-    () => investments.filter((a) => (a.currencyCode || 'BRL') === 'USD'),
-    [investments],
   );
 
   /* ── Cadastro de bem físico ── */
@@ -213,15 +201,6 @@ export default function WealthV2(props: WealthV2Props) {
             </div>
             <p style={{ fontWeight: 700 }}>{formatBRL(wealth.balanceBRL)}</p>
           </div>
-          {balanceUSD !== 0 && (
-            <div className="minirow">
-              <div className="grow">
-                <p className="t1">Contas em USD</p>
-                <p className="t2">Sem conversão — saldo em dólar</p>
-              </div>
-              <p style={{ fontWeight: 700 }}>US$ {fmtNum(balanceUSD)}</p>
-            </div>
-          )}
           <div className="minirow">
             <div className="grow">
               <p className="t1">Investimentos financeiros</p>
@@ -234,17 +213,6 @@ export default function WealthV2(props: WealthV2Props) {
             </div>
             <p style={{ fontWeight: 700 }}>{formatBRL(wealth.investments)}</p>
           </div>
-          {investmentsUSD.length > 0 && (
-            <div className="minirow">
-              <div className="grow">
-                <p className="t1">Investimentos em USD</p>
-                <p className="t2">Sem conversão — saldo em dólar</p>
-              </div>
-              <p style={{ fontWeight: 700 }}>
-                US$ {fmtNum(investmentsUSD.reduce((s, a) => s + a.balance, 0))}
-              </p>
-            </div>
-          )}
           <div className="minirow">
             <div className="grow">
               <p className="t1">Patrimônio físico</p>
@@ -279,11 +247,9 @@ export default function WealthV2(props: WealthV2Props) {
               <div className="minirow" key={a.id}>
                 <div className="grow">
                   <p className="t1">{a.name}</p>
-                  <p className="t2">Conta de investimento{(a.currencyCode || 'BRL') === 'USD' ? ' · USD' : ''}</p>
+                  <p className="t2">Conta de investimento</p>
                 </div>
-                <p style={{ fontWeight: 700 }}>
-                  {(a.currencyCode || 'BRL') === 'USD' ? `US$ ${fmtNum(a.balance)}` : formatBRL(a.balance)}
-                </p>
+                <p style={{ fontWeight: 700 }}>{formatBRL(a.balance)}</p>
               </div>
             ))
           )}

@@ -442,7 +442,7 @@ export default function ProfileV2(props: ProfileV2Props) {
                   <span className="grow">
                     <span className="t1">Plano</span>
                     <span className="t2">
-                      Contas BRL e USD · até 5 conexões Pluggy · {pluggyCount} em uso
+                      Contas em BRL · até 5 conexões Pluggy · {pluggyCount} em uso
                     </span>
                   </span>
                 </div>

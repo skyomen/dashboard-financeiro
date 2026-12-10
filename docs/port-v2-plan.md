@@ -115,9 +115,11 @@ referência a ele no app nem no plano (ver §8, item 3).
 - **Month strip:** rolagem contínua jan/2026–dez/2027, sincronizada com Home e
   Movimentações; botão circular de vidro na borda direita (só quando fora do
   mês atual) volta para dezembro/2026.
-- **Fundos:** gradiente azul-petróleo `.bg-brl` (Home e Análise) e
-  verde-petróleo `.bg-usd` (slide de saldo USD); fonte **Inter** (a prévia
-  carrega Inter do Google Fonts; o app real hoje usa Outfit + JetBrains Mono).
+- **Fundos:** gradiente azul-petróleo `.bg-brl` (Home e Análise); o
+  verde-petróleo `.bg-usd` (slide de saldo USD da prévia) foi removido
+  com as contas em dólar (item 4 da finalização, 2026-12-10); fonte
+  **Inter** (a prévia carrega Inter do Google Fonts; o app real hoje usa
+  Outfit + JetBrains Mono).
 - **Frame da prévia:** `.device` é um quadro de telefone (largura de telefone,
   altura máx. 932px, raio 44px). No app real a UI é viewport cheia —
   decidir: coluna central de ~430px no desktop, full-bleed no celular
@@ -176,7 +178,7 @@ pagar" da Home = `summary.totalToPay` da API, não `gastos + 4076,48`.
 | G6 | **Busca multi-mês** (opcional) | `GET /api/transactions?from=&to=` (intervalo) | Hoje só `?month=` (um mês). A busca da v2 é no período selecionado; começar com o mês, estender se o usuário pedir. |
 | G7 | **Foto e dados do perfil** | Decisão (ver §5): não há coluna de foto/nome no `users` (só `email`). Opções: (a) nova coluna `users.photoUrl`/`displayName` + rota `PATCH /api/profile`; (b) manter foto só na sessão (some ao sair); (c) guardar como arquivo. **Não usar localStorage para dado de usuário** — o app real evita estado local para dados. |
 | G8 | **Preferências** (tema, ocultar valores, reduzir animação, notificações) | Pequeno store de prefs no cliente (localStorage é aceitável **só para prefs de exibição**, não para dados) + reutilizar a infra de tema existente (`df-theme`, `ThemeToggle`). Notificações de vencimento/projeção não existem no backend — fora do escopo inicial. |
-| G9 | **Contas BRL/USD do carrossel** | Vem de G2: `accounts` com `currencyCode` (BRL/USD). O slide USD da prévia é o mesmo carrossel com outra moeda — no real, derivar das contas por moeda. |
+| G9 | **Contas BRL/USD do carrossel** | ~~Vem de G2: `accounts` com `currencyCode` (BRL/USD). O slide USD da prévia é o mesmo carrossel com outra moeda — no real, derivar das contas por moeda.~~ **Removido por decisão do usuário (2026-12-10, item 4 da finalização):** contas em USD não são exibidas nem entram em nenhum total ou lista; só BRL. |
 
 ### 2.3 Armadilhas de dados (não portar o mock)
 
@@ -284,8 +286,10 @@ reais, login e Pluggy — sem carregar um segundo app em paralelo.
    (25 `data:image` no arquivo; `assets/banks/` só aparece em comentário).
    Portar os SVGs inline como componentes; nada de baixar logos em
    runtime sem checar a origem.
-7. **Moeda:** BRL é a moeda principal; o slide USD é a soma das contas em
-   USD (G2/G9), não uma conversão.
+7. **Moeda:** só BRL. O slide USD da prévia (soma das contas em USD)
+   foi removido por decisão do usuário (2026-12-10, item 4 da
+   finalização); contas em USD não são exibidas nem entram em nenhum
+   total ou lista, sem conversão (não há taxa de câmbio no app).
 
 ---
 
@@ -320,8 +324,9 @@ o 3º valor foi implementado** — "Saldo previsto" = saldo em contas (BRL)
 − total a pagar, com contagem animada e fundo azul (`bg-all`) quando
 positivo / vinho (`bg-redwine`) quando negativo, como na prévia; sem
 dados, 0 honesto. Ver § "ITEM 1" ao fim da Fase 8. Saldo em contas = soma das contas em BRL; contas
-em USD aparecem como linha própria no Patrimônio, sem conversão (não há
-taxa de câmbio no app). Sem dados fictícios: tudo vem de
+em USD não são exibidas nem entram em nenhum total (item 4 da
+finalização, 2026-12-10 — a linha própria no Patrimônio foi removida).
+Sem dados fictícios: tudo vem de
 `GET /api/dashboard` + `GET /api/transactions` + `GET /api/accounts` +
 `GET /api/physical-assets` + `GET /api/pluggy/items`, ou é derivado delas;
 sem dados, estados vazios honestos. Abas Movimentações e Análise usam as
@@ -608,7 +613,8 @@ Categorias de texto livre da Pluggy mapeiam para os 7 ícones fixos da v2
 genérico; nunca "Receita" como fallback; "Compras parceladas" cai no
 genérico). Patrimônio (`#ov-invest`): Patrimônio total com a mesma
 definição da Home/Análise (`computeWealth`: saldo BRL + investimentos +
-bens físicos; contas USD em linha própria, sem conversão), investimentos
+bens físicos; contas em USD não são exibidas nem entram em nenhum total
+— item 4 da finalização, 2026-12-10), investimentos
 financeiros (contas tipo INVESTMENT; sem nenhuma, o cartão explica que as
 posições virão do Pluggy e o botão "Conectar via Pluggy" abre a tela de
 Cartões) e patrimônio físico com cadastro (`POST /api/physical-assets`)
@@ -1048,7 +1054,19 @@ Decisões do usuário (2026-12-10, todas respondidas) executadas em ordem, um it
    código (src/), README ou plano de dados — só 3 menções no plano
    (§1.2, "Pontas soltas" e "Perguntas"), todas reescritas para registrar o
    descarte por decisão do usuário; nada foi construído.
-4. **Contas em dólar** — remover exibição e tratamento de USD; "Saldo em contas" só BRL.
+4. **Contas em dólar** — FEITO em 2026-12-10 (commit e deploy a
+   confirmar abaixo). Removida a exibição e o tratamento de USD: a linha
+   "Contas em USD" saiu do Patrimônio da Home e do Patrimônio total
+   (`WealthV2`), o subtítulo do carrossel não menciona mais USD, o texto
+   "Contas BRL e USD" do Perfil virou "Contas em BRL", as contas USD
+   saíram das opções de filtro de Movimentações, a classe `.bg-usd`
+   (slide USD da prévia) foi removida e `GET /api/accounts` passou a
+   devolver só contas BRL. Investimentos (`computeWealth` e Home) somam
+   só contas INVESTMENT em BRL — um saldo em dólar somado como real
+   seria número inventado. A coluna `currencyCode` continua existindo no
+   banco (campo da Pluggy); contas USD seguem sincronizadas, mas nunca
+   aparecem em nenhum total, lista ou tela. "Saldo em contas" continua
+   somando só contas BRL.
 5. **NÃO apagar** o artefato de prévia `dashboard-financeiro-segunda-view` (referência da entrega).
 6. **Patrimônio sem dobrar** — contas INVESTMENT do Pluggy entram SOMENTE em investimentos, nunca no "Saldo em contas".
 7. **Fundos sólidos vs vidro** — EM ESPERA, não mexer.
