@@ -12,21 +12,28 @@
  *   - Home: HomeV2 (visual v2, dados reais).
  *   - Movimentações: MovesV2 (Fase 2) — lista do mês, filtros, busca,
  *     edição em sheet, marcação recorrente/fixa e sugestões.
- *   - Análise: gráfico v1 de projeção (ProjectionChart) embutido — a
- *     Fase 5 a reconstrói em v2; por enquanto funciona como está.
+ *   - Análise: AnalysisV2 (Fase 5) — a página-apresentação em 6
+ *     capítulos (Resumo, Categorias, Ritmo, Maiores, O que ainda vem,
+ *     Fechamento), com os dados reais. O ícone de Análise do topo abre
+ *     o deck de 6 slides (AnalysisDeck).
  *
- * Atalhos que ainda não têm tela v2 (Fluxo de Caixa) abrem a página v1
- * correspondente em tela cheia, com um botão "Voltar à Home" — ponte até
- * a fase que a constrói. Parcelas e Contas fixas já são v2 (Fase 4):
- * overlays sobre a Home, com dados reais e editor de conta fixa em sheet.
- * Cartões já é v2 (CardsV2, Fase 3). Adicionar e Mais são só toast com a
- * fase de chegada (não há página v1 para eles).
+ * Atalhos que ainda não têm tela v2 (Adicionar, Mais) são toast com a
+ * fase de chegada. Parcelas e Contas fixas já são v2 (Fase 4), Cartões
+ * já é v2 (Fase 3) e o Fluxo de Caixa já é v2 (Fase 5, CashFlowV2) —
+ * overlays sobre a Home, com dados reais.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { currentMonthKey } from '@/lib/month';
-import type { AccountSummary, PhysicalAsset, RecurrenceSuggestion, Transaction } from '@/lib/types';
+import type {
+  AccountSummary,
+  CategoryGoal,
+  PhysicalAsset,
+  RecurrenceSuggestion,
+  Transaction,
+} from '@/lib/types';
 import {
   fetchAccounts,
+  fetchCategoryGoals,
   fetchDashboard,
   fetchFixedBills,
   fetchPhysicalAssets,
@@ -36,8 +43,10 @@ import {
   type FixedBillsResponse,
 } from '@/lib/v2/api';
 import Dashboard, { type Page } from '@/components/Dashboard';
-import ProjectionChart from '@/components/ProjectionChart';
+import AnalysisDeck from './AnalysisDeck';
+import AnalysisV2 from './AnalysisV2';
 import CardsV2 from './CardsV2';
+import CashFlowV2 from './CashFlowV2';
 import FixedV2 from './FixedV2';
 import HomeV2, { type V1PageId } from './HomeV2';
 import MovesV2 from './MovesV2';
@@ -65,6 +74,7 @@ export default function V2Shell() {
   const [physicalAssets, setPhysicalAssets] = useState<PhysicalAsset[]>([]);
   const [pluggyCount, setPluggyCount] = useState(0);
   const [bills, setBills] = useState<FixedBillsResponse>({ fixed: [], recurringOnly: [] });
+  const [goals, setGoals] = useState<CategoryGoal[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [v1Page, setV1Page] = useState<Page | null>(null);
@@ -84,6 +94,13 @@ export default function V2Shell() {
      da ponte v1. ── */
   const [parcelsOpen, setParcelsOpen] = useState(false);
   const [fixedOpen, setFixedOpen] = useState(false);
+
+  /* ── Análise + Fluxo de Caixa v2 (Fase 5): o deck de 6 slides abre
+     pelo ícone de Análise do topo; o Fluxo de Caixa abre pelo botão
+     "Fluxo de Caixa" da Home (openV1Page 'projecao') e pelos botões
+     "Abrir a projeção" da Análise e do deck. ── */
+  const [deckOpen, setDeckOpen] = useState(false);
+  const [cashFlowOpen, setCashFlowOpen] = useState(false);
 
   /* ── Splash (decisão do usuário, 2026-12-10): logo Settle G1 sobre o
      fundo do app; aparece rápido e some sozinho na abertura. Só na
@@ -150,13 +167,17 @@ export default function V2Shell() {
     setLoading(true);
     setLoadError(null);
     try {
-      const [dash, tx, accs, assets, pluggy, fb] = await Promise.all([
-        fetchDashboard(m, 60),
+      /* projectionMonths=66: a API devolve 6 meses de histórico antes do
+         mês de referência (com `actual`) + 60 meses à frente — o
+         horizonte de 60 meses do Fluxo de Caixa e do deck. */
+      const [dash, tx, accs, assets, pluggy, fb, gls] = await Promise.all([
+        fetchDashboard(m, 66),
         fetchTransactions(m),
         fetchAccounts(),
         fetchPhysicalAssets(),
         fetchPluggyItemCount(),
         fetchFixedBills(m),
+        fetchCategoryGoals(),
       ]);
       setData(dash);
       setTransactions(tx.transactions);
@@ -165,6 +186,7 @@ export default function V2Shell() {
       setPhysicalAssets(assets);
       setPluggyCount(pluggy);
       setBills(fb);
+      setGoals(gls);
     } catch (err) {
       setData(null);
       setTransactions([]);
@@ -172,6 +194,7 @@ export default function V2Shell() {
       setAccounts([]);
       setPhysicalAssets([]);
       setBills({ fixed: [], recurringOnly: [] });
+      setGoals([]);
       setLoadError(err instanceof Error ? err.message : 'Falha ao carregar os dados.');
     } finally {
       setLoading(false);
@@ -184,8 +207,8 @@ export default function V2Shell() {
 
   const refresh = useCallback(() => load(month), [load, month]);
 
-  /* Parcelas e Contas fixas já são v2 (Fase 4) — abrem como overlay; o
-     resto (Fluxo de Caixa) continua na ponte v1 até a sua fase. */
+  /* Parcelas, Contas fixas e Fluxo de Caixa já são v2 (Fases 4 e 5) —
+     abrem como overlay; o resto continua na ponte v1 até a sua fase. */
   const openV1Page = useCallback((page: V1PageId) => {
     if (page === 'parcelas') {
       setParcelsOpen(true);
@@ -193,6 +216,10 @@ export default function V2Shell() {
     }
     if (page === 'contas') {
       setFixedOpen(true);
+      return;
+    }
+    if (page === 'projecao') {
+      setCashFlowOpen(true);
       return;
     }
     setV1Page(page);
@@ -266,7 +293,7 @@ export default function V2Shell() {
           <button
             type="button"
             className="icon-btn"
-            onClick={() => switchTab('analysis')}
+            onClick={() => setDeckOpen(true)}
             aria-label="Análise"
           >
             <IconAnalysisTop />
@@ -319,11 +346,19 @@ export default function V2Shell() {
         )}
 
         {tab === 'analysis' && (
-          <div className="scroll" id="analysis-scroll">
-            <div className="fade-in" style={{ paddingTop: 8 }}>
-              <ProjectionChart projection={data?.projection ?? []} referenceMonth={month} />
-            </div>
-          </div>
+          <AnalysisV2
+            month={month}
+            data={data}
+            transactions={transactions}
+            accounts={accounts}
+            physicalAssets={physicalAssets}
+            goals={goals}
+            loading={loading}
+            loadError={loadError}
+            onRefresh={refresh}
+            onToast={showToast}
+            onOpenCashFlow={() => setCashFlowOpen(true)}
+          />
         )}
 
         {/* Véu de transição */}
@@ -364,6 +399,31 @@ export default function V2Shell() {
           onRefresh={refresh}
           onToast={showToast}
           onGoToMoves={() => switchTab('moves')}
+        />
+
+        {/* Deck de Análise v2 (Fase 5) — overlay sobre a Home */}
+        <AnalysisDeck
+          open={deckOpen}
+          onClose={() => setDeckOpen(false)}
+          month={month}
+          data={data}
+          transactions={transactions}
+          accounts={accounts}
+          physicalAssets={physicalAssets}
+          goals={goals}
+          onOpenCashFlow={() => {
+            setDeckOpen(false);
+            setCashFlowOpen(true);
+          }}
+        />
+
+        {/* Fluxo de Caixa v2 (Fase 5) — overlay sobre a Home */}
+        <CashFlowV2
+          open={cashFlowOpen}
+          onClose={() => setCashFlowOpen(false)}
+          month={month}
+          data={data}
+          accounts={accounts}
         />
 
         {/* Bottom nav */}

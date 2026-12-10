@@ -5,6 +5,7 @@ import '@/components/v2/home.css';
 import '@/components/v2/moves.css';
 import '@/components/v2/cards.css';
 import '@/components/v2/parcels.css';
+import '@/components/v2/analysis.css';
 
 export const metadata: Metadata = {
   title: 'Settle',

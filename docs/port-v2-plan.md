@@ -490,12 +490,51 @@ veria os estados vazios honestos).
 
 ### Fase 5 — Análise + Fluxo de Caixa
 
-Aba Análise (6 capítulos) e deck de 6 slides (`#ov-analysis`), usando
-`summary` + transações + `projection` real (nunca a série falsa). Fluxo de
-Caixa (`#ov-projection`, 12/24/60m) com scrub no gráfico.
-**Verificar:** Ritmo de gastos bate com o gasto real até hoje; projeção
-mostra `startsNegative` real; março/2027 só aparece como negativo se os
-dados disserem isso.
+**FEITA em 2026-12-10 (commit a incluir no push Fase 5).** Cálculos
+compartilhados em `src/lib/v2/analysis.ts` (Ritmo, maiores gastos, "O que
+ainda vem" da timeline, patrimônio, projeção futura) + gráfico de linha
+com scrub em `src/components/v2/ProjScrubChart.tsx` (CSS em
+`analysis.css`: métricas, capítulos da história, deck, Fluxo de Caixa).
+Aba Análise nova em `src/components/v2/AnalysisV2.tsx` (6 capítulos:
+Resumo, Categorias, Ritmo de gastos, Maiores, O que ainda vem,
+Fechamento — só o nome do mês, discreto, sem seletor e sem botão
+"Pessoal") e deck de 6 slides em `src/components/v2/AnalysisDeck.tsx`
+(aberto pelo ícone de Análise do topo; Próximo/voltar/deslizar;
+"Concluir" no último; "Abrir a projeção completa" abre o Fluxo de
+Caixa). Fluxo de Caixa novo em `src/components/v2/CashFlowV2.tsx`
+(herói com o saldo projetado no fim do período + o saldo real de hoje
+em BRL, gráfico com scrub, horizontes 12/24/60, KPIs, alerta e mês a
+mês). O shell passa a buscar a projeção com 66 meses (6 de histórico
+com `actual` + 60 à frente) e as metas (`GET /api/category-goals`),
+liga o ícone do topo ao deck, a aba Análise à página nova e o botão
+"Fluxo de Caixa" da Home ao overlay v2 — a ponte v1 (`ProjectionChart`
+embutido e a página `projecao` em tela cheia) sai. Tudo vem da projeção
+real (`projection[]`: `committed`, `expectedRevenue`,
+`projectedBalance`, `startsNegative`, `actual` só em meses passados):
+o alerta de mês negativo só existe quando `startsNegative` é true — o
+"março de 2027 começa negativo" e a série senoidal `projSeries60()` da
+prévia (com a queda de carro inventada) nunca entram. O Ritmo usa o
+gasto real até hoje (débitos do mês até a data atual), média diária e
+projeção de fim de mês; o previsto total é a soma das metas reais — sem
+metas, o cartão diz isso em vez de inventar um previsto. "Ver
+categorias e metas" e "Ver patrimônio e investimentos" são Fase 7
+(toast). Corrigido de passagem um bug do helper `monthAbbr` em
+`analysis.ts` (o ano vinha vazio: "jul/" em vez de "jul/27") — o mesmo
+bug existe em `ParcelsV2.tsx` (Fase 4) e ficou registrado para decidir
+se corrige lá. Sem dados, estados vazios honestos em todas as telas.
+Verificado localmente: typecheck 0 erros, build OK, servidor de
+produção local em modo mock (19/19 checagens de API: projeção 66 = 6
+passados + 60 futuros, `actual` só no passado, primeiro mês negativo
+real é jul/2027; ritmo dez/2026: gasto até 10/dez R$ 2.749,36, média
+R$ 274,94/dia, projeção R$ 8.523,02; interação jsdom 51/51: aba, deck,
+Fluxo de Caixa com scrub, horizontes 12/24/60, estados vazios, fiação
+do shell e modo db sem banco com banner de erro honesto) e em modo db
+(o erro conhecido do pooler `.co`; GET / 307→/login, /api/dashboard
+401 sem auth, /login 200; com auth, Home 200). Falta verificar no
+celular do usuário: visual da aba/deck/Fluxo de Caixa, scrub no
+gráfico, troca de horizonte e os números com os dados reais dele (o
+banco continua inacessível pelo pooler `.co`, então hoje veria os
+estados vazios honestos).
 
 ### Fase 6 — Perfil, Configurações, Mais, Busca
 

@@ -1,0 +1,130 @@
+/**
+ * Análise + Fluxo de Caixa — Fase 5 do porto v2.
+ *
+ * Estilos extraídos da prévia (dashboard-financeiro-segunda-view,
+ * #tab-analysis, #ov-analysis, #ov-projection), escopados sob `.v2`.
+ * O que já existe não foi duplicado: .card/.sec-head/.minirow/.bar/
+ * .screen-title/.kicker/.cta/.ghosty/.seg? (não) estão em tokens.css /
+ * home.css / moves.css — ver o cabeçalho de cada arquivo.
+ *
+ * .seg (seletor 12/24/60) é novo aqui.
+ */
+
+/* ── Aba Análise: nota do mês + texto da história ── */
+.v2 .an-month-note {font-size:13.5px;font-weight:500;color:var(--ink-55);margin:1px 2px 14px;text-transform:capitalize}
+.v2 .story-intro {font-size:19px;font-weight:600;line-height:1.5;letter-spacing:-.01em;margin-top:2px}
+.v2 .story-intro .dim {color:var(--ink-55);font-weight:500}
+.v2 .story-txt {font-size:16.5px;line-height:1.68;color:var(--ink-72);margin-top:10px}
+.v2 .story-txt strong {color:#fff;font-weight:800}
+.v2 .story-txt.pos {color:var(--green-soft)}
+.v2 .story-txt .negc {color:#ff9a8a}
+.v2 .story-flowbar {display:flex;height:12px;border-radius:99px;overflow:hidden;margin-top:16px;background:rgba(46,230,168,.85)}
+.v2 .story-flowbar i {display:block;height:100%;background:linear-gradient(90deg,#6ea8ff,#a78bfa);transition:width 1s var(--ease)}
+.v2 .story-flow-lbls {display:flex;justify-content:space-between;gap:12px;font-size:12.5px;color:var(--ink-55);margin-top:7px}
+.v2 .story-cat {padding:13px 0;border-bottom:1px solid rgba(255,255,255,.06)}
+.v2 .story-cat:last-child {border-bottom:0}
+.v2 .story-ahead-row {display:flex;align-items:center;gap:13px;padding:11px 0;border-bottom:1px solid rgba(255,255,255,.06)}
+.v2 .story-ahead-row:last-child {border-bottom:0}
+.v2 .story-day {width:44px;height:44px;border-radius:50%;flex:none;display:grid;place-items:center;font-weight:800;font-size:13.5px;background:var(--surface-strong);border:1px solid var(--stroke)}
+.v2 .story-cta {width:100%;margin-top:16px}
+
+/* ── Trilho de métricas (Gastos / Renda / Fluxo) ── */
+.v2 .metric-rail {display:flex;gap:12px;overflow-x:auto;scroll-snap-type:x mandatory;margin:0 -20px;padding:2px 20px 6px;scrollbar-width:none;touch-action:pan-x pan-y;-webkit-overflow-scrolling:touch;overscroll-behavior-x:contain}
+.v2 .metric-rail::-webkit-scrollbar {display:none}
+.v2 .metric {min-width:82%;scroll-snap-align:center;background:var(--surface);border:1px solid var(--stroke);border-radius:var(--radius);padding:18px;position:relative;overflow:hidden;min-height:158px}
+.v2 .metric .lbl {font-size:14px;color:var(--ink-55);font-weight:600}
+.v2 .metric .val {font-size:31px;font-weight:800;margin-top:4px;letter-spacing:-.02em}
+.v2 .metric .foot {position:absolute;left:18px;bottom:15px;font-size:13.5px;color:var(--ink-55)}
+.v2 .metric .barsbg {position:absolute;right:10px;bottom:0;display:flex;gap:5px;align-items:flex-end;opacity:.35}
+.v2 .metric .barsbg i {width:11px;border-radius:3px 3px 0 0;background:#fff}
+.v2 .badge {display:inline-block;font-size:11px;font-weight:800;letter-spacing:.03em;border-radius:99px;padding:2.5px 8px;vertical-align:1px}
+
+/* ── Maiores gastos (ranking limpo) ── */
+.v2 .mg-row {border-bottom:0;padding:15px 0;gap:15px}
+.v2 .mg-rank {flex:none;width:16px;font-size:13px;font-weight:600;color:var(--ink-55);text-align:center}
+.v2 .mg-row .t1 {font-size:16px}
+.v2 .mg-row .t2 {margin-top:3px}
+.v2 .mg-val {font-size:16px;font-weight:700;white-space:nowrap}
+.v2 .mg-foot {font-size:13.5px;color:var(--ink-55);line-height:1.55;padding:10px 0 12px}
+
+/* ── Deck de Análise (6 slides) ── */
+.v2 .deck {flex:1;min-height:0;position:relative;overflow:hidden;touch-action:pan-y}
+.v2 .deck-track {display:flex;height:100%;transition:transform .62s var(--spring);will-change:transform}
+.v2 .deck-slide {min-width:100%;height:100%;overflow:hidden;display:flex;flex-direction:column;justify-content:center;padding:calc(88px + env(safe-area-inset-top,0px)) 26px 10px}
+.v2 .deck-kicker {font-size:12.5px;font-weight:700;letter-spacing:.09em;text-transform:uppercase;color:var(--ink-38);text-align:center}
+.v2 .deck-phrase {font-size:21px;font-weight:600;line-height:1.4;text-align:center;margin-top:16px}
+.v2 .deck-phrase strong {font-weight:800}
+.v2 .deck-big {font-size:50px;font-weight:800;letter-spacing:-.03em;line-height:1.06;text-align:center;margin-top:12px}
+.v2 .deck-cap {font-size:14.5px;color:var(--ink-55);text-align:center;margin-top:6px}
+.v2 .sl-flow {display:flex;height:14px;border-radius:99px;overflow:hidden;margin-top:26px;background:rgba(46,230,168,.85)}
+.v2 .sl-flow i {display:block;height:100%;background:linear-gradient(90deg,#6ea8ff,#a78bfa);transition:width .8s var(--ease)}
+.v2 .sl-flow-lbls {display:flex;justify-content:space-between;gap:12px;font-size:13.5px;color:var(--ink-55);margin-top:9px}
+.v2 .sl-flow-lbls b {color:#fff;font-weight:700}
+.v2 .sl-donut-wrap {position:relative;width:min(62vw,248px);margin:20px auto 8px}
+.v2 .sl-donut-wrap svg {width:100%;display:block}
+.v2 .sl-donut-center {position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;pointer-events:none}
+.v2 .sl-donut-center span {font-size:24px;font-weight:800;letter-spacing:-.02em}
+.v2 .sl-donut-center small {font-size:12px;color:var(--ink-55)}
+.v2 .sl-leg {display:flex;align-items:center;gap:10px;padding:8px 2px;font-size:15px}
+.v2 .sl-leg i {width:11px;height:11px;border-radius:3.5px;flex:none}
+.v2 .sl-leg .nm {font-weight:600}
+.v2 .sl-leg .pc {margin-left:auto;color:var(--ink-55);font-weight:600}
+.v2 .sl-leg .vl {font-weight:700;min-width:88px;text-align:right}
+.v2 .sl-gauge {margin-top:18px}
+.v2 .sl-gauge-head {display:flex;justify-content:space-between;font-size:13px;color:var(--ink-55);margin-bottom:2px}
+.v2 .sl-kpis {display:flex;gap:12px;margin-top:22px}
+.v2 .sl-kpi {flex:1;background:var(--surface);border:1px solid var(--stroke);border-radius:20px;padding:15px 10px;text-align:center;-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px)}
+.v2 .sl-kpi-lbl {font-size:12.5px;color:var(--ink-55);font-weight:600}
+.v2 .sl-kpi-val {font-size:19px;font-weight:800;margin-top:4px}
+.v2 .sl-top-row {display:flex;align-items:center;gap:15px;padding:15px 0;border-bottom:1px solid rgba(255,255,255,.06)}
+.v2 .sl-top-row:last-child {border-bottom:0}
+.v2 .sl-rank {font-size:24px;font-weight:800;color:var(--ink-38);width:30px;flex:none;text-align:center}
+.v2 .sl-top-row .ds {flex:1;min-width:0;font-size:16.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.v2 .sl-top-row .vl {font-size:18px;font-weight:800;white-space:nowrap}
+.v2 .sl-alert {text-align:center;font-size:14px;font-weight:600;color:#ffd98a;margin-top:12px}
+.v2 .sl-proj-read {display:flex;align-items:center;justify-content:center;gap:8px;margin-top:14px;font-size:14.5px;min-height:22px}
+.v2 .sl-proj-read .dotp {width:9px;height:9px;border-radius:50%;background:#fff;box-shadow:0 0 0 3px rgba(110,168,255,.45);flex:none}
+.v2 .sl-proj-read-month {color:var(--ink-72);font-weight:600}
+.v2 .sl-proj-read-val {font-weight:800;white-space:nowrap}
+.v2 .sl-proj-wrap {margin-top:4px;touch-action:none;cursor:grab;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
+.v2 .sl-proj-wrap:active {cursor:grabbing}
+.v2 .sl-proj-wrap svg {display:block}
+.v2 .sl-proj-hint {text-align:center;font-size:12px;color:var(--ink-38);margin-top:6px}
+.v2 .deck-count {font-size:13px;font-weight:700;color:var(--ink-55)}
+.v2 .deck-ui {padding:8px 20px calc(16px + max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)))}
+.v2 .deck-progress {display:flex;gap:6px;margin-bottom:14px}
+.v2 .deck-progress i {flex:1;height:4px;border-radius:99px;background:rgba(255,255,255,.18);transition:background .3s}
+.v2 .deck-progress i.on {background:#fff}
+.v2 .deck-nav {display:flex;align-items:center;gap:12px}
+.v2 .deck-prev {width:52px;height:52px;min-height:52px;border-radius:50%;flex:none;display:grid;place-items:center;color:#fff;background:linear-gradient(155deg,rgba(255,255,255,.24),rgba(255,255,255,.07) 52%,rgba(255,255,255,.14));box-shadow:inset 0 1px 0 rgba(255,255,255,.6),0 10px 24px rgba(0,0,0,.28);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);transition:opacity .25s,transform .3s var(--spring)}
+.v2 .deck-prev svg {width:24px;height:24px}
+.v2 .deck-prev.off {opacity:.32;pointer-events:none}
+.v2 .deck-next {flex:1;height:52px;min-height:52px;border-radius:999px;background:#fff;color:#14181b;font-size:16.5px;font-weight:800;transition:transform .3s var(--spring),opacity .2s}
+.v2 .deck-next:active {transform:scale(.97)}
+
+/* ── Fluxo de Caixa (projeção) ── */
+.v2 .overlay.ov-cashflow .ov-panel {
+  background: linear-gradient(180deg, rgba(10, 32, 48, 0.55), rgba(6, 20, 30, 0.62) 52%, rgba(4, 14, 20, 0.68));
+  -webkit-backdrop-filter: blur(26px) saturate(150%);
+  backdrop-filter: blur(26px) saturate(150%);
+}
+.v2 .seg {display:flex;background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.1);border-radius:999px;padding:4px;gap:4px;margin-bottom:15px}
+.v2 .seg button {flex:1;border-radius:999px;padding:10px;font-weight:700;font-size:15px;color:var(--ink-72);min-height:44px}
+.v2 .seg button.on {background:#fff;color:#14181b}
+.v2 .cf-kpis {display:flex;gap:12px;margin-top:14px}
+.v2 .cf-kpi {flex:1;background:var(--surface);border:1px solid var(--stroke);border-radius:20px;padding:14px 12px;-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);min-width:0}
+.v2 .cf-kpi-lbl {font-size:12px;color:var(--ink-55);font-weight:600;line-height:1.3}
+.v2 .cf-kpi-val {font-size:16.5px;font-weight:800;margin-top:5px;letter-spacing:-.01em;white-space:nowrap}
+.v2 .cf-kpi-sub {font-size:12px;color:var(--ink-55);margin-top:3px;line-height:1.35}
+.v2 .cf-alert {display:flex;gap:13px;align-items:flex-start;margin-top:14px;border-color:rgba(242,184,75,.40)}
+.v2 .cf-alert-ic {width:40px;height:40px;border-radius:50%;flex:none;display:grid;place-items:center;background:rgba(242,184,75,.20);color:#ffd98a}
+.v2 .cf-alert-ic svg {width:22px;height:22px}
+.v2 .cf-row {display:flex;align-items:center;gap:13px;padding:13px 0;border-bottom:1px solid rgba(255,255,255,.06)}
+.v2 .cf-row:last-child {border-bottom:0}
+.v2 .cf-row .grow {flex:1;min-width:0}
+.v2 .cf-row .t1 {font-size:15.5px;font-weight:700;text-transform:capitalize}
+.v2 .cf-row .t2 {font-size:13px;color:var(--ink-55);margin-top:2px}
+.v2 .cf-row-lbl {font-size:11px;color:var(--ink-55);font-weight:600;text-align:right;margin-bottom:2px;white-space:nowrap}
+.v2 .cf-row-delta-lbl {color:var(--ink-55);font-weight:600}
+.v2 .cf-row-bal {font-size:15.5px;font-weight:800;white-space:nowrap;text-align:right}
+.v2 .cf-row-delta {font-size:12.5px;font-weight:700;margin-top:2px;text-align:right;white-space:nowrap}
