@@ -160,8 +160,11 @@ export default function HomeV2(props: HomeV2Props) {
   const monthName = monthLabel(month).split(' de ')[0].toLowerCase();
 
   /* ── Derivados dos dados reais ── */
+  // Saldo em contas: SÓ contas BRL não-investimento. Contas INVESTMENT
+  // entram SOMENTE em investimentos (decisão do usuário, 2026-12-10,
+  // item 6) — somá-las aqui dobraria o valor no Patrimônio total.
   const accountsBRL = useMemo(
-    () => accounts.filter((a) => (a.currencyCode || 'BRL') === 'BRL'),
+    () => accounts.filter((a) => a.type !== 'INVESTMENT' && (a.currencyCode || 'BRL') === 'BRL'),
     [accounts],
   );
   const balanceBRL = useMemo(() => accountsBRL.reduce((s, a) => s + a.balance, 0), [accountsBRL]);

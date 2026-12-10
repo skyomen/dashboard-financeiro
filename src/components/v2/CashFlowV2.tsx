@@ -72,10 +72,12 @@ export default function CashFlowV2(props: CashFlowV2Props) {
   const future = useMemo(() => futureProjection(data?.projection ?? [], month), [data, month]);
   const slice = useMemo(() => future.slice(0, horizon), [future, horizon]);
 
-  /* Saldo REAL de hoje: soma das contas em BRL (nunca o primeiro ponto
-     da série — a projeção é mensal, não um saldo acumulado). */
+  /* Saldo REAL de hoje: soma das contas em BRL não-investimento (nunca
+     o primeiro ponto da série — a projeção é mensal, não um saldo
+     acumulado). Contas INVESTMENT entram SOMENTE em investimentos
+     (item 6) — nunca no saldo em contas. */
   const realBalance = useMemo(
-    () => accounts.filter((a) => (a.currencyCode || 'BRL') === 'BRL').reduce((s, a) => s + a.balance, 0),
+    () => accounts.filter((a) => a.type !== 'INVESTMENT' && (a.currencyCode || 'BRL') === 'BRL').reduce((s, a) => s + a.balance, 0),
     [accounts],
   );
 

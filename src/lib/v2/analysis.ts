@@ -179,7 +179,8 @@ export function upcomingFromTimeline(
 // ── Patrimônio ───────────────────────────────────────────────────────────
 
 export interface Wealth {
-  /** Soma das contas em BRL (saldo de hoje). */
+  /** Soma das contas em BRL não-investimento (saldo de hoje). Contas
+   *  INVESTMENT entram SOMENTE em `investments` (item 6) — nunca aqui. */
   balanceBRL: number;
   /** Soma das contas de investimento. */
   investments: number;
@@ -190,12 +191,15 @@ export interface Wealth {
 }
 
 export function computeWealth(accounts: AccountSummary[], physicalAssets: PhysicalAsset[]): Wealth {
+  // Saldo em contas: SÓ contas BRL não-investimento. Contas INVESTMENT
+  // entram SOMENTE em `investments` (decisão do usuário, 2026-12-10,
+  // item 6) — somá-las aqui dobraria o valor no total do Patrimônio.
+  // Contas em USD não entram em nenhum total (item 4) — somar um saldo
+  // em dólar como se fosse real seria número inventado.
   const balanceBRL = accounts
-    .filter((a) => (a.currencyCode || 'BRL') === 'BRL')
+    .filter((a) => a.type !== 'INVESTMENT' && (a.currencyCode || 'BRL') === 'BRL')
     .reduce((s, a) => s + a.balance, 0);
-  // Investimentos: só contas INVESTMENT em BRL. Contas em USD não entram
-  // em nenhum total (decisão do usuário, 2026-12-10, item 4) — somar um
-  // saldo em dólar como se fosse real seria número inventado.
+  // Investimentos: só contas INVESTMENT em BRL.
   const investments = accounts
     .filter((a) => a.type === 'INVESTMENT' && (a.currencyCode || 'BRL') === 'BRL')
     .reduce((s, a) => s + a.balance, 0);
