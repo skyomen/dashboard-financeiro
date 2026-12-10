@@ -1054,8 +1054,9 @@ Decisões do usuário (2026-12-10, todas respondidas) executadas em ordem, um it
    código (src/), README ou plano de dados — só 3 menções no plano
    (§1.2, "Pontas soltas" e "Perguntas"), todas reescritas para registrar o
    descarte por decisão do usuário; nada foi construído.
-4. **Contas em dólar** — FEITO em 2026-12-10 (commit e deploy a
-   confirmar abaixo). Removida a exibição e o tratamento de USD: a linha
+4. **Contas em dólar** — FEITO em 2026-12-10 (commit
+   7904b22fc6422196c4fe06316a28a3be42229afc, deploy
+   dpl_J8naD5wsA55wvtWapLuqnYQd8sdN READY). Removida a exibição e o tratamento de USD: a linha
    "Contas em USD" saiu do Patrimônio da Home e do Patrimônio total
    (`WealthV2`), o subtítulo do carrossel não menciona mais USD, o texto
    "Contas BRL e USD" do Perfil virou "Contas em BRL", as contas USD
