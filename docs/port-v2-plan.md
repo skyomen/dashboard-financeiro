@@ -758,9 +758,9 @@ as Fases 4–7; (b) `saturate()` permanece nos demais
 foi neutralizado, conforme a instrução do bug 1); (c) a seção
 \"Parcelas abertas\" existe só na tela de Cartões da prévia (aba,
 removida por decisão — não há aba Cartões); (d) o botão \"Adicionar\"
-da Home ainda mostra o toast \"chega na Fase 2\" — o sheet \"Nova
-movimentação\" da prévia nunca foi construído (é feature, fora desta
-fase). O teste final no celular do usuário continua sendo a
+da Home mostrava o toast \"chega na Fase 2\" — o sheet \"Nova
+movimentação\" da prévia foi construído no item 8 da finalização
+(2026-12-10, ver §8), fora desta fase. O teste final no celular do usuário continua sendo a
 verificação última, sobretudo a rolagem no Safari real.
 
 **ITEM 1 — Saldo previsto (3º valor do carrossel) — FEITO em 2026-12-10
@@ -1090,7 +1090,35 @@ Decisões do usuário (2026-12-10, todas respondidas) executadas em ordem, um it
    dobrado). Typecheck 0 erros, build OK, ao vivo: GET / 307→/login,
    /api/dashboard 401, /login 200.
 7. **Fundos sólidos vs vidro** — EM ESPERA, não mexer.
-8. **Adicionar (Home)** — construir a sheet "Nova movimentação" totalmente funcional (via `POST /api/transactions`).
+8. **Adicionar (Home)** — FEITO em 2026-12-10 (commit a incluir no push
+   deste item, deploy a verificar). Sheet "Nova movimentação" totalmente
+   funcional (`src/components/v2/AddTransactionSheet.tsx`, ligada no botão
+   Adicionar da Home em `src/components/v2/HomeV2.tsx`, que perdeu o toast
+   "Adicionar chega na Fase 2"): segmento Despesa/Receita, descrição,
+   valor, data, categoria e cartão/conta — visual copiado da prévia
+   (`#sheet-add`: sheet inferior translúcida com handle, `.seg`, `.field`,
+   `.frow`, Cancelar + Adicionar). Salva via `POST /api/transactions`
+   (rota já existia desde a Fase 0; nenhuma rota nova): cartão vira
+   `cardId` + `channel: 'cartao'`; conta BRL vira `channel: 'debito'` +
+   `accountLabel`; contas em USD nunca aparecem nas opções (item 4). Ao
+   salvar, recarrega os dados da tela (`onRefresh`) e fecha a sheet; se a
+   data cai em outro mês, troca o mês para o lançamento aparecer na hora.
+   Validação na própria sheet com mensagem amigável em português dentro
+   dela (nada de toast técnico): descrição vazia, valor zero/negativo,
+   data inválida, categoria vazia; erro de servidor passa por
+   `friendlySaveError` — só as mensagens de validação conhecidas do
+   provedor passam, qualquer outro texto (rede, banco, infra) vira
+   "Não consegui salvar a movimentação. Verifique sua conexão e tente de
+   novo." (um bug de casamento por substring — "data" dentro de
+   "database" — foi achado e corrigido no teste). Verificado localmente:
+   typecheck 0 erros, build OK, servidor de produção local em modo mock
+   (POST despesa 201 + POST receita 201, lista 11 → 13 com as duas
+   visíveis; POSTs inválidos 400 com mensagens amigáveis; jsdom 26/26:
+   campos, POST com o body certo, refresh + fechar + toast, erros
+   inline, troca de mês, falha de rede genérica amigável). Falta verificar
+   no celular do usuário: visual da sheet e o fluxo completo com os dados
+   reais dele (o banco continua inacessível pelo pooler `.co`, então hoje
+   veria os estados vazios honestos).
 9. **"Comprometido 6 meses"** — usar o committed total da projeção (mesmo do Fluxo de Caixa).
 10. **Banco (.com)** — trocar o host do pooler de `.co` para `.com` no Vercel + `.env.local`, redeploy, verificar. Se não resolver, NÃO comprar add-on pago — reportar o diagnóstico.
 11. **Pluggy** — registrar o webhook, verificar o endpoint (401 sem assinatura é o esperado) e a geração de connect-token; preparar o fluxo para ele completar no celular.

@@ -21,6 +21,7 @@
  * negativo vira vinho avermelhado (bg-redwine).
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import AddTransactionSheet from './AddTransactionSheet';
 import { currentMonthKey, formatBRL, monthLabel, monthShort, parseMonthKey, toMonthKey } from '@/lib/month';
 import { cycleRange, formatCycleRange } from '@/lib/billing';
 import type { AccountSummary, Card, PhysicalAsset, Transaction } from '@/lib/types';
@@ -406,6 +407,13 @@ export default function HomeV2(props: HomeV2Props) {
   const [promoDismissed, setPromoDismissed] = useState(false);
   const showPromo = pluggyCount === 0 && !promoDismissed;
 
+  /* ── Sheet "Nova movimentação" (item 8 da finalização): trocar de mês
+     fecha a sheet (o lançamento pertence a outro mês). ── */
+  const [addOpen, setAddOpen] = useState(false);
+  useEffect(() => {
+    setAddOpen(false);
+  }, [month]);
+
   /* ── Próximos vencimentos ── */
   const timeline = summary?.timeline ?? [];
   const period = summary?.paymentPeriods?.[0];
@@ -547,7 +555,7 @@ export default function HomeV2(props: HomeV2Props) {
 
           {/* ── Quick actions ── */}
           <div className="quick" id="quick-actions">
-            <button type="button" onClick={() => onToast('Adicionar chega na Fase 2 — Movimentações')}>
+            <button type="button" onClick={() => setAddOpen(true)}>
               <span className="qc">
                 <IconAdd />
               </span>
@@ -947,6 +955,19 @@ export default function HomeV2(props: HomeV2Props) {
           )}
         </div>
       </div>
+
+      {/* ── Sheet "Nova movimentação" (item 8): Adicionar da Home ── */}
+      <AddTransactionSheet
+        open={addOpen}
+        month={month}
+        cards={data?.cards ?? []}
+        accounts={accounts}
+        transactions={transactions}
+        onClose={() => setAddOpen(false)}
+        onRefresh={onRefresh}
+        onMonthChange={onMonthChange}
+        onToast={onToast}
+      />
     </>
   );
 }

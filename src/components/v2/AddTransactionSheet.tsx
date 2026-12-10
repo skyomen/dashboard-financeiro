@@ -1,0 +1,295 @@
+'use client';
+
+/**
+ * Sheet "Nova movimentação" (item 8 da finalização, 2026-12-10) — o botão
+ * "Adicionar" da Home.
+ *
+ * Visual copiado da prévia (dashboard-financeiro-segunda-view, #sheet-add):
+ * sheet inferior translúcida com handle, segmento Despesa/Receita,
+ * descrição, valor, data, categoria e cartão/conta, Cancelar + Adicionar.
+ * Salva de verdade via POST /api/transactions (createTransaction) e, ao
+ * salvar, recarrega os dados da tela (e muda o mês quando a data cai em
+ * outro mês, para o lançamento aparecer na hora).
+ *
+ * Zero dados fictícios: cartões e contas são só os que existem de verdade
+ * (contas em USD nunca aparecem — item 4 da finalização); categorias
+ * sugeridas são as 6 fixas da v2 + as que já existem nos lançamentos.
+ * Mensagens amigáveis dentro da sheet: nenhuma mensagem técnica chega à
+ * tela (nada de prisma, 500, fetch) — erro de servidor vira texto claro
+ * em português, detalhe só no log.
+ */
+import { useEffect, useMemo, useState } from 'react';
+import type { AccountSummary, Card, Transaction } from '@/lib/types';
+import { createTransaction } from '@/lib/v2/api';
+import { parseBRLInput } from './FixedBillSheet';
+
+/** As 6 categorias fixas de despesa da v2 (a 7ª, Receita, não tem meta). */
+const FIXED_EXPENSE_CATEGORIES = [
+  'Moradia',
+  'Mercado',
+  'Transporte',
+  'Assinaturas',
+  'Saúde',
+  'Lazer',
+] as const;
+
+type SourceKey = '' | `card:${string}` | `account:${string}`;
+
+function todayISO(): string {
+  const d = new Date();
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+/**
+ * Traduz um erro de salvamento para português claro. Só as mensagens de
+ * validação conhecidas do provedor passam como estão (são amigáveis);
+ * qualquer outro texto (erro de rede, de banco, de infra) vira a mensagem
+ * genérica — nunca vaza detalhe técnico para a tela. O casamento é por
+ * frase exata conhecida, nunca por substring curta: "data" casaria com
+ * "database" e mostraria o erro errado.
+ */
+export function friendlySaveError(message: string): string {
+  const m = message.trim();
+  if (m.includes('Dê uma descrição')) return 'Dê uma descrição à movimentação.';
+  if (m.includes('O valor precisa ser maior que zero')) return 'Informe um valor maior que zero.';
+  if (m.includes('A data precisa')) return 'Informe uma data válida.';
+  if (m.includes('Informe a categoria')) return 'Informe uma categoria.';
+  if (m.includes('O tipo precisa')) return 'Escolha se é despesa ou receita.';
+  if (m.includes('A origem precisa')) return 'Escolha um cartão ou uma conta válida.';
+  if (m.includes('Cartão não encontrado')) return 'Esse cartão não existe mais. Escolha outro cartão ou conta.';
+  return 'Não consegui salvar a movimentação. Verifique sua conexão e tente de novo.';
+}
+
+export interface AddTransactionSheetProps {
+  open: boolean;
+  /** Mês selecionado na Home (AAAA-MM) — a data padrão cai dentro dele. */
+  month: string;
+  cards: Card[];
+  accounts: AccountSummary[];
+  transactions: Transaction[];
+  onClose: () => void;
+  /** Recarrega os dados do mês atual depois de salvar. */
+  onRefresh: () => Promise<void>;
+  /** Troca o mês selecionado (quando a data salva cai em outro mês). */
+  onMonthChange: (m: string) => void;
+  onToast: (msg: string) => void;
+}
+
+export default function AddTransactionSheet({
+  open,
+  month,
+  cards,
+  accounts,
+  transactions,
+  onClose,
+  onRefresh,
+  onMonthChange,
+  onToast,
+}: AddTransactionSheetProps) {
+  const [type, setType] = useState<'out' | 'in'>('out');
+  const [desc, setDesc] = useState('');
+  const [amount, setAmount] = useState('');
+  const [date, setDate] = useState('');
+  const [category, setCategory] = useState<string>('Moradia');
+  const [source, setSource] = useState<SourceKey>('');
+  const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  /* ── Opções de cartão/conta — só o que existe de verdade ── */
+  const sourceOptions = useMemo<{ key: SourceKey; label: string }[]>(() => {
+    const opts: { key: SourceKey; label: string }[] = [];
+    cards.forEach((c) => opts.push({ key: `card:${c.id}`, label: `${c.name} •••• ${c.last4}` }));
+    // Só contas em BRL viram opção — contas em USD não aparecem em
+    // nenhuma lista (decisão do usuário, 2026-12-10, item 4).
+    accounts
+      .filter((a) => (a.currencyCode || 'BRL') === 'BRL')
+      .forEach((a) => opts.push({ key: `account:${a.id}`, label: a.name }));
+    return opts;
+  }, [cards, accounts]);
+
+  /* ── Categorias sugeridas: 6 fixas + as que já existem nos lançamentos ── */
+  const categorySuggestions = useMemo(() => {
+    const seen = new Set<string>(FIXED_EXPENSE_CATEGORIES);
+    const list: string[] = [...FIXED_EXPENSE_CATEGORIES];
+    transactions.forEach((t) => {
+      if (t.category && !seen.has(t.category)) {
+        seen.add(t.category);
+        list.push(t.category);
+      }
+    });
+    if (!seen.has('Receita')) list.push('Receita');
+    return list;
+  }, [transactions]);
+
+  // Abrir a sheet sempre recomeça o formulário (como na prévia).
+  useEffect(() => {
+    if (!open) return;
+    const today = todayISO();
+    setType('out');
+    setDesc('');
+    setAmount('');
+    setDate(today.slice(0, 7) === month ? today : `${month}-01`);
+    setCategory('Moradia');
+    setSource(sourceOptions[0]?.key ?? '');
+    setError(null);
+    setSaving(false);
+    // sourceOptions é derivado de cards/accounts; recalcular aqui evita
+    // stale closure sem entrar no array de deps.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, month]);
+
+  function setKind(k: 'out' | 'in') {
+    setType(k);
+    // Como na prévia: receita sugere a categoria "Receita"; voltar para
+    // despesa com "Receita" selecionada volta para "Moradia".
+    if (k === 'in') setCategory('Receita');
+    else if (category === 'Receita') setCategory('Moradia');
+  }
+
+  async function handleSave() {
+    if (saving) return;
+    const trimmedDesc = desc.trim();
+    if (!trimmedDesc) {
+      setError('Dê uma descrição à movimentação.');
+      return;
+    }
+    const value = parseBRLInput(amount);
+    if (!Number.isFinite(value) || value <= 0) {
+      setError('Informe um valor maior que zero.');
+      return;
+    }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+      setError('Informe uma data válida.');
+      return;
+    }
+    const trimmedCategory = category.trim();
+    if (!trimmedCategory) {
+      setError('Informe uma categoria.');
+      return;
+    }
+    const isCard = source.startsWith('card:');
+    const isAccount = source.startsWith('account:');
+    const cardId = isCard ? source.slice('card:'.length) : undefined;
+    const account = isAccount
+      ? accounts.find((a) => a.id === source.slice('account:'.length))
+      : undefined;
+    setSaving(true);
+    setError(null);
+    try {
+      const tx = await createTransaction({
+        description: trimmedDesc,
+        amount: Math.round(value * 100) / 100,
+        date,
+        category: trimmedCategory,
+        type: type === 'in' ? 'CREDIT' : 'DEBIT',
+        cardId,
+        channel: isCard ? 'cartao' : isAccount ? 'debito' : undefined,
+        accountLabel: account?.name,
+      });
+      // A data pode cair em outro mês: trocar o mês faz o lançamento
+      // aparecer na hora; senão, só recarregar o mês atual.
+      const txMonth = tx.date.slice(0, 7);
+      if (txMonth !== month) onMonthChange(txMonth);
+      else await onRefresh();
+      onClose();
+      onToast(type === 'in' ? 'Receita adicionada' : 'Despesa adicionada');
+    } catch (err) {
+      setError(friendlySaveError(err instanceof Error ? err.message : ''));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  if (!open) return null;
+
+  return (
+    <>
+      <div className="scrim on" onClick={onClose} aria-hidden />
+      <div className="sheet on" role="dialog" aria-label="Nova movimentação">
+        <div className="grab" />
+        <h3>Nova movimentação</h3>
+        <p className="sub">Escolha o tipo e preencha os dados — ela entra na lista de movimentações.</p>
+
+        {error && (
+          <p role="alert" style={{ fontSize: '13.5px', color: '#ff8a80', margin: '0 0 12px' }}>
+            {error}
+          </p>
+        )}
+
+        <div className="seg" role="group" aria-label="Tipo da movimentação">
+          <button type="button" className={type === 'out' ? 'on' : ''} onClick={() => setKind('out')}>
+            Despesa
+          </button>
+          <button type="button" className={type === 'in' ? 'on' : ''} onClick={() => setKind('in')}>
+            Receita
+          </button>
+        </div>
+
+        <div className="field">
+          <label htmlFor="add-desc">Descrição</label>
+          <input
+            id="add-desc"
+            value={desc}
+            onChange={(e) => setDesc(e.target.value)}
+            placeholder="Ex.: Supermercado, Pix recebido…"
+          />
+        </div>
+        <div className="frow">
+          <div className="field">
+            <label htmlFor="add-amount">Valor (R$)</label>
+            <input
+              id="add-amount"
+              inputMode="decimal"
+              value={amount}
+              onChange={(e) => setAmount(e.target.value)}
+              placeholder="0,00"
+            />
+          </div>
+          <div className="field">
+            <label htmlFor="add-date">Data</label>
+            <input id="add-date" type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+          </div>
+        </div>
+        <div className="frow">
+          <div className="field">
+            <label htmlFor="add-cat">Categoria</label>
+            <input
+              id="add-cat"
+              list="add-cat-list"
+              value={category}
+              onChange={(e) => setCategory(e.target.value)}
+            />
+            <datalist id="add-cat-list">
+              {categorySuggestions.map((c) => (
+                <option key={c} value={c} />
+              ))}
+            </datalist>
+          </div>
+          <div className="field">
+            <label htmlFor="add-source">Cartão / conta</label>
+            <select id="add-source" value={source} onChange={(e) => setSource(e.target.value as SourceKey)}>
+              {sourceOptions.map((o) => (
+                <option key={o.key} value={o.key}>
+                  {o.label}
+                </option>
+              ))}
+              <option value="">Sem cartão ou conta</option>
+            </select>
+          </div>
+        </div>
+
+        <div style={{ display: 'flex', gap: 10 }}>
+          <button type="button" className="cta ghosty" style={{ flex: 1 }} onClick={onClose}>
+            Cancelar
+          </button>
+          <button type="button" className="cta" style={{ flex: 1.4 }} disabled={saving} onClick={() => void handleSave()}>
+            {saving ? 'Salvando…' : 'Adicionar'}
+          </button>
+        </div>
+      </div>
+    </>
+  );
+}
