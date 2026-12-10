@@ -193,8 +193,10 @@ pagar" da Home = `summary.totalToPay` da API, não `gastos + 4076,48`.
 - Categorias da Pluggy são texto livre; a v2 tem 7 fixas com ícone
   (`CAT_META`, fallback para 'Receita'). No port: mapear categoria da
   transação → ícone da v2, com fallback genérico (não "Receita").
-- O slide "Saldo previsto" do carrossel (3º valor) está **não confirmado**
-  pelo usuário — confirmar antes de implementar (ver §5).
+- O slide "Saldo previsto" do carrossel (3º valor) foi **implementado**
+  no item 1 da finalização (2026-12-10, commit 6de60aa3): saldo em
+  contas (BRL) − total a pagar, fundo azul/vinho por sinal (ver § "ITEM 1"
+  ao fim da Fase 8).
 
 ### Regra geral — zero dados fictícios (decisão do usuário, 2026-12-10)
 
@@ -312,7 +314,12 @@ em `src/app/page.tsx` → `src/components/v2/V2Shell.tsx` + `HomeV2.tsx`
 (CSS em `tokens.css` escopado sob `.v2` + `home.css` extraído da prévia;
 ícones inline em `icons.tsx`). Carousel com SÓ os 2 valores confirmados
 (Total a pagar / Saldo em contas) — o 3º ("Saldo previsto") continua
-pendente de confirmação. Saldo em contas = soma das contas em BRL; contas
+pendente de confirmação. **Atualização — item 1 da finalização
+(2026-12-10, commit 6de60aa3, deploy dpl_CAgTLQyLW784Nkh8pzjb6nXKwpKL):
+o 3º valor foi implementado** — "Saldo previsto" = saldo em contas (BRL)
+− total a pagar, com contagem animada e fundo azul (`bg-all`) quando
+positivo / vinho (`bg-redwine`) quando negativo, como na prévia; sem
+dados, 0 honesto. Ver § "ITEM 1" ao fim da Fase 8. Saldo em contas = soma das contas em BRL; contas
 em USD aparecem como linha própria no Patrimônio, sem conversão (não há
 taxa de câmbio no app). Sem dados fictícios: tudo vem de
 `GET /api/dashboard` + `GET /api/transactions` + `GET /api/accounts` +
@@ -330,8 +337,8 @@ pull-to-refresh, splash e login.
 
 Substituir a Home (`src/app/page.tsx`) pelo shell v2: top blur de 5 camadas,
 tabbar de 3 itens, month strip + botão de voltar ao mês atual, carrossel
-(Total a pagar / Saldo em contas / Saldo previsto — confirmar o 3º valor
-antes), ações rápidas, aviso Pluggy, Próximos vencimentos, Cartões (resumo),
+(Total a pagar / Saldo em contas / Saldo previsto — o 3º valor foi
+implementado no item 1 da finalização, 2026-12-10), ações rápidas, aviso Pluggy, Próximos vencimentos, Cartões (resumo),
 Patrimônio total, Gasto este mês, Gastos por categoria, Receita × despesa.
 Dados: `GET /api/dashboard` + `GET /api/transactions` + `GET /api/accounts`.
 Pull-to-refresh só na Home.
@@ -678,7 +685,7 @@ reais dele (o banco continua inacessível pelo pooler `.co`, então hoje
 veria os estados vazios honestos). **Pendente de confirmação do
 usuário:** apagar a prévia da v2 (artefato); a definição de Patrimônio
 (possível dupla contagem de contas INVESTMENT em `computeWealth` — não
-alterada nesta fase); o 3º valor do carrossel (Saldo previsto); a foto
+alterada nesta fase); a foto
 e o nome do perfil persistentes (G7, hoje só na sessão).
 
 **Adendo — 3 bugs do celular + auditoria tela a tela (2026-12-10, mesmo
@@ -748,6 +755,32 @@ movimentação\" da prévia nunca foi construído (é feature, fora desta
 fase). O teste final no celular do usuário continua sendo a
 verificação última, sobretudo a rolagem no Safari real.
 
+**ITEM 1 — Saldo previsto (3º valor do carrossel) — FEITO em 2026-12-10
+(commit 6de60aa3d60013344622240ca87c9f41fb7c27a8, deploy
+dpl_CAgTLQyLW784Nkh8pzjb6nXKwpKL READY).** `src/components/v2/HomeV2.tsx`:
+`projectedBalance = balanceBRL − totalToPay` (derivado dos dois valores
+existentes, sem rota nova e sem dado fictício — sem dados, ambos são 0 e
+o previsto é 0). 3º slide com o mesmo padrão visual dos outros dois
+(rótulo "Saldo previsto · fim do mês", contagem animada via `useCountUp`,
+botão "Contas ›", subtítulo "Saldo atual menos o total a pagar do mês");
+o carrossel passa a ter 3 slides e 3 dots, com arraste e resistência nas
+bordas atualizados para o 3º slide. Fundo segue o sinal como na prévia:
+positivo → `bg-all` (azul), negativo → `bg-redwine` (vinho); os dois
+primeiros slides não mudam (`bg-brl` / verde ou vermelho escuro).
+`src/components/v2/ProfileV2.tsx`: a resposta do FAQ "O que é o 'Total
+a pagar' da Home?" voltou a mencionar o saldo previsto, como na prévia
+(o texto da Fase 6 dizia que ele não existia). Verificado localmente:
+typecheck 0 erros, build OK, servidor de produção local em modo mock
+(dashboard totalToPay R$ 6.691,90; contas vazias no mock → previsto
+−R$ 6.691,90, honesto) e em jsdom com o componente real (3 casos:
+saldo 10.923,42 − pagar 6.691,90 = 4.231,52 com fundo `bg-all`;
+saldo 1.000,00 → −5.691,90 com fundo `bg-redwine`; sem dados → 0,00
+com fundo `bg-all`; 3 slides e 3 dots em todos). Smoke check ao vivo:
+GET / → 307 para /login, /api/dashboard → 401, /login → 200. Falta
+verificar no celular do usuário: o 3º slide, a troca de fundo por sinal
+e o arraste com os dados reais dele (o banco continua inacessível pelo
+pooler `.co`, então hoje veria os estados vazios honestos).
+
 - Remover os componentes da v1 (`Dashboard`, `TransactionsPage`,
   `CardsPage`, `FixedBillsPage`, `ProjectionChart`, `MoneyTimeline`,
   `MonthSelector`, `BottomNav`, `ThemeToggle` se substituído) e o CSS
@@ -779,7 +812,10 @@ verificação última, sobretudo a rolagem no Safari real.
 - Mini-mapa de ATMs: carregamento ao vivo **não confirmado** no celular;
   dados do Overpass são comunitários (podem faltar ATMs); geolocalização
   precisa de permissão; testar na Fase 3 no aparelho.
-- 3º valor do carrossel (Saldo previsto) **não confirmado** pelo usuário.
+- 3º valor do carrossel (Saldo previsto) **implementado no item 1 da
+  finalização (2026-12-10, commit 6de60aa3, deploy
+  dpl_CAgTLQyLW784Nkh8pzjb6nXKwpKL)** — falta só a confirmação visual
+  no celular do usuário.
 - Itens do Mais (Tema, Perfil, Configurações) **confirmados na Fase 6**
   (2026-12-10); "Dados" foi removido e o `sheet-data` saiu junto.
 - Oferta de remover o handle de arraste dos sheets: sem resposta.
@@ -797,6 +833,8 @@ verificação última, sobretudo a rolagem no Safari real.
 ### Perguntas para o usuário (antes ou durante as fases)
 
 1. 3º valor do carrossel: manter "Saldo previsto" (saldo − total a pagar)?
+   **Respondido — implementado no item 1 da finalização (2026-12-10,
+   commit 6de60aa3).**
 2. Foto e nome do perfil: onde guardar (nova coluna no banco vs. só na
    sessão)? E o handle "@meykson · MK Data Solutions" — de onde vem?
 3. RevPoints: construir ou descartar?
@@ -921,3 +959,24 @@ vivo. Não quebrar o login nem o middleware.
   de `~/workspace/settle-brand/Settle/`): **incluir no próximo push
   por snapshot** para ficar registrada no GitHub. São arquivos de
   texto (md/json/css/html/svg) — passam na validação do snapshot.
+
+---
+
+## 8. Rodada de finalização (2026-12-10) — itens 1–14
+
+Decisões do usuário (2026-12-10, todas respondidas) executadas em ordem, um item por vez, cada um com typecheck + build + push + deploy Vercel READY + verificação ao vivo. O teste dele no celular só acontece depois que o onboarding estiver totalmente corrigido.
+
+1. **Saldo previsto (3º valor do carrossel)** — implementar: Saldo previsto = Saldo em contas − Total a pagar.
+2. **Onboarding + perfil persistente** — colunas `users.photoUrl`/`displayName` + `PATCH /api/profile` + tela de onboarding no primeiro acesso (foto + nome, mini cadastro); Perfil passa a ler/salvar do banco.
+3. **RevPoints** — remover todas as referências (não construir).
+4. **Contas em dólar** — remover exibição e tratamento de USD; "Saldo em contas" só BRL.
+5. **NÃO apagar** o artefato de prévia `dashboard-financeiro-segunda-view` (referência da entrega).
+6. **Patrimônio sem dobrar** — contas INVESTMENT do Pluggy entram SOMENTE em investimentos, nunca no "Saldo em contas".
+7. **Fundos sólidos vs vidro** — EM ESPERA, não mexer.
+8. **Adicionar (Home)** — construir a sheet "Nova movimentação" totalmente funcional (via `POST /api/transactions`).
+9. **"Comprometido 6 meses"** — usar o committed total da projeção (mesmo do Fluxo de Caixa).
+10. **Banco (.com)** — trocar o host do pooler de `.co` para `.com` no Vercel + `.env.local`, redeploy, verificar. Se não resolver, NÃO comprar add-on pago — reportar o diagnóstico.
+11. **Pluggy** — registrar o webhook, verificar o endpoint (401 sem assinatura é o esperado) e a geração de connect-token; preparar o fluxo para ele completar no celular.
+12. **Teste no celular** — só depois do onboarding corrigido; não pedir teste intermediário.
+13. **Arquivos v1 no GitHub** — remover com commit COM deleção (snapshot não apaga arquivos).
+14. **Mensagens de erro amigáveis em todo o app** (pedido 2026-12-10 12:28, após o item 13 ou junto com a revisão final) — nenhuma rota devolve mensagem interna; mensagem genérica amigável + detalhe técnico só no log do servidor; cliente nunca interpola texto técnico na interface; auditar todas as mensagens visíveis (banners, toasts, erros de formulário, sheets, estados vazios) e reescrever em português claro, sem jargão (nada de prisma, upsert, 500, fetch, stack). Verificar ao menos um caminho de erro ao vivo. Incluir no relatório final a lista das mensagens alteradas.
