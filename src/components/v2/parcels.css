@@ -1,0 +1,79 @@
+/**
+ * Parcelas + Contas fixas da versão 2 — Fase 4 do porto.
+ *
+ * Regras próprias das duas telas (o resto — .overlay/.ov-bg/.ov-panel,
+ * .topbar, .card, .minirow, .sec-head, .kicker, .sheet/.scrim/.field/.cta,
+ * .ghost-pill, .count-badge — já existe em tokens.css / home.css /
+ * moves.css): fundo do painel, barra de progresso da parcela, selos
+ * FIXA / RECORRENTE / "Na fatura" e a linha de conta como botão.
+ */
+
+.v2 .overlay.ov-parcels .ov-panel {
+  background: linear-gradient(180deg, rgba(13, 64, 84, 0.55), rgba(6, 24, 32, 0.62) 52%, rgba(5, 18, 25, 0.68));
+  -webkit-backdrop-filter: blur(26px) saturate(150%);
+  backdrop-filter: blur(26px) saturate(150%);
+}
+
+.v2 .overlay.ov-fixed .ov-panel {
+  background: linear-gradient(180deg, rgba(30, 38, 46, 0.55), rgba(10, 16, 20, 0.62) 52%, rgba(6, 10, 13, 0.68));
+  -webkit-backdrop-filter: blur(26px) saturate(150%);
+  backdrop-filter: blur(26px) saturate(150%);
+}
+
+/* ── Barra de progresso da parcela (quanto do parcelamento já foi) ── */
+.v2 .parc-prog {
+  height: 6px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.12);
+  margin-top: 8px;
+  overflow: hidden;
+}
+
+.v2 .parc-prog i {
+  display: block;
+  height: 100%;
+  border-radius: 99px;
+  background: #2ee6a8;
+  transition: width 0.8s var(--ease);
+}
+
+/* ── Selos: FIXA / RECORRENTE / "Na fatura" ── */
+.v2 .parc-badge {
+  display: inline-block;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  padding: 2px 6px;
+  border-radius: 6px;
+  vertical-align: 1px;
+  white-space: nowrap;
+}
+
+.v2 .parc-badge--fixed {
+  color: #2ee6a8;
+  background: rgba(46, 230, 168, 0.14);
+  border: 1px solid rgba(46, 230, 168, 0.35);
+}
+
+.v2 .parc-badge--recor {
+  color: #6ea8ff;
+  background: rgba(110, 168, 255, 0.14);
+  border: 1px solid rgba(110, 168, 255, 0.35);
+}
+
+.v2 .parc-badge--invoice {
+  color: var(--ink-72);
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid var(--stroke);
+}
+
+/* ── Linha de conta como botão (abre o editor) ── */
+.v2 button.parc-bill-row {
+  width: 100%;
+  text-align: left;
+  background: transparent;
+  border: 0;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+}

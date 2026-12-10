@@ -11,6 +11,8 @@ import type {
   Card,
   CategoryGoal,
   DashboardData,
+  FixedBill,
+  PaymentMethod,
   PhysicalAsset,
   RecurrenceSuggestion,
   Transaction,
@@ -227,6 +229,57 @@ export async function createCard(input: {
     body: JSON.stringify(input),
   });
   return card;
+}
+
+// ── Contas fixas (Fase 4) ───────────────────────────────────────────────
+
+export interface FixedBillsResponse {
+  fixed: FixedBill[];
+  recurringOnly: FixedBill[];
+}
+
+export async function fetchFixedBills(month: string): Promise<FixedBillsResponse> {
+  const data = await apiFetch<FixedBillsResponse>(
+    `/api/fixed-bills?month=${encodeURIComponent(month)}`,
+  );
+  return { fixed: data.fixed ?? [], recurringOnly: data.recurringOnly ?? [] };
+}
+
+export interface FixedBillInput {
+  name: string;
+  amount: number;
+  day: number;
+  paymentMethod: PaymentMethod;
+  cardId?: string;
+  /** true = conta fixa (entra no total e na projeção); false = só recorrente. */
+  isFixed?: boolean;
+  isRecurring?: boolean;
+  detail?: string;
+}
+
+export async function createFixedBill(input: FixedBillInput): Promise<FixedBill> {
+  const { bill } = await apiFetch<{ bill: FixedBill }>('/api/fixed-bills', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+  return bill;
+}
+
+export async function updateFixedBill(
+  id: string,
+  patch: Partial<FixedBillInput>,
+): Promise<FixedBill> {
+  const { bill } = await apiFetch<{ bill: FixedBill }>(
+    `/api/fixed-bills/${encodeURIComponent(id)}`,
+    { method: 'PUT', body: JSON.stringify(patch) },
+  );
+  return bill;
+}
+
+export async function deleteFixedBill(id: string): Promise<void> {
+  await apiFetch<{ ok: boolean }>(`/api/fixed-bills/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+  });
 }
 
 // ── Pluggy (Fase 3: integração "N de 5" + sync por cartão) ─────────────

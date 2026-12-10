@@ -31,6 +31,7 @@ export async function POST(req: NextRequest) {
       day?: number;
       paymentMethod?: string;
       cardId?: string;
+      isFixed?: boolean;
       isRecurring?: boolean;
       detail?: string;
     };
@@ -40,6 +41,7 @@ export async function POST(req: NextRequest) {
       day: typeof body.day === 'number' ? body.day : NaN,
       paymentMethod: body.paymentMethod as 'cartao' | 'pix' | 'boleto' | 'debito',
       cardId: body.cardId,
+      isFixed: body.isFixed,
       isRecurring: body.isRecurring,
       detail: body.detail,
     });

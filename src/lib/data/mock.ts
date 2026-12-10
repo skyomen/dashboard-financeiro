@@ -553,6 +553,7 @@ export class MockFinanceProvider implements FinanceProvider {
     day: number;
     paymentMethod: PaymentMethod;
     cardId?: string;
+    isFixed?: boolean;
     isRecurring?: boolean;
     detail?: string;
   }): Promise<FixedBill> {
@@ -580,7 +581,7 @@ export class MockFinanceProvider implements FinanceProvider {
       amount: Math.round(input.amount * 100) / 100,
       paymentMethod: input.paymentMethod,
       cardId: input.paymentMethod === 'cartao' ? input.cardId : undefined,
-      isFixed: true,
+      isFixed: input.isFixed ?? true,
       isRecurring: input.isRecurring ?? false,
       source: 'manual',
     };

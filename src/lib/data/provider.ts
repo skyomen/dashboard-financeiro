@@ -43,6 +43,8 @@ export interface FinanceProvider {
     day: number;
     paymentMethod: PaymentMethod;
     cardId?: string;
+    /** false = só recorrente (não entra no total de fixas); omitido = fixa. */
+    isFixed?: boolean;
     isRecurring?: boolean;
     detail?: string;
   }): Promise<FixedBill>;

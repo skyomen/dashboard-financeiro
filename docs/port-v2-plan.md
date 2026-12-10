@@ -442,10 +442,51 @@ localização/dados).
 
 ### Fase 4 — Parcelas + Contas fixas
 
-`#ov-parcelas` (tabela, gráficos, "Comprometido 6 meses", filtro em sheet) e
-`#ov-fixed` (CRUD de fixas/recorrentes, selo "Na fatura").
-**Verificar:** números batem com a v1 (parcelas em aberto, comprometido,
-fixas do mês).
+**FEITA em 2026-12-10 (commit a incluir no push Fase 4).** Telas novas em
+`src/components/v2/ParcelsV2.tsx` (CSS em `parcels.css`: fundo do painel,
+barra de progresso da parcela, selos FIXA/RECORRENTE/"Na fatura") +
+`src/components/v2/FixedV2.tsx` + editor compartilhado
+`src/components/v2/FixedBillSheet.tsx`, ligadas no shell (o botão Parcelas
+da Home e o "Ver tudo" de Próximos vencimentos deixam de abrir as páginas
+v1 em tela cheia; o Fluxo de Caixa continua na ponte v1 até a Fase 5).
+Parcelas (`#ov-parcelas`): total comprometido no mês, restante total /
+compras ativas / parcelas restantes, filtro de cartão em bottom sheet (com
+ordenação; badge de contagem; nunca pills espalhados), gráfico mensal das
+parcelas (série do mês de referência até a última terminar), tabela de
+parcelamentos (nome, `cur/total`, cartão, dia de vencimento, restante,
+progresso), "Comprometido · próximos 6 meses" (total + gráfico empilhado
+parcelas + fixas) e a seção de contas fixas e recorrentes com o editor em
+sheet. Contas fixas (`#ov-fixed`): total recorrente do mês (só fixas fora
+do cartão — as "Na fatura" não somam, para não contar duas vezes), linha
+da receita do dia 5/cobertura (de `summary`), lista de fixas, seção de
+recorrentes sem valor fixo (toque abre o editor e permite virar fixa) e o
+cartão de cobranças recorrentes detectadas (`suggestions[]`, com botão
+para revisar em Movimentações). CRUD completo via `GET/POST/PUT/DELETE
+/api/fixed-bills` (rotas já existiam; única extensão: o POST passou a
+aceitar `isFixed` opcional — sem ele não dava para criar uma conta só
+recorrente pelo editor; padrão continua `true`, nada muda para a v1).
+Dados: `GET /api/dashboard` (installments + fixedBills) +
+`GET /api/fixed-bills` (carregado no shell junto com o resto, mês
+compartilhado). Definições do modelo: `left = total − current`,
+`remainingAmount = left × monthlyAmount`; série mensal inclui a parcela
+enquanto `left >= k`; comprometido 6m = parcelas da série + fixas fora do
+cartão (a projeção soma ainda os demais gastos da fatura — por isso é
+maior que o gráfico; a relação foi verificada: `projection[k] >=
+parcelas+fixas[k]` nos 6 meses). Sem parcelas/contas, estados vazios
+honestos. Verificado localmente: typecheck 0 erros, build OK, servidor
+de produção local em modo mock (22/22 checagens de API: números da v2
+batem com `summary` — mensal 1.376,30, aberto 6.697,50, 4 compras, 15
+parcelas restantes, fixas 4.363,27; CRUD fixa + recorrente-only, PUT
+"Na fatura" não soma no total, validações 400, DELETE restaura a lista;
+interação jsdom 40/40: filtro por cartão, ordenação, badge, editor abre
+com os dados, PUT/POST chamam a API + refresh + toast, validação sem
+nome, estados vazios; shell 11/11: Parcelas e Contas fixas abrem o
+overlay v2, nunca a página v1) e em modo db (o erro conhecido do pooler
+`.co`; APIs 500/501 honestas, Home 200 com banner de erro + estados
+vazios). Falta verificar no celular do usuário: visual dos overlays e
+sheets, filtro de cartão, editor de conta fixa e os números com os dados
+reais dele (o banco continua inacessível pelo pooler `.co`, então hoje
+veria os estados vazios honestos).
 
 ### Fase 5 — Análise + Fluxo de Caixa
 

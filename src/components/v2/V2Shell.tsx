@@ -15,12 +15,12 @@
  *   - Análise: gráfico v1 de projeção (ProjectionChart) embutido — a
  *     Fase 5 a reconstrói em v2; por enquanto funciona como está.
  *
- * Atalhos que ainda não têm tela v2 (Parcelas, Fluxo de Caixa, Contas
- * fixas) abrem a página v1 correspondente em tela cheia, com um botão
- * "Voltar à Home" — ponte até as fases que as constroem. Cartões já é v2
- * (CardsV2, Fase 3): overlay sobre a Home, com sync por cartão, add
- * manual, OpenFinance e mini-mapa de ATMs. Adicionar e Mais são só toast
- * com a fase de chegada (não há página v1 para eles).
+ * Atalhos que ainda não têm tela v2 (Fluxo de Caixa) abrem a página v1
+ * correspondente em tela cheia, com um botão "Voltar à Home" — ponte até
+ * a fase que a constrói. Parcelas e Contas fixas já são v2 (Fase 4):
+ * overlays sobre a Home, com dados reais e editor de conta fixa em sheet.
+ * Cartões já é v2 (CardsV2, Fase 3). Adicionar e Mais são só toast com a
+ * fase de chegada (não há página v1 para eles).
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { currentMonthKey } from '@/lib/month';
@@ -28,16 +28,20 @@ import type { AccountSummary, PhysicalAsset, RecurrenceSuggestion, Transaction }
 import {
   fetchAccounts,
   fetchDashboard,
+  fetchFixedBills,
   fetchPhysicalAssets,
   fetchPluggyItemCount,
   fetchTransactions,
   type DashboardResponse,
+  type FixedBillsResponse,
 } from '@/lib/v2/api';
 import Dashboard, { type Page } from '@/components/Dashboard';
 import ProjectionChart from '@/components/ProjectionChart';
 import CardsV2 from './CardsV2';
+import FixedV2 from './FixedV2';
 import HomeV2, { type V1PageId } from './HomeV2';
 import MovesV2 from './MovesV2';
+import ParcelsV2 from './ParcelsV2';
 import { SETTLE_LOGO_G1 } from './logo';
 import {
   IconAnalysisTab,
@@ -60,6 +64,7 @@ export default function V2Shell() {
   const [accounts, setAccounts] = useState<AccountSummary[]>([]);
   const [physicalAssets, setPhysicalAssets] = useState<PhysicalAsset[]>([]);
   const [pluggyCount, setPluggyCount] = useState(0);
+  const [bills, setBills] = useState<FixedBillsResponse>({ fixed: [], recurringOnly: [] });
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [v1Page, setV1Page] = useState<Page | null>(null);
@@ -73,6 +78,12 @@ export default function V2Shell() {
     setCardsOpenId(cardId ?? null);
     setCardsOpen(true);
   }, []);
+
+  /* ── Parcelas + Contas fixas v2 (Fase 4): overlays sobre a Home.
+     Abertos via openV1Page ('parcelas'/'contas'), que intercepta antes
+     da ponte v1. ── */
+  const [parcelsOpen, setParcelsOpen] = useState(false);
+  const [fixedOpen, setFixedOpen] = useState(false);
 
   /* ── Splash (decisão do usuário, 2026-12-10): logo Settle G1 sobre o
      fundo do app; aparece rápido e some sozinho na abertura. Só na
@@ -139,12 +150,13 @@ export default function V2Shell() {
     setLoading(true);
     setLoadError(null);
     try {
-      const [dash, tx, accs, assets, pluggy] = await Promise.all([
+      const [dash, tx, accs, assets, pluggy, fb] = await Promise.all([
         fetchDashboard(m, 60),
         fetchTransactions(m),
         fetchAccounts(),
         fetchPhysicalAssets(),
         fetchPluggyItemCount(),
+        fetchFixedBills(m),
       ]);
       setData(dash);
       setTransactions(tx.transactions);
@@ -152,12 +164,14 @@ export default function V2Shell() {
       setAccounts(accs);
       setPhysicalAssets(assets);
       setPluggyCount(pluggy);
+      setBills(fb);
     } catch (err) {
       setData(null);
       setTransactions([]);
       setSuggestions([]);
       setAccounts([]);
       setPhysicalAssets([]);
+      setBills({ fixed: [], recurringOnly: [] });
       setLoadError(err instanceof Error ? err.message : 'Falha ao carregar os dados.');
     } finally {
       setLoading(false);
@@ -170,7 +184,17 @@ export default function V2Shell() {
 
   const refresh = useCallback(() => load(month), [load, month]);
 
+  /* Parcelas e Contas fixas já são v2 (Fase 4) — abrem como overlay; o
+     resto (Fluxo de Caixa) continua na ponte v1 até a sua fase. */
   const openV1Page = useCallback((page: V1PageId) => {
+    if (page === 'parcelas') {
+      setParcelsOpen(true);
+      return;
+    }
+    if (page === 'contas') {
+      setFixedOpen(true);
+      return;
+    }
     setV1Page(page);
   }, []);
 
@@ -316,6 +340,30 @@ export default function V2Shell() {
           accounts={accounts}
           onRefresh={refresh}
           onToast={showToast}
+        />
+
+        {/* Parcelas v2 (Fase 4) — overlay sobre a Home */}
+        <ParcelsV2
+          open={parcelsOpen}
+          onClose={() => setParcelsOpen(false)}
+          month={month}
+          data={data}
+          bills={bills}
+          onRefresh={refresh}
+          onToast={showToast}
+        />
+
+        {/* Contas fixas v2 (Fase 4) — overlay sobre a Home */}
+        <FixedV2
+          open={fixedOpen}
+          onClose={() => setFixedOpen(false)}
+          month={month}
+          data={data}
+          bills={bills}
+          suggestions={suggestions}
+          onRefresh={refresh}
+          onToast={showToast}
+          onGoToMoves={() => switchTab('moves')}
         />
 
         {/* Bottom nav */}
