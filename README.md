@@ -8,6 +8,94 @@ Rebuild em Next.js do modelo visual original, já preparado para receber dados r
 
 ---
 
+## Quero usar o app com meus dados (guia completo, do zero)
+
+Este guia é para quem recebeu o link deste repositório e quer rodar o app com os **próprios** dados. Cada pessoa roda a **sua própria cópia**: seu GitHub, seu Supabase, sua Vercel e sua Pluggy. Ninguém vê os dados bancários de ninguém e ninguém guarda a senha de banco de ninguém — esse é o modelo recomendado (cada instância isolada), em vez de todo mundo usar um único app com as credenciais dos outros.
+
+Tempo estimado: 30–45 minutos. Tudo abaixo usa plano gratuito. Você vai precisar de: conta no GitHub, conta no Supabase, conta na Vercel e conta na Pluggy.
+
+### Passo 0 — Criar as contas (todas gratuitas)
+
+1. **GitHub:** https://github.com/signup — crie a conta e confirme o e-mail.
+2. **Supabase:** https://supabase.com — entre com a conta do GitHub ("Continue with GitHub").
+3. **Vercel:** https://vercel.com — entre com a conta do GitHub.
+4. **Pluggy:** https://meu.pluggy.ai — crie a conta (é nela que você conecta seus bancos). O painel da aplicação é https://dashboard.pluggy.ai, com o **mesmo e-mail**.
+
+### Passo 1 — Copiar o projeto (fork)
+
+1. Abra https://github.com/skyomen/dashboard-financeiro e clique em **Fork** (canto superior direito) para copiar o repositório para a sua conta.
+2. Se o repositório estiver privado, o fork só funciona para quem tem acesso: peça um convite de colaborador ao dono, ou o repositório precisa estar público.
+3. Opcional, para rodar no seu computador: `git clone https://github.com/SEU-USUARIO/dashboard-financeiro.git` e depois `npm install`.
+
+### Passo 2 — Banco de dados no Supabase
+
+1. No Supabase, crie um projeto: nome à escolha (ex.: `dashboard-financeiro`), região **São Paulo (sa-east-1)** e uma senha para o banco — **anote essa senha**, ela é a senha do role `postgres`, usada só para migrations.
+   - Atenção: o plano gratuito permite **2 projetos ativos** por conta. Projetos pausados não contam — se atingir o limite, pause um projeto que não usa.
+2. Aguarde o projeto ficar **Healthy**. Abra o **SQL Editor** → **New query**.
+3. Cole o conteúdo de `supabase/schema.sql` (está no repositório) e clique em **Run**. Se aparecer um aviso sobre Row Level Security (RLS), escolha **Run without RLS** — o schema já vem exatamente como deve ser executado.
+4. Confirme no **Table Editor**: devem existir **17 tabelas** (`users`, `cards`, `categories`, `transactions`, `installments`, `fixed_bills`, `fixed_bill_payments`, `revenues`, `pluggy_items`, `recurrence_rules`, `tx_flags`, `tx_overrides`, `category_goals`, `physical_assets`, `accounts`, `deleted_fixed_bills`, `suggestion_resolutions`).
+5. Crie o usuário restrito do app: gere uma senha forte com `openssl rand -hex 24` (ou qualquer gerador de senhas), abra `supabase/least-privilege-role.sql`, substitua `TROQUE-ESTA-SENHA-ANTES-DE-EXECUTAR` pela senha gerada e rode o arquivo inteiro no SQL Editor.
+6. Confirme com esta query (deve retornar 1 linha): `SELECT rolname FROM pg_catalog.pg_roles WHERE rolname = 'dashboard_app';`
+7. Monte a **DATABASE_URL** de runtime com o role restrito (não use o `postgres` aqui):
+   `postgresql://dashboard_app:<senha-que-você-gerou>@db.<ref-do-projeto>.supabase.co:5432/postgres`
+   O host está em **Settings → Database → Connection string**. Guarde essa string no seu gerenciador de senhas — ela vai na Vercel no Passo 5.
+
+### Passo 3 — Pluggy (conectar seus bancos)
+
+1. Em https://meu.pluggy.ai, conecte seus bancos e cartões. O plano gratuito **Meu Pluggy** permite até **5 conexões**, só de contas no seu nome.
+2. Em https://dashboard.pluggy.ai (mesmo e-mail), vá em **Customização** e ative o conector **MeuPluggy**.
+3. Crie uma **aplicação** e copie o `CLIENT_ID` e o `CLIENT_SECRET`. O secret aparece **uma única vez** — guarde com segurança.
+4. Gere o segredo do webhook com `openssl rand -hex 32` e guarde como `PLUGGY_WEBHOOK_SECRET` — ele vai na Vercel e no painel da Pluggy (Passo 6).
+
+### Passo 4 — Senhas do app
+
+1. Escolha uma **passphrase de login** (6 ou mais palavras, ex.: `casa-verde-café-manhã-...`) e gere o hash:
+   `printf 'sua-passphrase' | shasum -a 256` → esse valor é o `APP_PASSWORD_HASH`.
+2. Gere o segredo da sessão com `openssl rand -hex 32` → `SESSION_SECRET`. Ele é **obrigatório**: sem ele o app nem inicia a sessão.
+
+### Passo 5 — Deploy na Vercel
+
+1. Na Vercel: **Add New → Project → importe o seu fork** do repositório.
+2. Em **Environment Variables**, defina (marque **Production, Preview e Development**):
+   - `DATABASE_URL` — a string montada no Passo 2 (role `dashboard_app`)
+   - `APP_PASSWORD_HASH` — o hash do Passo 4
+   - `SESSION_SECRET` — o segredo do Passo 4
+   - `PLUGGY_CLIENT_ID` e `PLUGGY_CLIENT_SECRET` — do Passo 3
+   - `PLUGGY_WEBHOOK_SECRET` — do Passo 3
+   - `FINANCE_PROVIDER=db`
+3. Clique em **Deploy**. O domínio `https://<seu-projeto>.vercel.app` já serve o app — faça login com a sua passphrase.
+4. Recomendado: ative a **Proteção de Deploy** da Vercel (Settings → Deployment Protection) e o **2FA** no GitHub, Supabase, Vercel e Pluggy.
+
+### Passo 6 — Webhook da Pluggy (para os dados atualizarem sozinhos)
+
+1. No painel da Pluggy (aplicação → **Webhooks**), cadastre `https://<seu-domínio>/api/pluggy/webhook` com o mesmo `PLUGGY_WEBHOOK_SECRET` do Passo 3.
+2. No app, abra a área da Pluggy e conecte pelo widget escolhendo **MeuPluggy** (não o banco direto, não o Sandbox) e autorize. Pronto: contas e transações passam a sincronizar e o dashboard lê do banco.
+
+### Passo 7 — Conferir se deu tudo certo
+
+- O login funciona com a sua passphrase.
+- Depois do primeiro sync, o dashboard mostra suas contas, cartões e movimentações.
+- Sem dados ainda, o app mostra estados vazios honestos ("Nenhum dado ainda") — é normal, não é erro.
+
+### Atalho: peça para a sua IA fazer tudo
+
+Copie o bloco abaixo e cole na sua IA (Muse, ChatGPT ou outra). Ela faz os passos por você — só vai pedir o que você precisa digitar nos painéis:
+
+```
+Quero usar o app de finanças do repositório https://github.com/skyomen/dashboard-financeiro com os MEUS dados, na MINHA própria conta (cada pessoa tem sua instância isolada — nada de multiusuário).
+Faça por mim, passo a passo, pedindo só o que eu preciso digitar:
+1. Fork/clone do repositório para a minha conta do GitHub.
+2. Criar meu projeto no Supabase (região São Paulo), rodar supabase/schema.sql e depois supabase/least-privilege-role.sql com uma senha forte gerada para o role dashboard_app, e montar minha DATABASE_URL com esse role.
+3. Me guiar na Pluggy (Meu Pluggy): conectar meus bancos em meu.pluggy.ai, criar a aplicação em dashboard.pluggy.ai e pegar CLIENT_ID, CLIENT_SECRET e o segredo do webhook.
+4. Gerar APP_PASSWORD_HASH (da minha passphrase de 6+ palavras) e SESSION_SECRET.
+5. Importar o repositório na Vercel, configurar as variáveis de ambiente (DATABASE_URL, APP_PASSWORD_HASH, SESSION_SECRET, PLUGGY_CLIENT_ID, PLUGGY_CLIENT_SECRET, PLUGGY_WEBHOOK_SECRET, FINANCE_PROVIDER=db) e fazer o deploy.
+6. Cadastrar o webhook https://<meu-domínio>/api/pluggy/webhook no painel da Pluggy.
+7. Conferir o login e o primeiro sync.
+Regras: nunca coloque senhas ou segredos no código nem no git; .env.local fica só local; a senha do banco do Supabase e os segredos da Pluggy eu digito nos painéis.
+```
+
+---
+
 ## Como rodar localmente
 
 ```bash

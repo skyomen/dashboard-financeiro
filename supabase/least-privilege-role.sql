@@ -34,19 +34,21 @@
 -- =====================================================================
 
 -- 1) Cria o role (idempotente: roda de novo sem erro se já existir).
+--    Todos os atributos vão no CREATE ROLE: a sessão do SQL Editor do
+--    Supabase não consegue rodar ALTER ROLE neste projeto (erro 42501,
+--    "permission denied to alter role" em 2026-12-09), então nada de
+--    ALTER depois.
 DO $$
 BEGIN
   IF NOT EXISTS (SELECT FROM pg_catalog.pg_roles WHERE rolname = 'dashboard_app') THEN
-    CREATE ROLE dashboard_app LOGIN PASSWORD 'TROQUE-ESTA-SENHA-ANTES-DE-EXECUTAR';
+    CREATE ROLE dashboard_app LOGIN PASSWORD 'TROQUE-ESTA-SENHA-ANTES-DE-EXECUTAR' NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT CONNECTION LIMIT 10;
   END IF;
 END
 $$;
 
 -- O role pode logar, mas não é superusuário nem cria bancos/roles,
--- e não herda privilégios de outros roles.
-ALTER ROLE dashboard_app LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT;
--- Conexões simultâneas limitadas (o app usa pool; 10 é folga para 1 instância).
-ALTER ROLE dashboard_app CONNECTION LIMIT 10;
+-- não herda privilégios de outros roles, e tem no máximo 10 conexões
+-- simultâneas (o app usa pool; 10 é folga para 1 instância).
 
 -- 2) Acesso ao schema public (só para enxergar as tabelas; sem CREATE).
 GRANT USAGE ON SCHEMA public TO dashboard_app;
