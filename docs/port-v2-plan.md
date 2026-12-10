@@ -1042,7 +1042,12 @@ Decisões do usuário (2026-12-10, todas respondidas) executadas em ordem, um it
    painel do Supabase (DB_SETTLE); até lá, a rota devolve 500 em
    produção e o onboarding não aparece (ver § "ITEM 2" ao fim da
    Fase 8).
-3. **RevPoints** — remover todas as referências (não construir).
+3. **RevPoints** — FEITO em 2026-12-10 (commit
+   ed55bbb2e406336ce6c9b286605d9036281c0aa1, deploy
+   dpl_GxuLCB78Pesu3KhfqmzQmWrm3nEq READY). Não havia nenhuma referência em
+   código (src/), README ou plano de dados — só 3 menções no plano
+   (§1.2, "Pontas soltas" e "Perguntas"), todas reescritas para registrar o
+   descarte por decisão do usuário; nada foi construído.
 4. **Contas em dólar** — remover exibição e tratamento de USD; "Saldo em contas" só BRL.
 5. **NÃO apagar** o artefato de prévia `dashboard-financeiro-segunda-view` (referência da entrega).
 6. **Patrimônio sem dobrar** — contas INVESTMENT do Pluggy entram SOMENTE em investimentos, nunca no "Saldo em contas".
