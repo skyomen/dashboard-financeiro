@@ -1136,9 +1136,11 @@ Decisões do usuário (2026-12-10, todas respondidas) executadas em ordem, um it
    aguarda o login no celular. Typecheck 0 erros, build OK, ao vivo: GET
    / 307→/login, /api/dashboard 401, /login 200.
 10. **Banco (.com)** — FEITO em 2026-12-10 (redeploy dpl_B9cY7SRBVeTKdxMnHk7G6FD2Hjhn READY, promovido a produção via assign_alias dos dois domínios). Host do pooler trocado de `.co` para `.com` (`aws-0-sa-east-1.pooler.supabase.com:5432`) na variável `DATABASE_URL` do Vercel (todos os targets) + `.env.local`; redeploy do commit 5a9c2cab; verificação ao vivo 307/401/200; sem erros de runtime na última hora; host `.com` resolve e aceita TCP 5432. Ressalva: nenhuma rota pré-login toca o banco (o login é só comparação de hash), então a prova definitiva de ponta a ponta aguarda o login dele no celular. Nada pago foi comprado.
-11. **Pluggy** — PARCIALMENTE FEITO em 2026-12-10 (só doc; sem commit de
-   código — nada no app precisou mudar). **O registro do webhook NÃO foi
-   concluído: depende do usuário no painel da Pluggy** (ver abaixo).
+11. **Pluggy** — PARCIALMENTE FEITO em 2026-12-10 (commit
+   dbfe161881a142ba8826aaff0e1f59e7b1267fbe, deploy
+   dpl_Ge3L5NVCpzitUfRYoYw5xfhqeGJt READY; só doc — nada no app precisou
+   mudar). **O registro do webhook NÃO foi concluído: depende do usuário
+   no painel da Pluggy** (ver abaixo).
    Endpoint e connect-token verificados ao vivo; fluxo no celular preparado.
    - **Endpoint verificado ao vivo** (`POST /api/pluggy/webhook`,
      produção): sem assinatura → `401 {"error":"Assinatura do webhook
