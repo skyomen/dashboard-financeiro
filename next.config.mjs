@@ -41,8 +41,13 @@ const nextConfig = {
           { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
           {
             key: 'Permissions-Policy',
+            // Geolocalização liberada para o próprio app: o mini-mapa de
+            // ATMs da tela de Cartões (Fase 3) pede a posição do usuário
+            // ao abrir a tela — sem isto o navegador bloqueia o pedido e
+            // o mapa cai sempre em "localização negada". Todo o resto
+            // continua bloqueado.
             value:
-              'camera=(), microphone=(), geolocation=(), payment=(), usb=()',
+              'camera=(), microphone=(), geolocation=(self), payment=(), usb=()',
           },
         ],
       },

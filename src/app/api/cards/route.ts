@@ -10,6 +10,21 @@ import type { Card } from '@/lib/types';
  */
 export const dynamic = 'force-dynamic';
 
+/**
+ * GET /api/cards — lista os cartões do usuário (ordem do repositório).
+ * A tela de Cartões v2 lê daqui; faturas/consumo do mês vêm de
+ * GET /api/dashboard (summary.cards).
+ */
+export async function GET() {
+  try {
+    const cards = await getFinanceProvider().getCards();
+    return NextResponse.json({ cards });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Erro ao listar cartões.';
+    return NextResponse.json({ error: message }, { status: 500 });
+  }
+}
+
 export async function POST(req: NextRequest) {
   try {
     const body = (await req.json()) as {

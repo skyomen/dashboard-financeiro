@@ -1,0 +1,262 @@
+/* ── Cartões v2 (Fase 3) ──────────────────────────────────────────────
+ * Regras extraídas da prévia (dashboard-financeiro-segunda-view,
+ * #ov-cards + sheet-card + sheet-addcard + sheet-manualcard +
+ * sheet-pluggy + .mini-atm): overlay com fundo verde-escuro sólido,
+ * mini-mapa de ATMs, cartão grande no detalhe, botão de sync.
+ * O que já existe não foi duplicado: .ccard/.mini-card/.bar/
+ * .screen-title/.kicker/.card/.open-pill/.pill-btn/.close-btn estão em
+ * home.css; .sheet/.scrim/.field/.frow/.cta em moves.css; o zoom do
+ * overlay (.overlay/.ov-bg/.ov-panel/.in/.closing) em tokens.css. ── */
+
+/* ── Overlay de Cartões (fundo sólido verde-escuro da prévia) ── */
+.v2 .overlay.ov-cards .ov-panel {
+  background: linear-gradient(180deg, #042c24, #031d17 48%, #081010);
+  -webkit-backdrop-filter: blur(26px) saturate(150%);
+  backdrop-filter: blur(26px) saturate(150%);
+}
+
+/* ── Integração Pluggy "N de 5" ── */
+.v2 .pluggy-tile {
+  width: 66px;
+  height: 48px;
+  border-radius: 15px;
+  background: #fff;
+  display: grid;
+  place-items: center;
+  flex: none;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.06);
+  color: #0c2b23;
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: -0.01em;
+}
+.v2 .pluggy-bars {
+  display: flex;
+  gap: 7px;
+  margin-top: 12px;
+}
+.v2 .pluggy-bars i {
+  flex: 1;
+  height: 9px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.18);
+}
+.v2 .pluggy-bars i.used {
+  background: var(--green);
+}
+
+/* ── Mini-mapa de ATMs (só na tela de Cartões) ── */
+.v2 .mini-atm {
+  position: relative;
+  height: 188px;
+  border-radius: 26px;
+  overflow: hidden;
+  border: 1px solid var(--stroke);
+  background: #12181f;
+  margin-top: 14px;
+}
+.v2 .atm-mini-map {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+}
+.v2 .atm-mini-map .leaflet-container {
+  background: #12181f;
+  font-family: inherit;
+}
+.v2 .atm-mini-map .leaflet-control-attribution {
+  background: rgba(7, 10, 14, 0.55);
+  color: rgba(255, 255, 255, 0.55);
+  font-size: 9px;
+  padding: 1px 5px;
+  border-radius: 6px 0 0 0;
+}
+.v2 .atm-mini-map .leaflet-control-attribution a {
+  color: rgba(255, 255, 255, 0.7);
+}
+.v2 .atm-mini-strip {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 4;
+  height: 76px;
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 20px 15px;
+  pointer-events: none;
+  color: #fff;
+  background: linear-gradient(180deg, rgba(7, 10, 14, 0) 0%, rgba(7, 10, 14, 0.52) 46%, rgba(6, 9, 12, 0.9) 100%);
+  -webkit-backdrop-filter: blur(7px);
+  backdrop-filter: blur(7px);
+  -webkit-mask-image: linear-gradient(180deg, transparent 0%, #000 52%);
+  mask-image: linear-gradient(180deg, transparent 0%, #000 52%);
+}
+.v2 .atm-mini-strip .t {
+  font-size: 14.5px;
+  font-weight: 700;
+}
+.v2 .atm-mini-strip .arr {
+  font-size: 22px;
+  line-height: 1;
+  opacity: 0.85;
+}
+.v2 .atm-mini-msg {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  text-align: center;
+  padding: 18px 26px;
+  background: rgba(8, 24, 30, 0.45);
+  color: var(--ink-72);
+  font-size: 13.5px;
+  font-weight: 500;
+  line-height: 1.45;
+}
+.v2 .atm-mini-msg:empty {
+  display: none;
+}
+.v2 .mini-atm.has-map .atm-mini-msg {
+  background: rgba(8, 24, 30, 0.3);
+  text-shadow: 0 1px 8px rgba(0, 0, 0, 0.5);
+}
+.v2 .atm-mini-msg button {
+  color: #fff;
+  font-weight: 700;
+  font-size: 13.5px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  min-height: 32px;
+  padding: 0 6px;
+  background: none;
+  border: none;
+  cursor: pointer;
+}
+.v2 .atm-spin {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.25);
+  border-top-color: #fff;
+  animation: atmspin 0.8s linear infinite;
+}
+@keyframes atmspin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+/* Pino preto com ícone branco de ATM (divIcon do Leaflet). */
+.v2 .atm-cc-wrap {
+  background: none;
+  border: none;
+}
+.v2 .atm-cc {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: #0b0b0d;
+  color: #fff;
+  box-shadow:
+    0 4px 12px rgba(0, 0, 0, 0.45),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.14);
+}
+.v2 .atm-cc svg {
+  width: 21px;
+  height: 21px;
+}
+
+/* ── Cartão grande (detalhe do cartão) ── */
+.v2 .big-card {
+  position: relative;
+  border-radius: 20px;
+  padding: 20px;
+  aspect-ratio: 1.586;
+  overflow: hidden;
+  margin: 2px 0 16px;
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.25),
+    0 16px 34px rgba(0, 0, 0, 0.35);
+  display: flex;
+  flex-direction: column;
+  color: #fff;
+}
+.v2 .big-card::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(115deg, rgba(255, 255, 255, 0.22) 0%, rgba(255, 255, 255, 0) 46%);
+  pointer-events: none;
+}
+.v2 .bc-chip {
+  width: 44px;
+  height: 32px;
+  border-radius: 7px;
+  background: linear-gradient(135deg, #f6d67c, #c9a227);
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.18);
+  margin-top: auto;
+  position: relative;
+  z-index: 1;
+}
+.v2 .bc-num {
+  font-size: 19px;
+  letter-spacing: 0.13em;
+  font-weight: 600;
+  margin-top: 13px;
+  position: relative;
+  z-index: 1;
+}
+
+/* ── Linhas chave/valor do detalhe ── */
+.v2 .kv {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 14px;
+  padding: 11px 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+  font-size: 15px;
+}
+.v2 .kv span {
+  color: var(--ink-55);
+}
+.v2 .kv strong {
+  font-weight: 700;
+  text-align: right;
+}
+
+/* ── Sincronização por cartão ── */
+.v2 .sync-ic {
+  display: inline-flex;
+  flex: none;
+}
+.v2 .sync-ic svg {
+  display: block;
+}
+.v2 .sync-btn.syncing .sync-ic svg {
+  animation: syncspin 0.8s linear infinite;
+}
+.v2 .sync-btn.done {
+  color: var(--green-soft);
+}
+@keyframes syncspin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.v2 .sync-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--green);
+  flex: none;
+}

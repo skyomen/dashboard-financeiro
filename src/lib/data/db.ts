@@ -535,6 +535,7 @@ export class DbFinanceProvider implements FinanceProvider {
       balance: a.balance,
       currencyCode: a.currencyCode,
       itemId: a.itemId,
+      pluggyId: a.pluggyId,
     }));
   }
 

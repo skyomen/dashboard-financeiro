@@ -197,6 +197,22 @@ export async function deletePhysicalAsset(id: string): Promise<void> {
 
 // ── Cartões (G5) ─────────────────────────────────────────────────────────
 
+export async function fetchCards(): Promise<Card[]> {
+  const { cards } = await apiFetch<{ cards: Card[] }>('/api/cards');
+  return cards;
+}
+
+export async function updateCard(
+  id: string,
+  patch: { closeDay?: number; dueDay?: number },
+): Promise<Card> {
+  const { card } = await apiFetch<{ card: Card }>(
+    `/api/cards/${encodeURIComponent(id)}`,
+    { method: 'PATCH', body: JSON.stringify(patch) },
+  );
+  return card;
+}
+
 export async function createCard(input: {
   name: string;
   last4: string;
@@ -211,4 +227,37 @@ export async function createCard(input: {
     body: JSON.stringify(input),
   });
   return card;
+}
+
+// ── Pluggy (Fase 3: integração "N de 5" + sync por cartão) ─────────────
+
+/** Item Pluggy como devolve GET /api/pluggy/items (lastSyncAt em ISO). */
+export interface PluggyItem {
+  id: string;
+  itemId: string;
+  connectorName?: string;
+  status: string;
+  lastSyncAt?: string | null;
+}
+
+export async function fetchPluggyItems(): Promise<PluggyItem[]> {
+  const { items } = await apiFetch<{ items: PluggyItem[] }>('/api/pluggy/items');
+  return items;
+}
+
+/** Resultado do sync de um item (o que POST /api/pluggy/sync devolve). */
+export interface PluggySyncResult {
+  ok: boolean;
+  accountsUpserted?: number;
+  transactionsUpserted?: number;
+  cardsUpserted?: number;
+  lastSyncAt?: string;
+  error?: string;
+}
+
+export async function syncPluggyItem(itemId: string): Promise<PluggySyncResult> {
+  return apiFetch<PluggySyncResult>('/api/pluggy/sync', {
+    method: 'POST',
+    body: JSON.stringify({ itemId }),
+  });
 }

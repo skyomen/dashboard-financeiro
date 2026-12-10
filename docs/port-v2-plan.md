@@ -392,6 +392,45 @@ filtros combinam; busca acha por nome, cartão e valor.
 
 ### Fase 3 — Cartões + Pluggy + mapa de ATMs
 
+**FEITA em 2026-12-10 (commit a incluir no push Fase 3).** Tela nova em
+`src/components/v2/CardsV2.tsx` (CSS em `cards.css`: overlay verde-escuro,
+mini-mapa, cartão grande, sync) + `src/components/v2/AtmMap.tsx`
+(Leaflet 1.9.4 via npm, `next/dynamic` com `ssr: false` — o chunk só baixa
+quando a tela abre), ligada no shell (o ícone de Cartões do topo e a seção
+Cartões da Home deixam de abrir a `CardsPage` v1; tocar num cartão da Home
+abre o overlay já no detalhe dele). Integração Pluggy "N de 5"
+(`GET /api/pluggy/items`, só ativas; barras verdes para as usadas, vazias
+para o resto, sem listar conexões — o "3 de 5" da prévia era mock e some).
+Skins, limite/consumido do mês (`summary.cards`), fechar/vencer editável
+no detalhe (`PATCH /api/cards/[id]`), sync por cartão
+(`POST /api/pluggy/sync` com o itemId da conta de origem — o cartão do sync
+tem id = pluggyId da conta; `pluggyId` passou a vir em `AccountSummary`) com
+animação e `lastSyncAt` atualizado, add manual (`POST /api/cards`, com
+escolha da cor) e add via OpenFinance (reutiliza o `PluggyConnectLauncher`
++ `POST /api/pluggy/items`). `GET /api/cards` criado (a lista da tela; a
+rota já tinha só o POST). Mini-mapa embutido na própria página (tiles
+escuros ArcGIS, direto — o CSP já permitia; CARTO ficou fora porque não
+está no CSP; Overpass em 3 espelhos em paralelo, primeira válida vale, raio
+5 km → 10 km; pinos pretos com ícone branco de ATM, ponto verde da posição,
+faixa inferior com gradiente + blur; sem página separada, lista ou filtros).
+`Permissions-Policy` mudou `geolocation=()` para `geolocation=(self)` —
+sem isto o navegador bloqueia o pedido de localização e o mapa cai sempre
+em "negada"; todo o resto continua bloqueado. Sem cartões, estado vazio
+honesto. Verificado localmente: typecheck 0 erros, build OK, servidor de
+produção local em modo mock (4 cartões + faturas; criar manual 201, PATCH
+ciclo 200, validações 400; sync sem itens `{ok:true, results:[]}`;
+items vazios → "0 de 5"; chunk do Leaflet servido 200; tile ArcGIS 200;
+Overpass: `overpass-api.de` devolve banimento permanente para este VM,
+`overpass.private.coffee` devolve página de erro — o espelho
+`overpass.kumi.systems` responde JSON válido, então o desenho de
+"primeira resposta válida" segura o mapa) e em modo db (o erro conhecido do
+pooler `.co`; APIs 500/501 honestas, Home 200 com banner de erro +
+estados vazios; `geolocation=(self)` no header). Falta verificar no
+celular do usuário: visual do overlay/sheets, sync animando e atualizando
+o horário, conexão via Pluggy criando o item, e o mapa carregando com a
+localização real do aparelho (geolocalização no navegador do celular não
+foi testável daqui).
+
 Tela de Cartões (overlay + aba): skins, limite/consumido, fechar/vencer
 (`PATCH /api/cards/[id]`), sync por cartão (`POST /api/pluggy/sync`),
 add manual (`POST /api/cards`), add via OpenFinance (reutilizar

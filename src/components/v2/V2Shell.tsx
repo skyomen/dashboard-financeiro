@@ -15,10 +15,12 @@
  *   - Análise: gráfico v1 de projeção (ProjectionChart) embutido — a
  *     Fase 5 a reconstrói em v2; por enquanto funciona como está.
  *
- * Atalhos que ainda não têm tela v2 (Parcelas, Fluxo de Caixa, Cartões,
- * Contas fixas) abrem a página v1 correspondente em tela cheia, com um
- * botão "Voltar à Home" — ponte até as fases que as constroem. Adicionar
- * e Mais são só toast com a fase de chegada (não há página v1 para eles).
+ * Atalhos que ainda não têm tela v2 (Parcelas, Fluxo de Caixa, Contas
+ * fixas) abrem a página v1 correspondente em tela cheia, com um botão
+ * "Voltar à Home" — ponte até as fases que as constroem. Cartões já é v2
+ * (CardsV2, Fase 3): overlay sobre a Home, com sync por cartão, add
+ * manual, OpenFinance e mini-mapa de ATMs. Adicionar e Mais são só toast
+ * com a fase de chegada (não há página v1 para eles).
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { currentMonthKey } from '@/lib/month';
@@ -33,6 +35,7 @@ import {
 } from '@/lib/v2/api';
 import Dashboard, { type Page } from '@/components/Dashboard';
 import ProjectionChart from '@/components/ProjectionChart';
+import CardsV2 from './CardsV2';
 import HomeV2, { type V1PageId } from './HomeV2';
 import MovesV2 from './MovesV2';
 import { SETTLE_LOGO_G1 } from './logo';
@@ -61,6 +64,15 @@ export default function V2Shell() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [v1Page, setV1Page] = useState<Page | null>(null);
   const [ptrPulling, setPtrPulling] = useState(false);
+
+  /* ── Cartões v2 (Fase 3): overlay sobre a Home. `cardsOpenId` abre o
+     detalhe de um cartão específico (toque num cartão da Home). ── */
+  const [cardsOpen, setCardsOpen] = useState(false);
+  const [cardsOpenId, setCardsOpenId] = useState<string | null>(null);
+  const openCards = useCallback((cardId?: string) => {
+    setCardsOpenId(cardId ?? null);
+    setCardsOpen(true);
+  }, []);
 
   /* ── Splash (decisão do usuário, 2026-12-10): logo Settle G1 sobre o
      fundo do app; aparece rápido e some sozinho na abertura. Só na
@@ -238,7 +250,7 @@ export default function V2Shell() {
           <button
             type="button"
             className="icon-btn"
-            onClick={() => openV1Page('cartoes')}
+            onClick={() => openCards()}
             aria-label="Cartões"
           >
             <IconCardsTop />
@@ -261,6 +273,7 @@ export default function V2Shell() {
             onToast={showToast}
             onSwitchTab={switchTab}
             onOpenV1Page={openV1Page}
+            onOpenCards={openCards}
             onBgChange={handleBgChange}
             onPtrPulling={setPtrPulling}
           />
@@ -291,6 +304,19 @@ export default function V2Shell() {
 
         {/* Véu de transição */}
         <div className={`veil${veilOn ? ' on' : ''}`} />
+
+        {/* Cartões v2 (Fase 3) — overlay sobre a Home */}
+        <CardsV2
+          open={cardsOpen}
+          onClose={() => setCardsOpen(false)}
+          initialCardId={cardsOpenId}
+          onInitialCardConsumed={() => setCardsOpenId(null)}
+          month={month}
+          data={data}
+          accounts={accounts}
+          onRefresh={refresh}
+          onToast={showToast}
+        />
 
         {/* Bottom nav */}
         <nav className="tabbar" id="tabbar">

@@ -71,6 +71,9 @@ export interface AccountSummary {
   balance: number;
   currencyCode: string;
   itemId?: string;
+  /** Id da conta na Pluggy (chave que liga a conta ao cartão gerado pelo
+   * sync: o cartão de crédito tem id = pluggyId da conta de origem). */
+  pluggyId?: string;
 }
 
 /** Meta de gasto mensal por categoria (tabela category_goals). */

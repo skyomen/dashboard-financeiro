@@ -35,7 +35,7 @@ import {
   IconParcels,
 } from './icons';
 
-export type V1PageId = 'parcelas' | 'projecao' | 'cartoes' | 'contas';
+export type V1PageId = 'parcelas' | 'projecao' | 'contas';
 
 export interface HomeV2Props {
   month: string;
@@ -51,6 +51,8 @@ export interface HomeV2Props {
   onToast: (msg: string) => void;
   onSwitchTab: (tab: 'moves' | 'analysis') => void;
   onOpenV1Page: (page: V1PageId) => void;
+  /** Abre a tela de Cartões v2 (Fase 3); com id, abre o detalhe do cartão. */
+  onOpenCards: (cardId?: string) => void;
   onBgChange: (cls: string) => void;
   onPtrPulling: (pulling: boolean) => void;
 }
@@ -76,7 +78,8 @@ function initials(desc: string): string {
   return (words[0]?.[0] ?? '?').toUpperCase() + (words[1]?.[0] ?? '').toUpperCase();
 }
 
-function cardSkin(gradient: Card['gradient']): string {
+/** Skin do mini-cartão por gradiente (reutilizada pela tela de Cartões). */
+export function cardSkin(gradient: Card['gradient']): string {
   switch (gradient) {
     case 'nubank':
       return 'mc-nu';
@@ -135,6 +138,7 @@ export default function HomeV2(props: HomeV2Props) {
     onToast,
     onSwitchTab,
     onOpenV1Page,
+    onOpenCards,
     onBgChange,
     onPtrPulling,
   } = props;
@@ -679,7 +683,7 @@ export default function HomeV2(props: HomeV2Props) {
             <div>
               <div className="sec-head">
                 <h3>Cartões</h3>
-                <button type="button" onClick={() => onOpenV1Page('cartoes')}>
+                <button type="button" onClick={() => onOpenCards()}>
                   Ver tudo
                 </button>
               </div>
@@ -688,7 +692,7 @@ export default function HomeV2(props: HomeV2Props) {
                   <div className="card">
                     <p style={{ fontSize: '14.5px', color: 'var(--ink-55)', lineHeight: 1.5 }}>
                       Nenhum cartão cadastrado ainda. Os cartões aparecem aqui quando você conectar via
-                      Pluggy ou cadastrar manualmente — o cadastro manual chega na Fase 3.
+                      Pluggy ou cadastrar manualmente — toque em “Ver tudo” para adicionar.
                     </p>
                   </div>
                 ) : (
@@ -703,7 +707,7 @@ export default function HomeV2(props: HomeV2Props) {
                         type="button"
                         className="ccard"
                         key={card.id}
-                        onClick={() => onOpenV1Page('cartoes')}
+                        onClick={() => onOpenCards(card.id)}
                       >
                         <span className={`mini-card ${cardSkin(card.gradient)}`}>
                           <span
