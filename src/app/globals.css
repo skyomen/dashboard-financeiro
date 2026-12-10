@@ -51,6 +51,12 @@
 
 html {
   scroll-behavior: smooth;
+  /* Tarefa 5 (rolagem, 2026-12-10): o documento nunca rola (só o
+     `.scroll` interno de cada tela) — sem isto o iOS Safari aplica
+     rubber-band na página inteira quando o gesto começa fora de um
+     scroller (ex.: na topbar/tabbar). Segunda camada, junto com o
+     `touch-action: none` do cromo fixo em tokens.css. Não remover. */
+  overscroll-behavior: none;
 }
 
 body {
@@ -67,6 +73,9 @@ body {
      ferramentas aberta, e o documento ficava rolável por essa diferença
      — o gesto arrastava o aparelho inteiro e levava topbar/tabbar junto. */
   min-height: 100dvh;
+  /* Tarefa 5 (rolagem, 2026-12-10): ver o comentário em `html` — o
+     documento não encadeia rolagem nem rubber-band. */
+  overscroll-behavior: none;
   transition: background-color 0.35s ease, color 0.35s ease;
   -webkit-tap-highlight-color: transparent;
 }

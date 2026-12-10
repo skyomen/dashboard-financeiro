@@ -225,6 +225,14 @@
   border: 0;
   box-shadow: none;
   isolation: isolate;
+  /* Tarefa 5 (rolagem, 2026-12-10): a topbar é cromo fixo — um arraste
+     a partir dela NUNCA pode virar rolagem. Sem `touch-action` o gesto
+     caía no scroller raiz (o documento) e o iOS Safari movia a página
+     inteira com rubber-band, levando topbar e tabbar junto. `none`
+     bloqueia só o gesto do navegador; o toque (tap) continua abrindo
+     Perfil/Busca/Análise/Cartões. Vale para as topbars dos overlays
+     (Cartões, Perfil, Busca), que usam esta mesma classe. Não remover. */
+  touch-action: none;
 }
 .v2 .topbar::before {
   content: '';
@@ -293,6 +301,12 @@
   bottom: calc(12px + max(env(safe-area-inset-bottom, 0px), var(--bottom-padding, 0px)));
   z-index: 26;
   display: flex;
+  /* Tarefa 5 (rolagem, 2026-12-10): a pílula é cromo fixo — segurar
+     nela e arrastar NÃO pode rolar a página nem o conteúdo. Sem isto o
+     gesto caía no scroller raiz e o iOS Safari movia a página inteira
+     com rubber-band. `none` bloqueia só o gesto do navegador; o toque
+     nos 3 botões continua trocando de aba. Não remover. */
+  touch-action: none;
   background: rgba(18, 24, 30, 0.38);
   border: 1px solid rgba(255, 255, 255, 0.16);
   border-radius: 999px;
