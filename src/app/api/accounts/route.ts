@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { getFinanceProvider } from '@/lib/data';
+import { friendlyErrorMessage, logApiError } from '@/lib/friendly-error';
 
 /**
  * GET /api/accounts — saldos persistidos das contas (banco), em BRL.
@@ -21,7 +22,10 @@ export async function GET() {
     const brlOnly = accounts.filter((a) => (a.currencyCode || 'BRL') === 'BRL');
     return NextResponse.json({ accounts: brlOnly });
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Erro ao carregar contas.';
-    return NextResponse.json({ error: message }, { status: 500 });
+    logApiError('[api/accounts] GET falhou:', err);
+    return NextResponse.json(
+      { error: friendlyErrorMessage(err, 'Erro ao carregar contas.') },
+      { status: 500 },
+    );
   }
 }

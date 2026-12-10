@@ -26,7 +26,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { formatBRL } from '@/lib/month';
 import type { CategoryGoal } from '@/lib/types';
 import type { DashboardResponse } from '@/lib/v2/api';
-import { setCategoryGoal, updateCategoryGoal } from '@/lib/v2/api';
+import { setCategoryGoal, updateCategoryGoal, friendlyError } from '@/lib/v2/api';
 import { goalForCategory, monthLabelLong } from '@/lib/v2/analysis';
 import { parseBRLInput } from './FixedBillSheet';
 import {
@@ -172,7 +172,7 @@ export default function CategoriesV2(props: CategoriesV2Props) {
       setGoalSheet(null);
       onToast(`Meta de ${goalSheet.name} atualizada`);
     } catch (err) {
-      onToast(err instanceof Error ? err.message : 'Não foi possível salvar a meta.');
+      onToast(friendlyError(err, 'Não foi possível salvar a meta.'));
     } finally {
       setSavingGoal(false);
     }

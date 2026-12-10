@@ -19,7 +19,7 @@
 import { useEffect, useState } from 'react';
 import type { Card, FixedBill, PaymentMethod } from '@/lib/types';
 import { PAYMENT_METHOD_LABELS } from '@/lib/types';
-import { createFixedBill, deleteFixedBill, updateFixedBill } from '@/lib/v2/api';
+import { createFixedBill, deleteFixedBill, updateFixedBill, friendlyError } from '@/lib/v2/api';
 
 /** "1.234,56" / "150.50" / "150,50" → número (ou NaN). Regra da prévia. */
 export function parseBRLInput(raw: string): number {
@@ -113,7 +113,7 @@ export default function FixedBillSheet({ state, cards, onClose, onSaved, onToast
       onClose();
       onToast(bill ? 'Conta atualizada' : 'Conta adicionada');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Falha ao salvar conta.');
+      setError(friendlyError(err, 'Falha ao salvar conta.'));
     } finally {
       setSaving(false);
     }
@@ -129,7 +129,7 @@ export default function FixedBillSheet({ state, cards, onClose, onSaved, onToast
       onClose();
       onToast('Conta excluída');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Falha ao excluir conta.');
+      setError(friendlyError(err, 'Falha ao excluir conta.'));
     } finally {
       setSaving(false);
     }

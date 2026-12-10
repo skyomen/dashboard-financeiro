@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { getApiKey } from '@/lib/pluggy/client';
+import { friendlyErrorMessage, logApiError } from '@/lib/friendly-error';
 
 /**
  * POST /api/pluggy/auth
@@ -12,7 +13,10 @@ export async function POST() {
     await getApiKey();
     return NextResponse.json({ ok: true });
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Falha ao autenticar na Pluggy.';
-    return NextResponse.json({ error: message }, { status: 500 });
+    logApiError('[api/pluggy/auth] POST falhou:', err);
+    return NextResponse.json(
+      { error: friendlyErrorMessage(err, 'Falha ao autenticar na Pluggy.') },
+      { status: 500 },
+    );
   }
 }

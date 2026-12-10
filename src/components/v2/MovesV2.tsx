@@ -25,7 +25,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { formatBRL, monthLabel, monthShort, toMonthKey } from '@/lib/month';
 import type { AccountSummary, Card, RecurrenceSuggestion, Transaction } from '@/lib/types';
-import { flagTransaction, resolveSuggestion, updateTransaction } from '@/lib/v2/api';
+import { flagTransaction, resolveSuggestion, updateTransaction, friendlyError } from '@/lib/v2/api';
 import { IconCheck } from './icons';
 
 export interface MovesV2Props {
@@ -318,7 +318,7 @@ export default function MovesV2(props: MovesV2Props) {
       onToast('Lançamento salvo');
       await onRefresh();
     } catch (err) {
-      onToast(err instanceof Error ? err.message : 'Não consegui salvar a edição.');
+      onToast(friendlyError(err, 'Não consegui salvar a edição.'));
     } finally {
       setSaving(false);
     }
@@ -342,7 +342,7 @@ export default function MovesV2(props: MovesV2Props) {
       );
       await onRefresh();
     } catch (err) {
-      onToast(err instanceof Error ? err.message : 'Não consegui marcar o lançamento.');
+      onToast(friendlyError(err, 'Não consegui marcar o lançamento.'));
     } finally {
       setFlagging(false);
     }
@@ -363,7 +363,7 @@ export default function MovesV2(props: MovesV2Props) {
       );
       await onRefresh();
     } catch (err) {
-      onToast(err instanceof Error ? err.message : 'Não consegui resolver a sugestão.');
+      onToast(friendlyError(err, 'Não consegui resolver a sugestão.'));
     } finally {
       setResolvingId(null);
     }
@@ -464,9 +464,12 @@ export default function MovesV2(props: MovesV2Props) {
             <div className="card" role="alert" style={{ borderColor: 'rgba(255,107,94,.4)', marginBottom: 14 }}>
               <p style={{ fontSize: '15px', fontWeight: 700, lineHeight: 1.35 }}>Não consegui carregar seus dados</p>
               <p style={{ fontSize: '13.5px', color: 'var(--ink-55)', marginTop: 4, lineHeight: 1.5 }}>
-                O banco está inacessível no momento ({loadError}). Os números abaixo estão em zero até a conexão
-                voltar — nada foi inventado.
+                O banco de dados não respondeu agora. Os números abaixo estão em zero até a
+                conexão voltar — nada foi inventado.
               </p>
+              <button type="button" className="cta" style={{ marginTop: 12 }} onClick={() => void onRefresh()}>
+                Tentar de novo
+              </button>
             </div>
           )}
 

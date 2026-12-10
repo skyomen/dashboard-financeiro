@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getFinanceProvider } from '@/lib/data';
+import { friendlyErrorMessage, logApiError } from '@/lib/friendly-error';
 import type { PaymentMethod } from '@/lib/types';
 
 /**
@@ -18,7 +19,7 @@ type TxPatch = Parameters<
 
 export async function PATCH(req: NextRequest, { params }: { params: { id: string } }) {
   const id = decodeURIComponent(params.id);
-  if (!id) return NextResponse.json({ error: 'Informe o id da movimentação.' }, { status: 400 });
+  if (!id) return NextResponse.json({ error: 'Movimentação não identificada.' }, { status: 400 });
   try {
     const body = (await req.json()) as {
       description?: string;
@@ -49,7 +50,8 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
     const transaction = await getFinanceProvider().updateTransaction(id, patch);
     return NextResponse.json({ transaction });
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Erro ao editar movimentação.';
+    logApiError('[api/transactions] PATCH falhou:', err);
+    const message = friendlyErrorMessage(err, 'Erro ao editar movimentação.');
     const status = message.includes('não encontrada') ? 404 : 400;
     return NextResponse.json({ error: message }, { status });
   }

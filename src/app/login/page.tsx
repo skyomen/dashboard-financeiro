@@ -10,6 +10,7 @@ import { FormEvent, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Suspense } from 'react';
 import { SETTLE_LOGO_CREME_SVG } from '@/components/v2/logo';
+import { isFriendlyErrorMessage } from '@/lib/friendly-error';
 
 function LoginForm() {
   const router = useRouter();
@@ -30,7 +31,11 @@ function LoginForm() {
       });
       const data = (await res.json()) as { ok?: boolean; error?: string };
       if (!res.ok) {
-        setError(data.error || 'Não foi possível entrar.');
+        setError(
+          isFriendlyErrorMessage(data.error ?? '')
+            ? data.error!
+            : 'Não foi possível entrar.',
+        );
         return;
       }
       router.push(search.get('next') || '/');

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getFinanceProvider } from '@/lib/data';
+import { friendlyErrorMessage, logApiError } from '@/lib/friendly-error';
 
 /**
  * PATCH /api/cards/[id] — edita o ciclo do cartão: dia de fechamento
@@ -14,12 +15,13 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
     if (typeof body.closeDay === 'number') patch.closeDay = body.closeDay;
     if (typeof body.dueDay === 'number') patch.dueDay = body.dueDay;
     if (Object.keys(patch).length === 0) {
-      return NextResponse.json({ error: 'Nada para alterar (closeDay e/ou dueDay).' }, { status: 400 });
+      return NextResponse.json({ error: 'Nada para alterar.' }, { status: 400 });
     }
     const card = await getFinanceProvider().updateCard(params.id, patch);
     return NextResponse.json({ card });
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Erro ao editar cartão.';
+    logApiError('[api/cards] PATCH falhou:', err);
+    const message = friendlyErrorMessage(err, 'Erro ao editar cartão.');
     const status = message.includes('não encontrado') ? 404 : 400;
     return NextResponse.json({ error: message }, { status });
   }

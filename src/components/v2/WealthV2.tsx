@@ -24,7 +24,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { formatBRL } from '@/lib/month';
 import type { AccountSummary, PhysicalAsset } from '@/lib/types';
-import { createPhysicalAsset, deletePhysicalAsset } from '@/lib/v2/api';
+import { createPhysicalAsset, deletePhysicalAsset, friendlyError } from '@/lib/v2/api';
 import { computeWealth } from '@/lib/v2/analysis';
 import { parseBRLInput } from './FixedBillSheet';
 import { IconClose } from './icons';
@@ -148,7 +148,7 @@ export default function WealthV2(props: WealthV2Props) {
       setAssetValue('');
       onToast('Bem adicionado ao patrimônio');
     } catch (err) {
-      onToast(err instanceof Error ? err.message : 'Não foi possível cadastrar o bem.');
+      onToast(friendlyError(err, 'Não foi possível cadastrar o bem.'));
     } finally {
       setSavingAsset(false);
     }
@@ -166,7 +166,7 @@ export default function WealthV2(props: WealthV2Props) {
       setConfirmDeleteId(null);
       onToast(`Bem ${asset.name} removido`);
     } catch (err) {
-      onToast(err instanceof Error ? err.message : 'Não foi possível remover o bem.');
+      onToast(friendlyError(err, 'Não foi possível remover o bem.'));
     } finally {
       setDeletingId(null);
     }

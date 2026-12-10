@@ -30,15 +30,13 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { cycleRange, formatCycleRange } from '@/lib/billing';
 import { formatBRL, monthShort } from '@/lib/month';
 import type { AccountSummary, Card } from '@/lib/types';
-import {
-  createCard,
+import { createCard,
   fetchCards,
   fetchPluggyItems,
   syncPluggyItem,
   updateCard,
   type DashboardResponse,
-  type PluggyItem,
-} from '@/lib/v2/api';
+  type PluggyItem, friendlyError, isFriendlyErrorMessage } from '@/lib/v2/api';
 import PluggyConnectLauncher from '@/components/PluggyConnectLauncher';
 import { cardSkin } from './HomeV2';
 import { IconCheck, IconClose } from './icons';
@@ -133,7 +131,7 @@ export default function CardsV2(props: CardsV2Props) {
       setCards(cs);
       setItems(its);
     } catch (err) {
-      setLoadError(err instanceof Error ? err.message : 'Falha ao carregar os cartões.');
+      setLoadError(friendlyError(err, 'Falha ao carregar os cartões.'));
     } finally {
       setLoadingCards(false);
     }
@@ -197,14 +195,17 @@ export default function CardsV2(props: CardsV2Props) {
       setSyncingId(card.id);
       try {
         const res = await syncPluggyItem(itemId);
-        if (!res.ok) throw new Error(res.error ?? 'Falha na sincronização.');
+        if (!res.ok)
+          throw new Error(
+            isFriendlyErrorMessage(res.error ?? '') ? res.error! : 'Falha na sincronização.',
+          );
         setSyncedId(card.id);
         if (syncedTimer.current) window.clearTimeout(syncedTimer.current);
         syncedTimer.current = window.setTimeout(() => setSyncedId(null), 2200);
         await Promise.all([loadAll(), onRefresh()]);
         onToast('Cartão sincronizado via Pluggy');
       } catch (err) {
-        onToast(err instanceof Error ? err.message : 'Falha na sincronização.');
+        onToast(friendlyError(err, 'Falha na sincronização.'));
       } finally {
         setSyncingId(null);
       }
@@ -242,7 +243,7 @@ export default function CardsV2(props: CardsV2Props) {
       await Promise.all([loadAll(), onRefresh()]);
       onToast('Ciclo do cartão atualizado.');
     } catch (err) {
-      onToast(err instanceof Error ? err.message : 'Falha ao salvar o ciclo.');
+      onToast(friendlyError(err, 'Falha ao salvar o ciclo.'));
     } finally {
       setSavingCycle(false);
     }
@@ -293,7 +294,7 @@ export default function CardsV2(props: CardsV2Props) {
       await Promise.all([loadAll(), onRefresh()]);
       onToast('Cartão adicionado.');
     } catch (err) {
-      onToast(err instanceof Error ? err.message : 'Falha ao adicionar o cartão.');
+      onToast(friendlyError(err, 'Falha ao adicionar o cartão.'));
     } finally {
       setSavingManual(false);
     }
@@ -369,7 +370,7 @@ export default function CardsV2(props: CardsV2Props) {
           ) : loadError ? (
             <div className="card">
               <p style={{ fontSize: '14.5px', color: 'var(--ink-55)', lineHeight: 1.5 }}>
-                Não foi possível carregar os cartões: {loadError}
+                Não foi possível carregar os cartões.
               </p>
               <button type="button" className="cta" style={{ marginTop: 12 }} onClick={() => void loadAll()}>
                 Tentar de novo

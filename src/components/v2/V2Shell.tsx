@@ -36,8 +36,7 @@ import type {
   RecurrenceSuggestion,
   Transaction,
 } from '@/lib/types';
-import {
-  fetchAccounts,
+import { fetchAccounts,
   fetchCategoryGoals,
   fetchDashboard,
   fetchFixedBills,
@@ -47,8 +46,7 @@ import {
   fetchTransactions,
   updateProfile,
   type DashboardResponse,
-  type FixedBillsResponse,
-} from '@/lib/v2/api';
+  type FixedBillsResponse, friendlyError } from '@/lib/v2/api';
 import { loadPrefs, savePrefs, type V2Prefs } from '@/lib/v2/prefs';
 import AnalysisDeck from './AnalysisDeck';
 import AnalysisV2 from './AnalysisV2';
@@ -363,7 +361,7 @@ export default function V2Shell() {
       setPhysicalAssets([]);
       setBills({ fixed: [], recurringOnly: [] });
       setGoals([]);
-      setLoadError(err instanceof Error ? err.message : 'Falha ao carregar os dados.');
+      setLoadError(friendlyError(err, 'Falha ao carregar os dados.'));
     } finally {
       setLoading(false);
     }

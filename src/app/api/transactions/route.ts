@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getFinanceProvider } from '@/lib/data';
 import { currentMonthKey } from '@/lib/month';
+import { friendlyErrorMessage, logApiError } from '@/lib/friendly-error';
 
 /**
  * GET /api/transactions?month=YYYY-MM
@@ -12,7 +13,7 @@ export const dynamic = 'force-dynamic';
 export async function GET(req: NextRequest) {
   const month = req.nextUrl.searchParams.get('month') || currentMonthKey();
   if (!/^\d{4}-\d{2}$/.test(month)) {
-    return NextResponse.json({ error: 'Parâmetro month inválido. Use YYYY-MM.' }, { status: 400 });
+    return NextResponse.json({ error: 'Mês inválido.' }, { status: 400 });
   }
   try {
     const provider = getFinanceProvider();
@@ -22,8 +23,11 @@ export async function GET(req: NextRequest) {
     ]);
     return NextResponse.json({ transactions, suggestions });
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Erro ao carregar movimentações.';
-    return NextResponse.json({ error: message }, { status: 500 });
+    logApiError('[api/transactions] GET falhou:', err);
+    return NextResponse.json(
+      { error: friendlyErrorMessage(err, 'Erro ao carregar movimentações.') },
+      { status: 500 },
+    );
   }
 }
 
@@ -65,7 +69,10 @@ export async function POST(req: NextRequest) {
     });
     return NextResponse.json({ transaction }, { status: 201 });
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Erro ao criar movimentação.';
-    return NextResponse.json({ error: message }, { status: 400 });
+    logApiError('[api/transactions] POST falhou:', err);
+    return NextResponse.json(
+      { error: friendlyErrorMessage(err, 'Erro ao criar movimentação.') },
+      { status: 400 },
+    );
   }
 }

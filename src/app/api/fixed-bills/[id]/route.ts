@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getFinanceProvider } from '@/lib/data';
+import { friendlyErrorMessage, logApiError } from '@/lib/friendly-error';
 import type { PaymentMethod } from '@/lib/types';
 
 /**
@@ -31,7 +32,8 @@ export async function PUT(req: NextRequest, { params }: { params: { id: string }
     const bill = await getFinanceProvider().updateFixedBill(params.id, patch);
     return NextResponse.json({ bill });
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Erro ao editar conta fixa.';
+    logApiError('[api/fixed-bills] PUT falhou:', err);
+    const message = friendlyErrorMessage(err, 'Erro ao editar conta fixa.');
     const status = message.includes('não encontrada') ? 404 : 400;
     return NextResponse.json({ error: message }, { status });
   }
@@ -42,7 +44,8 @@ export async function DELETE(_req: NextRequest, { params }: { params: { id: stri
     await getFinanceProvider().deleteFixedBill(params.id);
     return NextResponse.json({ ok: true });
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Erro ao excluir conta fixa.';
+    logApiError('[api/fixed-bills] DELETE falhou:', err);
+    const message = friendlyErrorMessage(err, 'Erro ao excluir conta fixa.');
     const status = message.includes('não encontrada') ? 404 : 400;
     return NextResponse.json({ error: message }, { status });
   }

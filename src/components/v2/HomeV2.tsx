@@ -604,9 +604,12 @@ export default function HomeV2(props: HomeV2Props) {
                 Não consegui carregar seus dados
               </p>
               <p style={{ fontSize: '13.5px', color: 'var(--ink-55)', marginTop: 4, lineHeight: 1.5 }}>
-                O banco está inacessível no momento ({loadError}). Os números abaixo estão em zero até a
+                O banco de dados não respondeu agora. Os números abaixo estão em zero até a
                 conexão voltar — nada foi inventado.
               </p>
+              <button type="button" className="cta" style={{ marginTop: 12 }} onClick={() => void onRefresh()}>
+                Tentar de novo
+              </button>
             </div>
           )}
 

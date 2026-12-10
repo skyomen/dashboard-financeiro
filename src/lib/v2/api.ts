@@ -17,6 +17,20 @@ import type {
   RecurrenceSuggestion,
   Transaction,
 } from '@/lib/types';
+import { friendlyErrorMessage, isFriendlyErrorMessage } from '@/lib/friendly-error';
+
+/**
+ * Item 14 da finalização (2026-12-10): segunda barreira contra texto
+ * técnico na tela. O servidor já devolve só mensagens amigáveis, mas o
+ * cliente não confia cegamente: mensagens fora da lista conhecida viram o
+ * genérico, e falha de rede (o `fetch` lança `TypeError`) vira texto claro
+ * em português. O detalhe técnico nunca é interpolado na interface.
+ */
+export function friendlyError(err: unknown, fallback: string): string {
+  return err instanceof Error ? friendlyErrorMessage(err, fallback) : fallback;
+}
+
+export { isFriendlyErrorMessage };
 
 export interface DashboardResponse extends DashboardData {
   provider: 'mock' | 'db';
@@ -29,17 +43,28 @@ export interface TransactionsResponse {
 }
 
 async function apiFetch<T>(input: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(input, {
-    ...init,
-    headers: { 'Content-Type': 'application/json', ...(init?.headers ?? {}) },
-  });
+  let res: Response;
+  try {
+    res = await fetch(input, {
+      ...init,
+      headers: { 'Content-Type': 'application/json', ...(init?.headers ?? {}) },
+    });
+  } catch {
+    // Falha de rede (sem resposta do servidor): texto claro, sem o
+    // TypeError cru ("Failed to fetch") na tela.
+    throw new Error('Não foi possível falar com o servidor. Verifique sua conexão e tente de novo.');
+  }
   const data: unknown = await res.json().catch(() => ({}));
   if (!res.ok) {
-    const message =
+    const serverMessage =
       typeof data === 'object' && data !== null && 'error' in data
         ? String((data as { error: unknown }).error)
-        : `Erro ${res.status} em ${input}`;
-    throw new Error(message);
+        : '';
+    // Só a mensagem amigável do servidor passa; qualquer outro texto
+    // (ex.: detalhe de infra que escapou) vira o genérico.
+    throw new Error(
+      friendlyErrorMessage(new Error(serverMessage), 'Não foi possível completar essa ação. Tente de novo.'),
+    );
   }
   return data as T;
 }

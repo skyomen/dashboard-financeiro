@@ -332,9 +332,9 @@ export async function syncAllItems(userId = 'default'): Promise<SyncAllResult> {
     try {
       results.push(await syncItem(item.itemId, userId));
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Falha no sync.';
-      console.error(`[pluggy-sync] item ${item.itemId} falhou:`, message);
-      results.push({ itemId: item.itemId, error: message });
+      // Item 14: o detalhe fica só no log; a resposta leva só o genérico.
+      console.error(`[pluggy-sync] item ${item.itemId} falhou:`, err);
+      results.push({ itemId: item.itemId, error: 'Falha na sincronização.' });
     }
   }
   return { results };

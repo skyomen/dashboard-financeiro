@@ -84,7 +84,7 @@ function fmtSigned(value: number): string {
 }
 
 export default function AnalysisV2(props: AnalysisV2Props) {
-  const { month, data, transactions, accounts, physicalAssets, goals, loading, loadError, onToast, onOpenCashFlow, onOpenCategories, onOpenWealth } =
+  const { month, data, transactions, accounts, physicalAssets, goals, loading, loadError, onRefresh, onToast, onOpenCashFlow, onOpenCategories, onOpenWealth } =
     props;
   const summary = data?.summary;
   const relation = monthRelation(month);
@@ -155,9 +155,12 @@ export default function AnalysisV2(props: AnalysisV2Props) {
         <div className="card" role="alert" style={{ borderColor: 'rgba(255,107,94,.4)', marginBottom: 14 }}>
           <p style={{ fontSize: '15px', fontWeight: 700, lineHeight: 1.35 }}>Não consegui carregar seus dados</p>
           <p style={{ fontSize: '13.5px', color: 'var(--ink-55)', marginTop: 4, lineHeight: 1.5 }}>
-            O banco está inacessível no momento ({loadError}). Os números abaixo estão em zero até a conexão
-            voltar — nada foi inventado.
+            O banco de dados não respondeu agora. Os números abaixo estão em zero até a
+            conexão voltar — nada foi inventado.
           </p>
+          <button type="button" className="cta" style={{ marginTop: 12 }} onClick={() => void onRefresh()}>
+            Tentar de novo
+          </button>
         </div>
       )}
       {loading && !data && <p style={{ color: 'var(--ink-55)', fontSize: '14.5px' }}>Carregando seus dados…</p>}

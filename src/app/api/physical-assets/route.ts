@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getFinanceProvider } from '@/lib/data';
+import { friendlyErrorMessage, logApiError } from '@/lib/friendly-error';
 import type { PhysicalAsset } from '@/lib/types';
 
 /**
@@ -15,8 +16,11 @@ export async function GET() {
     const assets = await getFinanceProvider().listPhysicalAssets();
     return NextResponse.json({ assets });
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Erro ao carregar patrimônio.';
-    return NextResponse.json({ error: message }, { status: 500 });
+    logApiError('[api/physical-assets] GET falhou:', err);
+    return NextResponse.json(
+      { error: friendlyErrorMessage(err, 'Erro ao carregar patrimônio.') },
+      { status: 500 },
+    );
   }
 }
 
@@ -30,8 +34,11 @@ export async function POST(req: NextRequest) {
     });
     return NextResponse.json({ asset }, { status: 201 });
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Erro ao cadastrar bem.';
-    return NextResponse.json({ error: message }, { status: 400 });
+    logApiError('[api/physical-assets] POST falhou:', err);
+    return NextResponse.json(
+      { error: friendlyErrorMessage(err, 'Erro ao cadastrar bem.') },
+      { status: 400 },
+    );
   }
 }
 
@@ -39,12 +46,13 @@ export async function DELETE(req: NextRequest) {
   try {
     const body = (await req.json()) as { id?: string };
     if (typeof body.id !== 'string' || !body.id) {
-      return NextResponse.json({ error: 'Informe o id do bem.' }, { status: 400 });
+      return NextResponse.json({ error: 'Bem não identificado.' }, { status: 400 });
     }
     await getFinanceProvider().deletePhysicalAsset(body.id);
     return NextResponse.json({ ok: true });
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Erro ao remover bem.';
+    logApiError('[api/physical-assets] DELETE falhou:', err);
+    const message = friendlyErrorMessage(err, 'Erro ao remover bem.');
     const status = message.includes('não encontrado') ? 404 : 400;
     return NextResponse.json({ error: message }, { status });
   }

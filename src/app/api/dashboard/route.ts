@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getFinanceProvider, getFinanceProviderKind } from '@/lib/data';
 import { currentMonthKey } from '@/lib/month';
+import { friendlyErrorMessage, logApiError } from '@/lib/friendly-error';
 import type { DashboardData } from '@/lib/types';
 
 /**
@@ -17,7 +18,7 @@ export async function GET(req: NextRequest) {
   const projectionMonths = Math.max(1, Math.min(120, Number(req.nextUrl.searchParams.get('projectionMonths') || 12)));
 
   if (!/^\d{4}-\d{2}$/.test(month)) {
-    return NextResponse.json({ error: 'Parâmetro month inválido. Use YYYY-MM.' }, { status: 400 });
+    return NextResponse.json({ error: 'Mês inválido.' }, { status: 400 });
   }
 
   try {
@@ -39,7 +40,11 @@ export async function GET(req: NextRequest) {
       summary.totalToPay === 0;
     return NextResponse.json({ ...data, provider: getFinanceProviderKind(), isEmpty });
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Erro ao carregar o dashboard.';
-    return NextResponse.json({ error: message }, { status: 501 });
+    // Item 14: detalhe técnico só no log; a tela recebe só o genérico.
+    logApiError('[api/dashboard] GET falhou:', err);
+    return NextResponse.json(
+      { error: friendlyErrorMessage(err, 'Erro ao carregar o dashboard.') },
+      { status: 501 },
+    );
   }
 }

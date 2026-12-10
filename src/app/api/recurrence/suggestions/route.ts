@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getFinanceProvider } from '@/lib/data';
+import { friendlyErrorMessage, logApiError } from '@/lib/friendly-error';
 
 /**
  * POST /api/recurrence/suggestions — resolve uma sugestão de recorrência.
@@ -17,17 +18,17 @@ export async function POST(req: NextRequest) {
       kind?: string;
     };
     if (typeof body.id !== 'string' || !body.id) {
-      return NextResponse.json({ error: 'Informe o id da sugestão.' }, { status: 400 });
+      return NextResponse.json({ error: 'Sugestão não identificada.' }, { status: 400 });
     }
     if (body.action !== 'confirm' && body.action !== 'dismiss') {
       return NextResponse.json(
-        { error: "action precisa ser 'confirm' ou 'dismiss'." },
+        { error: 'Ação inválida.' },
         { status: 400 },
       );
     }
     if (body.action === 'confirm' && body.kind !== undefined && body.kind !== 'fixed' && body.kind !== 'recurring') {
       return NextResponse.json(
-        { error: "kind precisa ser 'fixed' ou 'recurring'." },
+        { error: 'Tipo inválido.' },
         { status: 400 },
       );
     }
@@ -38,7 +39,8 @@ export async function POST(req: NextRequest) {
     );
     return NextResponse.json(result);
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Erro ao resolver sugestão.';
+    logApiError('[api/recurrence/suggestions] POST falhou:', err);
+    const message = friendlyErrorMessage(err, 'Erro ao resolver sugestão.');
     const status = message.includes('não encontrada') ? 404 : 400;
     return NextResponse.json({ error: message }, { status });
   }

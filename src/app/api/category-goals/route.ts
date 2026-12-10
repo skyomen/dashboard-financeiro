@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getFinanceProvider } from '@/lib/data';
+import { friendlyErrorMessage, logApiError } from '@/lib/friendly-error';
 
 /**
  * GET /api/category-goals — metas de gasto por categoria.
@@ -14,8 +15,11 @@ export async function GET() {
     const goals = await getFinanceProvider().getCategoryGoals();
     return NextResponse.json({ goals });
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Erro ao carregar metas.';
-    return NextResponse.json({ error: message }, { status: 500 });
+    logApiError('[api/category-goals] GET falhou:', err);
+    return NextResponse.json(
+      { error: friendlyErrorMessage(err, 'Erro ao carregar metas.') },
+      { status: 500 },
+    );
   }
 }
 
@@ -28,8 +32,11 @@ export async function POST(req: NextRequest) {
     );
     return NextResponse.json({ goal }, { status: 201 });
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Erro ao salvar meta.';
-    return NextResponse.json({ error: message }, { status: 400 });
+    logApiError('[api/category-goals] POST falhou:', err);
+    return NextResponse.json(
+      { error: friendlyErrorMessage(err, 'Erro ao salvar meta.') },
+      { status: 400 },
+    );
   }
 }
 
@@ -37,7 +44,7 @@ export async function PUT(req: NextRequest) {
   try {
     const body = (await req.json()) as { id?: string; targetAmount?: number };
     if (typeof body.id !== 'string' || !body.id) {
-      return NextResponse.json({ error: 'Informe o id da meta.' }, { status: 400 });
+      return NextResponse.json({ error: 'Meta não identificada.' }, { status: 400 });
     }
     const goal = await getFinanceProvider().updateCategoryGoal(
       body.id,
@@ -45,7 +52,8 @@ export async function PUT(req: NextRequest) {
     );
     return NextResponse.json({ goal });
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Erro ao atualizar meta.';
+    logApiError('[api/category-goals] PUT falhou:', err);
+    const message = friendlyErrorMessage(err, 'Erro ao atualizar meta.');
     const status = message.includes('não encontrada') ? 404 : 400;
     return NextResponse.json({ error: message }, { status });
   }

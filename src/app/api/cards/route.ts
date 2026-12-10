@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getFinanceProvider } from '@/lib/data';
+import { friendlyErrorMessage, logApiError } from '@/lib/friendly-error';
 import type { Card } from '@/lib/types';
 
 /**
@@ -20,8 +21,11 @@ export async function GET() {
     const cards = await getFinanceProvider().getCards();
     return NextResponse.json({ cards });
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Erro ao listar cartões.';
-    return NextResponse.json({ error: message }, { status: 500 });
+    logApiError('[api/cards] GET falhou:', err);
+    return NextResponse.json(
+      { error: friendlyErrorMessage(err, 'Erro ao listar cartões.') },
+      { status: 500 },
+    );
   }
 }
 
@@ -47,7 +51,10 @@ export async function POST(req: NextRequest) {
     });
     return NextResponse.json({ card }, { status: 201 });
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Erro ao criar cartão.';
-    return NextResponse.json({ error: message }, { status: 400 });
+    logApiError('[api/cards] POST falhou:', err);
+    return NextResponse.json(
+      { error: friendlyErrorMessage(err, 'Erro ao criar cartão.') },
+      { status: 400 },
+    );
   }
 }

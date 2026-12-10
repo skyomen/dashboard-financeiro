@@ -46,8 +46,10 @@ export async function POST(req: NextRequest) {
     const expected = createHash('sha256').update(plainFallback).digest();
     ok = timingSafeEqual(expected, given);
   } else {
+    // Item 14: a dica de configuração é detalhe de servidor, não vai à tela.
+    console.error('[api/auth/login] APP_PASSWORD_HASH não definido no ambiente.');
     return NextResponse.json(
-      { error: 'Login não configurado: defina APP_PASSWORD_HASH no ambiente.' },
+      { error: 'Login indisponível no momento. Tente de novo mais tarde.' },
       { status: 500 },
     );
   }

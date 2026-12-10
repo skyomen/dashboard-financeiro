@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { syncAllItems, syncItem } from '@/lib/pluggy/sync';
+import { friendlyErrorMessage, logApiError } from '@/lib/friendly-error';
 
 /**
  * POST /api/pluggy/sync { itemId? }
@@ -25,8 +26,10 @@ export async function POST(req: NextRequest) {
     const failed = results.filter((r): r is { itemId: string; error: string } => 'error' in r);
     return NextResponse.json({ ok: failed.length === 0, results, failed: failed.length });
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Falha na sincronização.';
-    console.error('[pluggy-sync] POST /api/pluggy/sync falhou:', message);
-    return NextResponse.json({ error: message }, { status: 500 });
+    logApiError('[pluggy-sync] POST /api/pluggy/sync falhou:', err);
+    return NextResponse.json(
+      { error: friendlyErrorMessage(err, 'Falha na sincronização.') },
+      { status: 500 },
+    );
   }
 }

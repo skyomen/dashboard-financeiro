@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { listTransactions } from '@/lib/pluggy/client';
 import { mapPluggyTransaction } from '@/lib/pluggy/mapper';
+import { friendlyErrorMessage, logApiError } from '@/lib/friendly-error';
 
 /**
  * GET /api/pluggy/transactions?itemId=&accountId=&from=YYYY-MM-DD&to=YYYY-MM-DD
@@ -19,7 +20,10 @@ export async function GET(req: NextRequest) {
     const results = raw.map((t) => mapPluggyTransaction(t, p.get('accountId') ?? undefined));
     return NextResponse.json({ results });
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Falha ao listar transações.';
-    return NextResponse.json({ error: message }, { status: 500 });
+    logApiError('[api/pluggy/transactions] GET falhou:', err);
+    return NextResponse.json(
+      { error: friendlyErrorMessage(err, 'Falha ao listar transações.') },
+      { status: 500 },
+    );
   }
 }

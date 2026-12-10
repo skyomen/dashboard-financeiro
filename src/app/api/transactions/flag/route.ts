@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getFinanceProvider } from '@/lib/data';
+import { friendlyErrorMessage, logApiError } from '@/lib/friendly-error';
 
 /**
  * POST /api/transactions/flag — marca/desmarca recorrente e/ou fixa numa
@@ -15,11 +16,11 @@ export async function POST(req: NextRequest) {
       isFixed?: boolean;
     };
     if (typeof body.id !== 'string' || !body.id) {
-      return NextResponse.json({ error: 'Informe o id da movimentação.' }, { status: 400 });
+      return NextResponse.json({ error: 'Movimentação não identificada.' }, { status: 400 });
     }
     if (typeof body.isRecurring !== 'boolean' && typeof body.isFixed !== 'boolean') {
       return NextResponse.json(
-        { error: 'Informe isRecurring e/ou isFixed (true ou false).' },
+        { error: 'Escolha o que marcar: recorrente e/ou fixa.' },
         { status: 400 },
       );
     }
@@ -29,7 +30,8 @@ export async function POST(req: NextRequest) {
     });
     return NextResponse.json({ transaction: tx });
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Erro ao marcar movimentação.';
+    logApiError('[api/transactions/flag] POST falhou:', err);
+    const message = friendlyErrorMessage(err, 'Erro ao marcar movimentação.');
     const status = message.includes('não encontrada') ? 404 : 400;
     return NextResponse.json({ error: message }, { status });
   }

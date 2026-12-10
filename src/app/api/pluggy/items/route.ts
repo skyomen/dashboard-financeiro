@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getRepository } from '@/lib/db/memory';
+import { friendlyErrorMessage, logApiError } from '@/lib/friendly-error';
 
 /**
  * GET /api/pluggy/items — conexões Pluggy já salvas (itemIds).
@@ -12,8 +13,16 @@ import { getRepository } from '@/lib/db/memory';
 export const dynamic = 'force-dynamic';
 
 export async function GET() {
-  const items = await getRepository().listPluggyItems('default');
-  return NextResponse.json({ items });
+  try {
+    const items = await getRepository().listPluggyItems('default');
+    return NextResponse.json({ items });
+  } catch (err) {
+    logApiError('[api/pluggy/items] GET falhou:', err);
+    return NextResponse.json(
+      { error: friendlyErrorMessage(err, 'Falha ao listar conexões.') },
+      { status: 500 },
+    );
+  }
 }
 
 /**
@@ -33,7 +42,7 @@ export async function POST(req: NextRequest) {
   } | null;
   const itemId = typeof body?.itemId === 'string' ? body.itemId.trim() : '';
   if (!itemId) {
-    return NextResponse.json({ error: 'Parâmetro itemId é obrigatório.' }, { status: 400 });
+    return NextResponse.json({ error: 'Conexão não identificada.' }, { status: 400 });
   }
   try {
     const item = await getRepository().savePluggyItem({
@@ -45,7 +54,10 @@ export async function POST(req: NextRequest) {
     });
     return NextResponse.json({ item }, { status: 201 });
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Falha ao salvar a conexão.';
-    return NextResponse.json({ error: message }, { status: 500 });
+    logApiError('[api/pluggy/items] POST falhou:', err);
+    return NextResponse.json(
+      { error: friendlyErrorMessage(err, 'Falha ao salvar a conexão.') },
+      { status: 500 },
+    );
   }
 }

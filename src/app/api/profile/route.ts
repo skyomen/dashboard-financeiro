@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getFinanceProvider } from '@/lib/data';
+import { friendlyErrorMessage, logApiError } from '@/lib/friendly-error';
 import type { UserProfile } from '@/lib/types';
 
 /**
@@ -43,19 +44,9 @@ export async function PATCH(req: NextRequest) {
     return NextResponse.json({ profile });
   } catch (err) {
     console.error('[api/profile] PATCH falhou:', err);
-    const message = err instanceof Error ? err.message : '';
-    // Erros de validação (mensagem amigável, sem detalhe técnico) → 400.
-    // Qualquer outra falha (ex.: banco) → 500 genérico.
-    if (
-      message.startsWith('Informe ') ||
-      message.includes('muito longo') ||
-      message.startsWith('A foto ')
-    ) {
-      return NextResponse.json({ error: message }, { status: 400 });
-    }
-    return NextResponse.json(
-      { error: 'Não foi possível salvar o perfil.' },
-      { status: 500 },
-    );
+    // Item 14: validação amigável passa (400); o resto vira o genérico (500).
+    const message = friendlyErrorMessage(err, 'Não foi possível salvar o perfil.');
+    const status = message === 'Não foi possível salvar o perfil.' ? 500 : 400;
+    return NextResponse.json({ error: message }, { status });
   }
 }

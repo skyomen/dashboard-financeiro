@@ -1,6 +1,7 @@
 'use client';
 
 import { useRef, useState } from 'react';
+import { isFriendlyErrorMessage } from '@/lib/friendly-error';
 import dynamic from 'next/dynamic';
 
 // O SDK do widget (zoid) toca em `window` no import — não pode ser
@@ -61,8 +62,12 @@ export default function PluggyConnectLauncher({
       const data = (await res.json()) as { accessToken?: string; error?: string };
       if (!res.ok || !data.accessToken) {
         setPhase('error');
+        // Item 14: o erro da API (ex.: detalhe de credencial) não vai à
+        // tela; só a mensagem amigável conhecida passa.
         setMessage(
-          data.error || 'Pluggy não configurada. Defina PLUGGY_CLIENT_ID e PLUGGY_CLIENT_SECRET.',
+          isFriendlyErrorMessage(data.error ?? '')
+            ? data.error!
+            : 'Não foi possível conectar ao banco agora. Tente de novo.',
         );
         return;
       }
@@ -86,7 +91,7 @@ export default function PluggyConnectLauncher({
       if (!res.ok) {
         setPhase('error');
         setMessage(
-          `Conta conectada e salva, mas a sincronização falhou: ${data.error ?? 'erro desconhecido'}. ` +
+          'Conta conectada e salva, mas não foi possível sincronizar agora. ' +
             'Você pode tentar sincronizar novamente abaixo.',
         );
         return false;
@@ -125,8 +130,8 @@ export default function PluggyConnectLauncher({
       if (!res.ok) {
         setPhase('error');
         setMessage(
-          `A conexão foi criada no banco (${item.connector?.name ?? 'banco'}), mas não consegui ` +
-            `salvá-la aqui: ${saved.error ?? 'erro desconhecido'}. Feche e tente conectar novamente.`,
+          'A conexão foi criada no banco, mas não consegui salvá-la aqui. ' +
+            'Feche e tente conectar novamente.',
         );
         return;
       }
@@ -141,11 +146,12 @@ export default function PluggyConnectLauncher({
     }
   }
 
-  function handleWidgetError(error: { message: string }) {
+  function handleWidgetError(_error: { message: string }) {
     handledRef.current = true;
     setConnectToken(null);
     setPhase('error');
-    setMessage(`Não foi possível conectar: ${error.message}`);
+    // Item 14: a mensagem do widget pode ser técnica — não vai à tela.
+    setMessage('Não foi possível concluir a conexão. Tente de novo.');
   }
 
   function handleWidgetClose() {
@@ -205,7 +211,7 @@ export default function PluggyConnectLauncher({
             handledRef.current = true;
             setConnectToken(null);
             setPhase('error');
-            setMessage(`Não foi possível carregar o widget da Pluggy: ${error.message}`);
+            setMessage('Não foi possível carregar a conexão com o banco. Tente de novo.');
           }}
         />
       )}

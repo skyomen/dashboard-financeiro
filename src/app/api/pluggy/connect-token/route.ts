@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createConnectToken } from '@/lib/pluggy/client';
+import { friendlyErrorMessage, logApiError } from '@/lib/friendly-error';
 
 /**
  * POST /api/pluggy/connect-token { clientUserId? }
@@ -12,7 +13,15 @@ export async function POST(req: NextRequest) {
     const token = await createConnectToken(body?.clientUserId);
     return NextResponse.json(token);
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Falha ao criar connect token.';
-    return NextResponse.json({ error: message }, { status: 500 });
+    logApiError('[api/pluggy/connect-token] POST falhou:', err);
+    return NextResponse.json(
+      {
+        error: friendlyErrorMessage(
+          err,
+          'Não foi possível abrir a conexão com o banco. Tente de novo.',
+        ),
+      },
+      { status: 500 },
+    );
   }
 }
