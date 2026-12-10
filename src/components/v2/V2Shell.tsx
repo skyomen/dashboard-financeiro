@@ -57,7 +57,7 @@ import ParcelsV2 from './ParcelsV2';
 import ProfileV2, { type ProfileData, type ProfileView } from './ProfileV2';
 import SearchV2 from './SearchV2';
 import WealthV2 from './WealthV2';
-import { SETTLE_LOGO_G1 } from './logo';
+import { SETTLE_LOGO_CREME_SVG } from './logo';
 import {
   IconAnalysisTab,
   IconAnalysisTop,
@@ -183,10 +183,11 @@ export default function V2Shell() {
     d.dragging = false;
   };
 
-  /* ── Splash (decisão do usuário, 2026-12-10): logo Settle G1 sobre o
-     fundo do app; aparece rápido e some sozinho na abertura. Só na
-     primeira montagem do shell — voltar de uma página v1 não o reexibe.
-     Sem animação quando o usuário prefere movimento reduzido. ── */
+  /* ── Splash (decisão do usuário, 2026-12-10): logo do Claude (§7) sobre
+     o degradê petróleo do brand (momento de marca); aparece rápido e some
+     sozinho na abertura. Só na primeira montagem do shell — voltar de uma
+     página v1 não o reexibe. Sem animação quando o usuário prefere
+     movimento reduzido. ── */
   const [splash, setSplash] = useState(true);
   const [splashFading, setSplashFading] = useState(false);
   useEffect(() => {
@@ -705,8 +706,14 @@ export default function V2Shell() {
         {/* Splash (só na abertura) */}
         {splash && (
           <div className={`v2-splash${splashFading ? ' fading' : ''}`} aria-hidden>
-            <div className="bg-layer bg-brl on" />
-            <img src={SETTLE_LOGO_G1} alt="" width={180} height={64} />
+            <div className="bg-layer bg-brand on" />
+            <div className="v2-splash-inner">
+              <span
+                className="v2-splash-logo"
+                dangerouslySetInnerHTML={{ __html: SETTLE_LOGO_CREME_SVG }}
+              />
+              <span className="v2-splash-tagline">Suas contas, resolvidas.</span>
+            </div>
           </div>
         )}
       </div>

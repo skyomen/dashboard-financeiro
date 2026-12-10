@@ -348,7 +348,9 @@ rápido mostra a logo Settle sem fundo sobre o fundo do app e some sozinho,
 entrando no dashboard. A logo é a G1 (escolhida em 2026-12-10, provisória —
 não é a definitiva, ainda vão mexer nela) em versão sem fundo:
 `~/workspace/settle-logo/settle-logo-g1-transparent.png` (1371x484, branca,
-sem fundo). Verificar: o splash aparece rápido e some sozinho; não trava a
+sem fundo). **Atualização 2026-12-10 (§7 aplicada): a G1 foi substituída
+pela logo do Claude (SVG em `brand/assets/Logotipo/`, `logo.ts`) e o
+splash passou a usar o degradê petróleo do brand.** Verificar: o splash aparece rápido e some sozinho; não trava a
 entrada no app.
 
 ### Fase 2 — Movimentações
@@ -736,6 +738,24 @@ como mudança dedicada.
 ---
 
 ## 7. Brand — Sora + logos do Claude (decisão do usuário, 2026-12-10)
+
+**APLICADA em 2026-12-10 (commit a incluir no push da mudança de brand).**
+Mudança dedicada entre a Fase 7 e a Fase 8: Sora no link de fontes
+(`layout.tsx`) e no token `--font-v2` (Sora em títulos, valores grandes,
+botões e logotipo; Inter no corpo e nos números pequenos; `tabular-nums`
+em todo valor em dinheiro); `logo.ts` passa a embutir o SVG do Claude
+(creme/petróleo, cópia verbatim de `brand/assets/Logotipo/`) e a G1 sai
+do app (o PNG fica só como referência em `~/workspace/settle-logo/`);
+splash e login usam o degradê petróleo do brand + tagline "Suas contas,
+resolvidas."; botões seguem a receita validada em
+`brand-correcao.html` sem borda branca e com blur neutro (primário
+`.pill-btn`/`.cta` em vidro menta, secundário `.ghost-pill`/`.cta.ghosty`
+em glass-fill, texto `.btn-text`, desabilitado a 55%); o fundo do app
+continua o gradiente fiel ao Revolut. Verificado localmente: typecheck 0
+erros, build OK, servidor de produção local (login 307→/login,
+/api/dashboard 401 sem auth, /login 200 com logo do Claude + tagline +
+Sora). Falta verificar no celular do usuário: visual do splash/login e
+das telas com Sora e os botões novos.
 
 Aplicar na próxima fase que mexer em UI (ou como mudança dedicada logo
 após a fase em curso), com typecheck + build + deploy + verificação ao

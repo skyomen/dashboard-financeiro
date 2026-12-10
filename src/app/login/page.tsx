@@ -1,14 +1,15 @@
 'use client';
 
 /**
- * Login — visual da versão 2 (Fase 1). SÓ o visual mudou: o fluxo é o
- * mesmo (POST /api/auth/login, cookie de sessão httpOnly, `next`).
- * Wordmark Settle G1 (escolha provisória do usuário, 2026-12-10).
+ * Login — visual da versão 2 (Fase 1) + brand Settle (§7): logo do Claude,
+ * tagline aprovada e degradê petróleo (momento de marca). SÓ o visual
+ * mudou: o fluxo é o mesmo (POST /api/auth/login, cookie de sessão
+ * httpOnly, `next`).
  */
 import { FormEvent, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Suspense } from 'react';
-import { SETTLE_LOGO_G1 } from '@/components/v2/logo';
+import { SETTLE_LOGO_CREME_SVG } from '@/components/v2/logo';
 
 function LoginForm() {
   const router = useRouter();
@@ -43,15 +44,15 @@ function LoginForm() {
 
   return (
     <div className="v2 v2-login">
-      <div className="bg-layer bg-brl on" />
+      <div className="bg-layer bg-brand on" />
       <main className="v2-login-inner">
-        <img
-          src={SETTLE_LOGO_G1}
-          alt="Settle"
+        <span
           className="v2-login-logo"
-          width={176}
-          height={62}
+          role="img"
+          aria-label="Settle"
+          dangerouslySetInnerHTML={{ __html: SETTLE_LOGO_CREME_SVG }}
         />
+        <p className="v2-login-tagline">Suas contas, resolvidas.</p>
         <p className="v2-login-sub">Este painel é privado. Digite sua senha para continuar.</p>
         <form onSubmit={onSubmit} className="card v2-login-form">
           <label htmlFor="password">Senha</label>

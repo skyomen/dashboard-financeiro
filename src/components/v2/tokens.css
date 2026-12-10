@@ -30,10 +30,26 @@
   --spring-soft: cubic-bezier(0.22, 1.12, 0.36, 1);
   --glass-bg: rgba(16, 34, 40, 0.34);
   --glass-stroke: rgba(255, 255, 255, 0.14);
-  
-  --font-v2: 'Inter', system-ui, -apple-system, sans-serif;
-  
+
+  /* Brand Settle (§7): Sora em títulos, valores grandes (28px+), botões e
+     logotipo; Inter no texto corrido e nos números pequenos/listas. */
+  --font-v2: 'Sora', 'Inter', system-ui, -apple-system, sans-serif;
+  --font-v2-body: 'Inter', system-ui, -apple-system, sans-serif;
+  /* Cores do brand: menta (ponto da marca), creme, tinta e os vidros. */
+  --mint: #3ee0ae;
+  --mint-600: #0e9b72;
+  --cream: #f4f1ea;
+  --ink-brand: #0b1f1a;
+  --glass-fill: rgba(4, 22, 30, 0.52);
+  --glass-primary: rgba(62, 224, 174, 0.84);
+
   --header-h: calc(102px + env(safe-area-inset-top, 0px));
+
+  /* Base v2: Inter no corpo; tabular-nums herdado cobre TODO valor em
+     dinheiro (as duas fontes têm dígitos tabulares; sem isto os dígitos
+     desalinham porque por padrão são proporcionais). */
+  font-family: var(--font-v2-body);
+  font-variant-numeric: tabular-nums;
 }
 .v2 .bg-layer {
   position: absolute;
@@ -60,6 +76,11 @@
     #081e28 82%,
     #0a1c24 100%
   );
+}
+/* Degradê petróleo do brand (§7) — SÓ para momentos de marca (abertura,
+   login, ícone do app). O app mantém o gradiente fiel ao Revolut (.bg-brl). */
+.v2 .bg-brand {
+  background: linear-gradient(180deg, #24869e 0%, #105369 20%, #0b3c4d 40%, #072632 60%, #091c24 100%);
 }
 .v2 .bg-usd {
   background: linear-gradient(
@@ -408,45 +429,126 @@
   display: none;
 }
 .v2 button {
+  font-family: var(--font-v2);
   transition:
     transform 0.34s var(--spring),
     opacity 0.2s,
     filter 0.25s,
     background 0.25s;
 }
-.v2 .pill-btn {
-  background: #fff;
-  color: #14181b;
+/* Gota A: resposta só no toque, scale ~0,97, sem seguir o dedo. Regras
+   mais específicas (tabbar .93, search-pill .90, open-pill .92 etc.)
+   continuam valendo onde existem. */
+.v2 button:active {
+  transform: scale(0.97);
+}
+.v2 button:disabled {
+  opacity: 0.55;
+}
+/* ── Botões — receita de vidro do brand (brand-correcao.html), sem borda
+   branca (border transparente), blur neutro sem saturação, toque Gota A
+   (scale .97 só no toque, sem seguir o dedo, stretch máx. 6%).
+   Primário (.pill-btn) = vidro tingido de menta, texto tinta;
+   secundário (.ghost-pill) = glass-fill, texto creme;
+   texto (.btn-text) = sem borda/sombra/sublinhado; desabilitado = 55%. ── */
+.v2 .pill-btn,
+.v2 .ghost-pill {
+  position: relative;
+  isolation: isolate;
+  background: var(--glass-fill);
+  border: 1px solid transparent;
   border-radius: 999px;
   padding: 0 18px;
-  font-weight: 700;
-  font-size: 14px;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 40px;
-  transition:
-    transform 0.28s var(--spring),
-    opacity 0.2s;
-}
-.v2 .ghost-pill {
-  background: rgba(255, 255, 255, 0.16);
-  border: 1px solid var(--stroke);
-  border-radius: 999px;
-  padding: 0 16px;
+  font-family: var(--font-v2);
   font-weight: 600;
   font-size: 14px;
   display: inline-flex;
   align-items: center;
   gap: 6px;
   min-height: 40px;
-  color: #fff;
-  -webkit-backdrop-filter: blur(16px) saturate(150%);
-  backdrop-filter: blur(16px) saturate(150%);
+  color: var(--cream);
+  -webkit-backdrop-filter: blur(24px);
+  backdrop-filter: blur(24px);
+  box-shadow:
+    0 10px 30px rgba(2, 14, 20, 0.38),
+    0 1px 2px rgba(2, 14, 20, 0.25),
+    inset 0 1px 1px rgba(255, 255, 255, 0.55),
+    inset 0 -1px 1px rgba(255, 255, 255, 0.12),
+    inset 0 0 16px rgba(255, 255, 255, 0.07);
   transition:
-    transform 0.28s var(--spring),
-    opacity 0.2s,
-    background 0.25s;
+    transform 0.12s ease,
+    background 0.2s ease,
+    opacity 0.2s;
+}
+.v2 .pill-btn::before,
+.v2 .ghost-pill::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  z-index: -1;
+  pointer-events: none;
+  background: linear-gradient(160deg, rgba(255, 255, 255, 0.26) 0%, rgba(255, 255, 255, 0) 38%);
+}
+.v2 .pill-btn {
+  background: var(--glass-primary);
+  color: var(--ink-brand);
+}
+.v2 .ghost-pill {
+  padding: 0 16px;
+}
+.v2 .pill-btn:active,
+.v2 .ghost-pill:active {
+  transform: scale(0.97);
+}
+.v2 .btn-text {
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  text-decoration: none;
+  color: inherit;
+  font-family: var(--font-v2);
+  font-weight: 600;
+  padding: 0 4px;
+  min-height: 36px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+
+/* ── Tipografia do brand (§7): Sora em títulos, valores grandes (28px+) e
+   frases de destaque; Inter fica no texto corrido e nos números pequenos
+   (regra base do .v2). tabular-nums já vem herdado do .v2; repetido aqui
+   nos valores grandes para deixar a intenção explícita. ── */
+.v2 h1,
+.v2 h2,
+.v2 h3,
+.v2 h4,
+.v2 .screen-title,
+.v2 .hero .balance,
+.v2 .hero .balance small,
+.v2 .metric .val,
+.v2 .deck-big,
+.v2 .mv-total,
+.v2 .sl-donut-center span,
+.v2 .deck-phrase,
+.v2 .story-intro,
+.v2 .sl-kpi-val,
+.v2 .sl-top-row .vl,
+.v2 .plan-name,
+.v2 .bc-num {
+  font-family: var(--font-v2);
+}
+.v2 .hero .balance,
+.v2 .hero .balance small,
+.v2 .metric .val,
+.v2 .deck-big,
+.v2 .mv-total,
+.v2 .sl-donut-center span,
+.v2 .sl-kpi-val,
+.v2 .sl-top-row .vl {
+  font-variant-numeric: tabular-nums;
 }
 .v2 .icon-btn {
   -webkit-backdrop-filter: blur(14px);

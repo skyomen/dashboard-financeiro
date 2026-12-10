@@ -67,7 +67,7 @@
 .v2 .icon-btn svg {width:24px;height:24px;position:relative;z-index:1;filter:drop-shadow(0 1px 1px rgba(0,0,0,.25))}
 .v2 .search-pill:active, .v2 .avatar:active {transform:scale(.90);opacity:.82}
 .v2 .icon-btn:active {opacity:.88}
-.v2 .search-pill, .v2 .close-btn, .v2 .ghost-pill, .v2 .chip, .v2 .open-pill {box-shadow:inset 0 1px 0 rgba(255,255,255,.16),inset 0 -1px 0 rgba(255,255,255,.04),0 4px 14px rgba(0,0,0,.12)}
+.v2 .search-pill, .v2 .close-btn, .v2 .chip, .v2 .open-pill {box-shadow:inset 0 1px 0 rgba(255,255,255,.16),inset 0 -1px 0 rgba(255,255,255,.04),0 4px 14px rgba(0,0,0,.12)}
 .v2 .open-pill {transition:transform .3s var(--spring),opacity .2s,filter .25s,background .25s}
 .v2 .open-pill:active {transform:scale(.92);opacity:.85}
 .v2 .contas-pill {transition:transform .28s var(--spring),opacity .2s,background .25s}
@@ -236,11 +236,25 @@
   align-items: center;
   text-align: center;
 }
+/* Logotipo do Claude (§7): NUNCA sombra/contorno/rotação no logotipo.
+   Área de proteção = altura do "s" (o respiro abaixo do logo respeita
+   isso dentro do conjunto logo + tagline). */
 .v2-login-logo {
   width: 176px;
+  margin-bottom: 12px;
+}
+.v2-login-logo svg {
+  width: 100%;
   height: auto;
-  margin-bottom: 10px;
-  filter: drop-shadow(0 6px 24px rgba(0, 0, 0, 0.35));
+  display: block;
+}
+.v2-login-tagline {
+  font-family: var(--font-v2);
+  font-size: 15px;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  color: var(--cream);
+  margin: 0 0 22px;
 }
 .v2-login-sub {
   color: var(--ink-72);
@@ -301,8 +315,9 @@
   line-height: 1.5;
 }
 
-/* ── Splash (Fase 1): logo Settle G1 sobre o fundo do app, some sozinho.
-   Só na abertura (primeira montagem do shell); não trava a entrada. ── */
+/* ── Splash (Fase 1): logo do Claude (§7) sobre o degradê petróleo do
+   brand, some sozinho. Só na abertura (primeira montagem do shell);
+   não trava a entrada. Sem sombra no logotipo (regra do brand). ── */
 .v2-splash {
   position: absolute;
   inset: 0;
@@ -316,10 +331,26 @@
   opacity: 0;
   pointer-events: none;
 }
-.v2-splash img {
+.v2-splash-inner {
   position: relative;
   z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 18px;
+}
+.v2-splash-logo {
   width: 180px;
+}
+.v2-splash-logo svg {
+  width: 100%;
   height: auto;
-  filter: drop-shadow(0 6px 24px rgba(0, 0, 0, 0.35));
+  display: block;
+}
+.v2-splash-tagline {
+  font-family: var(--font-v2);
+  font-size: 15px;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  color: var(--cream);
 }
