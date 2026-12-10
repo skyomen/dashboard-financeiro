@@ -60,6 +60,34 @@ export interface CategorySpend {
 export type TransactionType = 'DEBIT' | 'CREDIT';
 export type TransactionStatus = 'POSTED' | 'PENDING';
 
+/** Conta bancária / de investimento com saldo persistido (lida do banco,
+ * nunca da API da Pluggy ao vivo). */
+export interface AccountSummary {
+  id: string;
+  name: string;
+  /** BANK | CREDIT_CARD | INVESTMENT ... */
+  type: string;
+  subtype?: string;
+  balance: number;
+  currencyCode: string;
+  itemId?: string;
+}
+
+/** Meta de gasto mensal por categoria (tabela category_goals). */
+export interface CategoryGoal {
+  id: string;
+  category: string;
+  targetAmount: number;
+}
+
+/** Bem físico (tabela physical_assets): imóvel, veículo ou outro. */
+export interface PhysicalAsset {
+  id: string;
+  name: string;
+  type: 'IMOVEL' | 'VEICULO' | 'OUTRO';
+  value: number;
+}
+
 export interface Transaction {
   id: string;
   cardId?: string;

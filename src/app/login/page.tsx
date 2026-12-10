@@ -1,8 +1,14 @@
 'use client';
 
+/**
+ * Login — visual da versão 2 (Fase 1). SÓ o visual mudou: o fluxo é o
+ * mesmo (POST /api/auth/login, cookie de sessão httpOnly, `next`).
+ * Wordmark Settle G1 (escolha provisória do usuário, 2026-12-10).
+ */
 import { FormEvent, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Suspense } from 'react';
+import { SETTLE_LOGO_G1 } from '@/components/v2/logo';
 
 function LoginForm() {
   const router = useRouter();
@@ -36,44 +42,42 @@ function LoginForm() {
   }
 
   return (
-    <main className="relative z-[1] mx-auto flex min-h-screen max-w-[420px] flex-col justify-center px-5 py-10">
-      <h1 className="text-[32px] font-extrabold tracking-[-0.02em]">
-        Dashboard <span className="text-[var(--cyan)]">Financeiro</span>
-      </h1>
-      <p className="mt-2 text-[15px] text-[var(--muted)]">
-        Este painel é privado. Digite sua senha para continuar.
-      </p>
-      <form onSubmit={onSubmit} className="panel mt-6">
-        <label htmlFor="password" className="mb-2 block font-mono text-[11px] uppercase tracking-[0.12em] text-[var(--muted)]">
-          Senha
-        </label>
-        <input
-          id="password"
-          type="password"
-          value={password}
-          onChange={(e) => setPassword(e.target.value)}
-          autoComplete="current-password"
-          autoFocus
-          required
-          className="min-h-[52px] w-full rounded-[12px] border border-[var(--line)] bg-[var(--panel2)] px-4 text-[16px] text-[var(--txt)] focus-visible:outline-2 focus-visible:outline-[var(--cyan)]"
+    <div className="v2 v2-login">
+      <div className="bg-layer bg-brl on" />
+      <main className="v2-login-inner">
+        <img
+          src={SETTLE_LOGO_G1}
+          alt="Settle"
+          className="v2-login-logo"
+          width={176}
+          height={62}
         />
-        {error && (
-          <p className="mt-3 text-[14px] text-[var(--rose)]" role="alert">
-            {error}
-          </p>
-        )}
-        <button
-          type="submit"
-          disabled={busy}
-          className="mt-4 min-h-[52px] w-full rounded-[12px] bg-[var(--cyan)] font-semibold text-[16px] text-[#04222b] transition hover:brightness-110 disabled:opacity-60"
-        >
-          {busy ? 'Entrando…' : 'Entrar'}
-        </button>
-      </form>
-      <p className="mt-4 text-center text-[13px] text-[var(--faint)]">
-        Acesso protegido por senha · sessão em cookie httpOnly
-      </p>
-    </main>
+        <p className="v2-login-sub">Este painel é privado. Digite sua senha para continuar.</p>
+        <form onSubmit={onSubmit} className="card v2-login-form">
+          <label htmlFor="password">Senha</label>
+          <input
+            id="password"
+            type="password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            autoComplete="current-password"
+            autoFocus
+            required
+            placeholder="Sua senha"
+            className="v2-login-input"
+          />
+          {error && (
+            <p className="v2-login-error" role="alert">
+              {error}
+            </p>
+          )}
+          <button type="submit" disabled={busy} className="pill-btn v2-login-cta">
+            {busy ? 'Entrando…' : 'Entrar'}
+          </button>
+        </form>
+        <p className="v2-login-foot">Acesso protegido por senha · sessão em cookie httpOnly</p>
+      </main>
+    </div>
   );
 }
 

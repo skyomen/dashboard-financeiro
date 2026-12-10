@@ -1,0 +1,511 @@
+# Port da versão 2 para o app real — plano
+
+> Decisão do usuário (2026-12-10): a segunda view (estilo Revolut, "versão 2")
+> vira o app principal, portada para o projeto Next.js real, com banco de dados
+> (Supabase/Prisma) e Pluggy. A interface da versão 1 é substituída; o backend
+> (auth, API routes, Prisma, Pluggy) fica. A prévia e o código da versão 1
+> **não** são apagados até o port estar no ar e o usuário confirmar o que
+> apagar.
+>
+> Fontes: `~/workspace/your_files/dashboard-financeiro-segunda-view/dashboard-financeiro-segunda-view.html`
+> (4.259 linhas, 1,66 MB, página única autocontida), `~/workspace/revolut-design-briefing.md`,
+> `src/app`, `src/components`, `src/lib`, `docs/data-model.md`, `prisma/schema.prisma`.
+
+---
+
+## 1. Inventário da versão 2
+
+A prévia é um SPA em um único arquivo HTML: CSS embutido (~960 linhas),
+HTML (~1.100 linhas) e JS embutido (~2.100 linhas). **Não há
+`localStorage` nem `sessionStorage` em lugar nenhum** — todo o estado vive
+em variáveis JS em memória. Recarregar a página perde tudo: lançamentos
+adicionados/editados, cartões manuais, metas editadas, bens físicos, foto,
+preferências e até o PIN.
+
+### 1.1 Dados mockados (o que precisa ser substituído)
+
+| Estrutura (JS) | Conteúdo | Onde é usado |
+|---|---|---|
+| `CARDS` (4 itens) | Nubank, XP Visa Infinite, Inter, Débito Blue — `limit`, `used`, `closeDay`, `dueDay`, `invoice`, `cycle`, `dueLabel`, `parcels[]`, `lastSync`, `pluggy:true/false`, `tint` | Home (seção Cartões), Cards screen, detalhe do cartão |
+| `TXS` (9 itens) | `id, date, desc, cat, card, type, amount, ini` — só dezembro/2026 | Home (últimos lançamentos), Movimentações, Busca, Análise |
+| `TXKIND` | Mapa `id → 'pontual' \| 'recorrente'` | "Gasto este mês" (só pontuais) |
+| `FIXED` (7 itens) | Aluguel, Condomínio, Enel, Vivo, Spotify, Plano de saúde, Academia — `n, v, day, tag` | Home (Próximos vencimentos), Parcelas, Contas fixas |
+| `CATS` (6 itens) | Moradia, Mercado, Lazer, Transporte, Saúde, Assinaturas — `spent, goal` | Home (Gastos por categoria), Gastos por categoria + metas |
+| `PHYSICAL` (2 itens) | Apartamento Casa Verde R$ 420.000, SUV R$ 92.500 | Patrimônio total, Investimentos |
+| `APP_MONTHS` (24 meses) | Arrays hardcoded `G26/R26/G27/R27` (gastos e renda por mês, jan/2026–dez/2027) | Month strip, Home, Análise, projeção |
+| `CAT_META` (7 cats) | Ícones SVG + classes CSS por categoria | Todo lugar que mostra categoria |
+| `PREFS` | `{notifDue, notifInvoice, notifProj, hideValues, reduceMotion}` em memória | Configurações |
+| `appPin` | Hash djb2 (`pinHash`, sal `'mk-fin$'`) em memória + `pinFails`/`pinLockUntil` | Onboarding / lock (falso) |
+| `profilePhotoUrl` | Data-URL da foto em memória | Perfil |
+| Constantes soltas | Saldo em contas `R$ 10.923,42`; investimentos `R$ 17.716,76`; `totalPagarMes = gastos + 4076,48` (constante mágica); meta total prevista `R$ 4.600,00`; Pluggy "3 de 5"; `projSeries60()` = série **falsa** (seno: `base 5200 + i*145 − queda de carro em i=14/15 + sin(i/5)*420`) | Home, Análise, projeção |
+
+### 1.2 Telas (tabs + overlays + sheets)
+
+**Tabs (bottom nav, 3 itens — sem aba Cartões):**
+
+| Tela | Elemento | O que mostra |
+|---|---|---|
+| Home | `#tab-home` | Topbar (avatar→Perfil, busca, Análise, Cartões), month strip (jan/2026–dez/2027) + botão circular de voltar ao mês atual, carrossel de 3 valores (Total a pagar · Saldo em contas · Saldo previsto), ações rápidas (Adicionar, Parcelas, Fluxo de Caixa, Mais), aviso de conexão Pluggy, Próximos vencimentos, Cartões, Patrimônio total, Gasto este mês (só pontuais), Gastos por categoria, Receita × despesa. Pull-to-refresh só aqui. |
+| Cartões (aba) | `#tab-cards` | Lista de cartões + parcelas por cartão + mini-mapa de ATMs (Leaflet + Overpass + tiles escuros ArcGIS). |
+| Movimentações | `#tab-moves` | Total movimentado do mês (centro, grande), Entradas/Saídas/Saldo do período, seletor de mês, botão "Filtros" (com badge), busca, tabela de lançamentos. |
+| Análise (aba) | `#tab-analysis` | Página-apresentação em 6 capítulos: Resumo, Categorias, Ritmo de gastos, Maiores lançamentos, O que ainda vem, Patrimônio + projeção 60m. Mostra só o nome do mês, sem seletor e sem botão "Pessoal". |
+
+**Overlays (painéis full-screen translúcidos sobre a Home, com zoom a partir do ícone):**
+
+| Overlay | Conteúdo |
+|---|---|
+| `#ov-cards` — Cartões | Tela de cartões (mesmo conteúdo da aba): skins, limite/consumido, sync por cartão, add-card (texto, sem logo Pluggy), integração Pluggy "3 de 5" (barras verdes), mini-mapa de ATMs. |
+| `#ov-analysis` — Análise (deck) | Apresentação em 6 slides: 1 Resumo (guardou X%), 2 Donut de categorias, 3 Ritmo (projeção do mês), 4 Maiores lançamentos, 5 O que ainda vem, 6 Patrimônio + projeção 60m interativa. |
+| `#ov-projection` — Fluxo de Caixa | Saldo final projetado, delta, saldo real hoje, gráfico 12/24/60 meses com scrub, KPIs (menor saldo, maior queda, média/mês), alerta de ponto apertado, tabela mensal. |
+| `#ov-profile` — Perfil | Foto, nome, handle, Super Premium, menu: Dados pessoais, Segurança, Perguntas frequentes, Configurações. (Removidos: Convidar amigos, Mensagens, Dados da conta, Documentos e extratos.) |
+| `#ov-personal` — Dados pessoais | Formulário de nome/handle/foto. |
+| `#ov-security` — Segurança | Acesso e proteção (PIN/Face ID simulados, auto-lock). |
+| `#ov-faq` — Perguntas frequentes | Accordion "Como o app funciona". |
+| `#ov-settings` — Configurações | Aparência/tema, reduzir animação, ocultar valores, notificações. |
+| `#ov-search` — Buscar | Busca por nome, cartão ou valor no período selecionado (sem ATIVOS/ações), atalhos para Cartões/Parcelas/Contas fixas/Projeção.
+| `#ov-pix` — Pix | **Órfão: nada na prévia abre este overlay.** Tela estilo Revolut de Pix (enviar/receber/chaves). Não existe no app real — **descartar no port**. |
+| `#ov-move` — Movimente seu dinheiro | **Órfão: nada na prévia abre este overlay.** A ação "Movimentar" foi renomeada para Fluxo de Caixa (`#ov-projection`). **Descartar no port**. |
+| `#ov-fixed` — Contas fixas | Lista de fixas e recorrentes, editor (nova/editar/excluir), selo "Na fatura". |
+| `#ov-parcelas` — Parcelas | Total comprometido (janela), total de parcelas restantes, nº de parcelas ativas, gráfico mensal de parcelas, tabela de parcelamentos, fixas + gráfico, "Comprometido nos próximos 6 meses". Filtro de cartão em bottom sheet. |
+| `#ov-invest` — Patrimônio | Investimentos financeiros, patrimônio físico (lista + cadastro de bem). |
+| `#ov-categories` — Gastos por categoria | Detalhe por categoria com meta (abaixo = bom, acima = alerta), edição de meta. |
+
+**Bottom sheets (12):** `sheet-addcard` (Add cartão manual / Add via OpenFinance),
+`sheet-manualcard` (form de cartão manual), `sheet-pluggy` (explicação do
+OpenFinance + botão de conectar), `sheet-card` (detalhe do cartão: fechar/vencer,
+sincronizar, parcelas), `sheet-edit` (editar lançamento), `sheet-filters`
+(filtros de Movimentações, incluindo os pills de cartão/conta),
+`sheet-parc-filters` (filtros de Parcelas), `sheet-add` (nova movimentação:
+tipo → descrição → valor → data → categoria → cartão/conta), `sheet-goal`
+(meta da categoria), `sheet-data` (Dados — **verificar**: "Dados" foi removido
+do Mais por decisão do usuário; confirmar se o sheet fica ou sai),
+`sheet-mais` (menu Mais: Tema, Perfil, Configurações), `sheet-photo` (foto:
+tirar foto / escolher da galeria / remover), `sheet-fixed` (editor de conta
+fixa/recorrente).
+
+**Primeiro uso (`#scr-onboard`) — NÃO PORTAR.** Fluxo falso de PIN de 4
+dígitos + Face ID simulado (`simulateFace`, `pinHash` djb2 em memória, lockout
+em memória). O app real já tem login por passphrase + sessão HMAC + middleware.
+O onboarding falso some no port; a tela de login real (`src/app/login/page.tsx`)
+continua sendo a porta de entrada. (Se um dia houver biometria de verdade, é
+WebAuthn — fora deste port.)
+
+**Ausente na prévia, mas no escopo aprovado:** RevPoints. Não há tela,
+overlay ou referência a RevPoints no HTML final. Decidir com o usuário:
+construir ou descartar.
+
+### 1.3 Efeitos e tokens visuais (copiar verbatim — ver `revolut-design-briefing.md`)
+
+- **Top blur (aceito, "boa"):** 5 camadas empilhadas, só blur neutro, sem
+  saturação/brilho/tinta e sem linha divisória — `6px, 13px, 24px, 39px, 58px`
+  (`::before`/`::after` + `.tb-l3/.tb-l4/.tb-l5` injetados via JS em cada
+  `.topbar`; sem JS restam 2 camadas). Conteúdo some/distorce ao subir.
+- **Bottom nav:** pílula flutuante de vidro fosco, blur ~18px, conteúdo
+  desfoca por trás antes de aparecer.
+- **Botões:** efeito "Gota A" — só no toque, sem seguir o arraste, stretch
+  máximo 6%, sem fundir com o vizinho; vidro de verdade (translúcido em
+  camadas, sem borda branca).
+- **Overlays:** painel full-screen translúcido sobre a Home (Home atrás
+  escurecida + blur forte, 22–30px), zoom a partir do ícone tocado, reverso
+  ao fechar, X no canto superior esquerdo, sem fundo/gradiente próprio.
+- **Transições:** telas abrem com animação (nunca abruptas);
+  `screenIn .55s var(--spring-soft)`, `--spring: cubic-bezier(.22,1.28,.36,1)`.
+- **Pull-to-refresh:** só na Home, responde ao arraste, destaca a cor do topo,
+  dispara só ao soltar a partir de ~260px.
+- **Month strip:** rolagem contínua jan/2026–dez/2027, sincronizada com Home e
+  Movimentações; botão circular de vidro na borda direita (só quando fora do
+  mês atual) volta para dezembro/2026.
+- **Fundos:** gradiente azul-petróleo `.bg-brl` (Home e Análise) e
+  verde-petróleo `.bg-usd` (slide de saldo USD); fonte **Inter** (a prévia
+  carrega Inter do Google Fonts; o app real hoje usa Outfit + JetBrains Mono).
+- **Frame da prévia:** `.device` é um quadro de telefone (largura de telefone,
+  altura máx. 932px, raio 44px). No app real a UI é viewport cheia —
+  decidir: coluna central de ~430px no desktop, full-bleed no celular
+  (mesmo padrão do login atual, `max-w-[420px]`).
+- **Último item da página** precisa ficar totalmente visível acima da
+  navegação inferior (espaço inferior suficiente — `.scroll` usa
+  `padding-bottom: calc(156px + safe-area)`).
+
+---
+
+## 2. Mapeamento dados → API real
+
+Regra de ouro do port: **o modelo de cobrança do app real manda**
+(`src/lib/billing.ts`: fatura = gastos do ciclo por `closeDay`; "a pagar" =
+faturas que **vencem** no mês + fixas fora do cartão). As arrays
+`APP_MONTHS` e a constante `4076,48` da prévia são mock e somem. "Total a
+pagar" da Home = `summary.totalToPay` da API, não `gastos + 4076,48`.
+
+### 2.1 O que já existe (reutilizar)
+
+| Tela v2 | Fonte real |
+|---|---|
+| Home — Total a pagar, receita, despesas, saldo do mês, categorias, faturas por cartão | `GET /api/dashboard?month=YYYY-MM&projectionMonths=60` → `summary` (`totalToPay`, `revenue`, `categories`, `cards[]` com `invoiceTotal/dueDate`, `timeline`, `paymentPeriods`, `history`), `cards`, `installments`, `fixedBills`, `projection`, `checklist` |
+| Home — Próximos vencimentos | `summary.timeline` + `summary.paymentPeriods` (receita dia 5, vencimentos em ordem) |
+| Home — Cartões (resumo) | `GET /api/dashboard` → `cards[]` + `summary.cards[]` (fatura, ciclo, vencimento, % do limite) |
+| Home — Gasto este mês (só pontuais) | `GET /api/transactions?month=` → filtrar no cliente: `type=DEBIT`, sem `isRecurring`, sem `isFixed`, `paymentType != 'INSTALLMENT'` (equivale ao `TXKIND` da prévia) |
+| Home — Gastos por categoria | `summary.categories` (`CategorySpend[]`) |
+| Movimentações — lista, mês, busca | `GET /api/transactions?month=` → `transactions[]` (+ `suggestions[]`); busca e filtros no cliente (nome, cartão/conta, valor, categoria, tipo, período) |
+| Movimentações — editar lançamento | `PATCH /api/transactions/[id]` (override; reflete em faturas/categorias/projeção) |
+| Movimentações — marcar recorrente/fixa | `POST /api/transactions/flag` (aprende `recurrence_rules`) |
+| Movimentações — sugestões de recorrência | `GET /api/transactions` (`suggestions[]`) + `POST /api/recurrence/suggestions` (confirmar/dispensar) |
+| Cartões — detalhe, fechar/vencer | `PATCH /api/cards/[id]` (`closeDay`/`dueDay`) |
+| Cartões — sincronizar | `POST /api/pluggy/sync` (re-sync do item; atualiza `lastSyncAt`) |
+| Cartões — integração Pluggy "N de 5" | `GET /api/pluggy/items` (contar itens ativos; limite 5 do Meu Pluggy) |
+| Cartões — conectar via OpenFinance | `POST /api/pluggy/connect-token` + widget (`PluggyConnectLauncher`, já existe) + `POST /api/pluggy/items` (salvar `itemId` do `onSuccess`) |
+| Parcelas | `GET /api/dashboard` → `installments[]` (com `current/total/remainingAmount/startMonth/endMonth/chargeDay`) + `fixedBills` + `projection` (comprometido 6 meses = `projection[].committed`) |
+| Contas fixas | `GET /api/fixed-bills` (`listBills`: `fixed` + `recurringOnly`), `POST /api/fixed-bills`, `PUT/DELETE /api/fixed-bills/[id]` |
+| Fluxo de Caixa (projeção) | `GET /api/dashboard?projectionMonths=12|24|60` → `projection[]` (`committed`, `actual`, `expectedRevenue`, `projectedBalance`, `startsNegative`) — **substitui o `projSeries60()` falso** |
+| Análise — Resumo, Categorias, Maiores | `summary` + `GET /api/transactions?month=` (maiores = top por valor) |
+| Análise — Ritmo de gastos | Derivado: gasto até hoje no mês + média diária + projeção fim de mês, de `GET /api/transactions?month=`; previsto total = soma das metas (ver gap: metas) |
+| Análise — O que ainda vem | `summary.timeline` (eventos futuros) + `fixedBills` |
+| Análise — Patrimônio | Saldos (`accounts.balance`, ver gap) + investimentos + `physical_assets` (ver gap) |
+| Gastos por categoria + metas | `summary.categories` (gasto) + metas (ver gap) |
+| Investimentos / Patrimônio físico | `physical_assets` (ver gap); investimentos = `accounts` tipo `INVESTMENT` (ver gap) |
+| Busca (ov-search) | Cliente, sobre `GET /api/transactions?month=` (nome, cartão, valor). Busca multi-mês precisaria de query por intervalo — ver gap. |
+
+### 2.2 Gaps — sem endpoint (precisa criar)
+
+| # | Gap | O que criar | Dados |
+|---|---|---|---|
+| G1 | **Criar movimentação** (Adicionar) | `POST /api/transactions` | Criar `Transaction` (ou `tx_overrides`? Não — lançamento novo é `Transaction` real, com `cardId`/`accountLabel`, `type`, `category`, `date`). A prévia cria em memória (`saveAdd`). |
+| G2 | **Saldos das contas** (carrossel Home: saldo em contas; Patrimônio total) | `GET /api/accounts` (ler do banco) | Tabela `accounts` (`balance`, `currencyCode`, `type`) — o sync já a alimenta; **não existe rota de leitura**. Não usar `GET /api/pluggy/accounts` para isso: ela chama a API da Pluggy ao vivo, exige `itemId` e não é o saldo persistido. |
+| G3 | **Metas por categoria** | `GET/POST/PUT /api/category-goals` (ou dentro de `/api/dashboard`) | Tabela `category_goals` **já existe no schema** — sem rota. Usado em: Gastos por categoria, Ritmo (previsto total = soma das metas). |
+| G4 | **Patrimônio físico** | `GET/POST/DELETE /api/physical-assets` | Tabela `physical_assets` **já existe no schema** — sem rota. Usado em: Patrimônio total, Investimentos. |
+| G5 | **Criar cartão manual** | `POST /api/cards` | Criar `Card` manual (`name`, `last4`, `limit`, `closeDay`, `dueDay`, `gradient`). Hoje só existe `PATCH /api/cards/[id]`. |
+| G6 | **Busca multi-mês** (opcional) | `GET /api/transactions?from=&to=` (intervalo) | Hoje só `?month=` (um mês). A busca da v2 é no período selecionado; começar com o mês, estender se o usuário pedir. |
+| G7 | **Foto e dados do perfil** | Decisão (ver §5): não há coluna de foto/nome no `users` (só `email`). Opções: (a) nova coluna `users.photoUrl`/`displayName` + rota `PATCH /api/profile`; (b) manter foto só na sessão (some ao sair); (c) guardar como arquivo. **Não usar localStorage para dado de usuário** — o app real evita estado local para dados. |
+| G8 | **Preferências** (tema, ocultar valores, reduzir animação, notificações) | Pequeno store de prefs no cliente (localStorage é aceitável **só para prefs de exibição**, não para dados) + reutilizar a infra de tema existente (`df-theme`, `ThemeToggle`). Notificações de vencimento/projeção não existem no backend — fora do escopo inicial. |
+| G9 | **Contas BRL/USD do carrossel** | Vem de G2: `accounts` com `currencyCode` (BRL/USD). O slide USD da prévia é o mesmo carrossel com outra moeda — no real, derivar das contas por moeda. |
+
+### 2.3 Armadilhas de dados (não portar o mock)
+
+- `projSeries60()`: série senoidal falsa com queda de carro inventada em
+  `i=14/15`. A projeção real é `ProjectionMonth[]` (com `startsNegative` e
+  `actual` só para meses passados). O alerta "março de 2027 começa negativo"
+  da prévia é inventado — o real vem de `startsNegative`.
+- `totalPagarMes = gastos + 4076,48`: a constante não existe no real.
+  "Total a pagar" = `summary.totalToPay`.
+- Saldos hardcoded (`10.923,42`, `17.716,76`, `R$ 512.500,00`): viram
+  `accounts.balance` + `physical_assets` (G2/G4).
+- `APP_MONTHS` (gastos/renda por mês): some. Mês sem dados no real = estado
+  vazio honesto (`isEmpty` da API), nunca número inventado.
+- Categorias da Pluggy são texto livre; a v2 tem 7 fixas com ícone
+  (`CAT_META`, fallback para 'Receita'). No port: mapear categoria da
+  transação → ícone da v2, com fallback genérico (não "Receita").
+- O slide "Saldo previsto" do carrossel (3º valor) está **não confirmado**
+  pelo usuário — confirmar antes de implementar (ver §5).
+
+### Regra geral — zero dados fictícios (decisão do usuário, 2026-12-10)
+
+Todo o mapeamento acima — segurança, Supabase, dados — é para a versão 2.
+Nenhum dado fictício pode ir para o app real: onde não há dados, o valor é
+**0** / estado vazio honesto, aguardando dados reais — seja do sync da
+Pluggy, seja de cadastros feitos no próprio app (Adicionar lançamento,
+Adicionar cartão). Isso vale para saldos, totais, projeções, metas e
+patrimônio. A API já devolve estados vazios honestos (`isEmpty`); o port
+não pode inventar números para "encher" a tela. Em especial: `projSeries60()`
+(seno), a constante `4076,48` e os saldos hardcoded da prévia nunca entram
+no app real.
+
+---
+
+## 3. Arquitetura recomendada
+
+### Opção A — Rebuild em React dentro do Next.js (recomendada)
+
+Portar a prévia para componentes React (`src/app`, `src/components/v2/`),
+com uma camada de dados (fetch para as rotas existentes + novas rotas do
+§2.2), mantendo o `middleware` e o `/login` atuais. O CSS da prévia é
+copiado verbatim como base (tokens, top blur, tabbar, glass, overlays) e
+adaptado de `.device` (quadro de telefone) para viewport cheia; o JS vanilla é reescrito como estado React + handlers de ponteiro/toque.
+
+**Prós:** dados reais de verdade; auth e sessão inalteradas; reutiliza
+toda a lógica de cobrança (`billing.ts`), o `FinanceProvider` e o sync da
+Pluggy; deploy pelo pipeline atual (Vercel, auto-deploy no push);
+manutenível; CSP controlado. **Contras:** é o maior trabalho; as animações
+e gestos (carrossel, deck, pull-to-refresh, Gota, zoom do overlay) precisam
+ser reimplementados em React — risco de perder fidelidade em detalhes, que
+é exatamente o que o usuário mais valoriza.
+
+### Opção B — Servir a página v2 como está e plugar as APIs
+
+Colocar o HTML da prévia como rota/asset estático e trocar suas fontes de
+dados mock por `fetch` às APIs reais.
+
+**Prós:** fidelidade visual imediata (CSS/JS verbatim). **Contras:** o JS
+da prévia teria de ser editado do mesmo jeito (não há nenhum `fetch` hoje);
+fica código duplicado fora do padrão do projeto; sem SSR; o onboarding
+falso precisa ser arrancado à mão; difícil de manter; o CSP atual bloqueia
+Leaflet/Overpass/ArcGIS de qualquer forma; e a página estática não herda
+nada da infra React. Não recomendado.
+
+### Opção C — Híbrido (referência visual + rebuild por tela)
+
+É a opção A executada na ordem do §4: a prévia vira o "oráculo visual"
+(lado a lado com o rebuild, tela por tela), e cada tela é reescrita em
+React quando chega a sua fase.
+
+**Recomendação: A, executada como C.** Motivo: só o rebuild em React dá
+ao usuário o que ele pediu — a versão 2 como app principal, com dados
+reais, login e Pluggy — sem carregar um segundo app em paralelo.
+
+### Decisões de implementação (fixar antes da Fase 1)
+
+1. **Rota:** a v2 vira a rota `/` (substitui `src/app/page.tsx` +
+   `Dashboard.tsx`). O shell v2 (`.device` → layout viewport cheia,
+   coluna central ~430px no desktop) vive em `src/app/page.tsx` +
+   `src/components/v2/*`. As páginas v1 (`Dashboard`, `TransactionsPage`,
+   `CardsPage`, `FixedBillsPage`, `ProjectionChart`, `MoneyTimeline`,
+   `MonthSelector`) são removidas só na Fase 8, depois do port no ar.
+2. **Dados:** um hook/cliente (`src/lib/v2/api.ts`) com `fetch` para
+   `/api/dashboard` e `/api/transactions` (mês selecionado) + SWR simples
+   ou `useState/useEffect` com invalidação após cada mutação (POST/PATCH).
+   Sem nova lib de estado.
+3. **Mês:** o estado global do mês (`appMonth`, `CURRENT_MONTH_KEY`) vira
+   estado React no shell; o month strip é alimentado pelos meses com dados
+   (e pelo intervalo jan/2026–dez/2027 como na prévia, com estados vazios
+   onde não há dados).
+4. **Fonte:** adotar **Inter** na UI v2 (é o que a prévia carrega; o
+   briefing estima a escala a partir dos prints). Outfit/JetBrains Mono
+   ficam só no login (ou saem quando o login for redesenhado — fora deste
+   port).
+5. **CSP** (`next.config.mjs`): estender para o mapa — `script-src`:
+   `https://cdn.jsdelivr.net` + `https://unpkg.com` (Leaflet);
+   `style-src`: mesmos CDNs; `connect-src`: Overpass
+   (`https://overpass-api.de https://overpass.kumi.systems
+   https://overpass.private.coffee`); `img-src`:
+   `https://server.arcgisonline.com` (tiles escuros) + `data: blob:`.
+   Leaflet carregado sob demanda (só na tela de Cartões), via `next/dynamic`
+   com `ssr: false` — Leaflet não roda no servidor.
+6. **Ícones de banco/bandeira:** a prévia usa SVGs inline e data-URIs
+   (25 `data:image` no arquivo; `assets/banks/` só aparece em comentário).
+   Portar os SVGs inline como componentes; nada de baixar logos em
+   runtime sem checar a origem.
+7. **Moeda:** BRL é a moeda principal; o slide USD é a soma das contas em
+   USD (G2/G9), não uma conversão.
+
+---
+
+## 4. Plano em fases (uma mudança por vez, cada uma verificável)
+
+Cada fase termina com deploy na Vercel + verificação no celular do usuário
+antes da próxima. Nenhuma fase apaga a v1 até a Fase 8.
+
+### Fase 0 — Fundação (sem mudança visível)
+
+- Criar as rotas do §2.2: `POST /api/transactions` (G1), `GET /api/accounts`
+  (G2), `GET/POST/PUT /api/category-goals` (G3), `GET/POST/DELETE
+  /api/physical-assets` (G4), `POST /api/cards` (G5). Estender
+  `FinanceProvider` + `PrismaFinanceRepository` onde faltar.
+- Estender o CSP (item 5 do §3) e adicionar a fonte Inter.
+- Criar `src/lib/v2/api.ts` (cliente de fetch + tipos) e a folha de tokens
+  da v2 (variáveis CSS `:root`, top blur, tabbar, glass, springs) sem
+  trocar nenhuma tela ainda.
+- **Verificar:** endpoints devolvem dados reais (curl com cookie de sessão);
+  mapa de teste carrega tiles; Inter carrega.
+
+### Fase 1 — Shell + Home com dados reais ← **primeiro passo**
+
+**FEITA em 2026-12-10 (commit a incluir no push Fase 0 + Fase 1).** Home nova
+em `src/app/page.tsx` → `src/components/v2/V2Shell.tsx` + `HomeV2.tsx`
+(CSS em `tokens.css` escopado sob `.v2` + `home.css` extraído da prévia;
+ícones inline em `icons.tsx`). Carousel com SÓ os 2 valores confirmados
+(Total a pagar / Saldo em contas) — o 3º ("Saldo previsto") continua
+pendente de confirmação. Saldo em contas = soma das contas em BRL; contas
+em USD aparecem como linha própria no Patrimônio, sem conversão (não há
+taxa de câmbio no app). Sem dados fictícios: tudo vem de
+`GET /api/dashboard` + `GET /api/transactions` + `GET /api/accounts` +
+`GET /api/physical-assets` + `GET /api/pluggy/items`, ou é derivado delas;
+sem dados, estados vazios honestos. Abas Movimentações e Análise usam as
+páginas v1 embutidas (TransactionsPage, ProjectionChart); Parcelas, Fluxo
+de Caixa, Cartões e Contas fixas abrem a página v1 em tela cheia com botão
+"Voltar à Home"; Adicionar e Mais são toast com a fase de chegada. Login
+restilizado em v2 (logo Settle G1) e splash com a logo G1 (900ms + fade)
+incluídos. Verificado localmente: typecheck 0 erros, build OK, servidor
+de produção local (modo db vazio: `isEmpty: true`, zeros honestos; modo
+mock: números reais do mock), login redireciona e autentica, Home renderiza
+o shell v2. Falta verificar no celular do usuário: visual, troca de mês,
+pull-to-refresh, splash e login.
+
+Substituir a Home (`src/app/page.tsx`) pelo shell v2: top blur de 5 camadas,
+tabbar de 3 itens, month strip + botão de voltar ao mês atual, carrossel
+(Total a pagar / Saldo em contas / Saldo previsto — confirmar o 3º valor
+antes), ações rápidas, aviso Pluggy, Próximos vencimentos, Cartões (resumo),
+Patrimônio total, Gasto este mês, Gastos por categoria, Receita × despesa.
+Dados: `GET /api/dashboard` + `GET /api/transactions` + `GET /api/accounts`.
+Pull-to-refresh só na Home.
+**Verificar:** login continua igual; Home abre com os números reais do mês;
+trocar de mês atualiza tudo; pull-to-refresh recarrega.
+Login (decisão do usuário, 2026-12-10): a tela de login segue o mesmo
+design system da v2 (fundo em gradiente escuro, card de vidro, Inter,
+botões iguais, nome Settle) — só o visual muda; o fluxo de senha, o erro,
+o redirecionamento `?next=` e o rate limiting continuam iguais. Sem
+PIN/Face ID. Verificar: senha errada mostra o erro; senha certa entra e
+cai na Home nova.
+Splash (decisão do usuário, 2026-12-10): ao abrir o app, um carregamento
+rápido mostra a logo Settle sem fundo sobre o fundo do app e some sozinho,
+entrando no dashboard. A logo é a G1 (escolhida em 2026-12-10, provisória —
+não é a definitiva, ainda vão mexer nela) em versão sem fundo:
+`~/workspace/settle-logo/settle-logo-g1-transparent.png` (1371x484, branca,
+sem fundo). Verificar: o splash aparece rápido e some sozinho; não trava a
+entrada no app.
+
+### Fase 2 — Movimentações
+
+Lista do mês, total/entradas/saídas, "Filtros" (sheet com pills de
+cartão/conta), busca, edição em sheet (`PATCH /api/transactions/[id]`),
+marcar recorrente/fixa (`POST /api/transactions/flag`), sugestões
+(`POST /api/recurrence/suggestions`).
+**Verificar:** editar um lançamento muda a fatura/categoria/projeção;
+filtros combinam; busca acha por nome, cartão e valor.
+
+### Fase 3 — Cartões + Pluggy + mapa de ATMs
+
+Tela de Cartões (overlay + aba): skins, limite/consumido, fechar/vencer
+(`PATCH /api/cards/[id]`), sync por cartão (`POST /api/pluggy/sync`),
+add manual (`POST /api/cards`), add via OpenFinance (reutilizar
+`PluggyConnectLauncher` + `POST /api/pluggy/items`), integração "N de 5"
+(`GET /api/pluggy/items`). Mini-mapa Leaflet + Overpass (lazy, só aqui).
+**Verificar:** sync anima e atualiza `lastSyncAt`; conectar via Pluggy cria
+o item; mapa abre com ATMs próximos (ou mensagem honesta se sem
+localização/dados).
+
+### Fase 4 — Parcelas + Contas fixas
+
+`#ov-parcelas` (tabela, gráficos, "Comprometido 6 meses", filtro em sheet) e
+`#ov-fixed` (CRUD de fixas/recorrentes, selo "Na fatura").
+**Verificar:** números batem com a v1 (parcelas em aberto, comprometido,
+fixas do mês).
+
+### Fase 5 — Análise + Fluxo de Caixa
+
+Aba Análise (6 capítulos) e deck de 6 slides (`#ov-analysis`), usando
+`summary` + transações + `projection` real (nunca a série falsa). Fluxo de
+Caixa (`#ov-projection`, 12/24/60m) com scrub no gráfico.
+**Verificar:** Ritmo de gastos bate com o gasto real até hoje; projeção
+mostra `startsNegative` real; março/2027 só aparece como negativo se os
+dados disserem isso.
+
+### Fase 6 — Perfil, Configurações, Mais, Busca
+
+Perfil + subpáginas (Dados pessoais, Segurança, FAQ, Configurações),
+sheet Mais, Busca (`#ov-search`). Foto/nome: decidir conforme G7 antes
+desta fase. Segurança: trocar senha? Não há troca de passphrase hoje —
+manter só o que existe (o PIN/Face ID da prévia não é portado).
+**Verificar:** prefs de tema/ocultar valores/reduzir animação funcionam e
+persistem; FAQ abre/fecha.
+
+### Fase 7 — Categorias com metas + Patrimônio
+
+`#ov-categories` (gasto vs. meta por categoria, edição de meta — G3) e
+`#ov-invest` (investimentos + patrimônio físico com cadastro — G4).
+**Verificar:** meta salva persiste entre reloads; bem físico adicionado
+entra no Patrimônio total.
+
+### Fase 8 — Limpeza e encerramento
+
+- Remover os componentes da v1 (`Dashboard`, `TransactionsPage`,
+  `CardsPage`, `FixedBillsPage`, `ProjectionChart`, `MoneyTimeline`,
+  `MonthSelector`, `BottomNav`, `ThemeToggle` se substituído) e o CSS
+  antigo que não for mais usado.
+- Revisão final no celular: blur do topo, tabbar, gestos, transições,
+  último item visível acima da nav, pull-to-refresh, estados vazios.
+- Atualizar o README (o guia de amigos passa a descrever a v2).
+- **Só então, com confirmação do usuário:** apagar a prévia da v2
+  (artefato) e a prévia da v1. O código da v1 continua no histórico do
+  Git — nada se perde de verdade.
+
+---
+
+## 5. Riscos e perguntas em aberto
+
+### Detalhes visuais que precisam ser preservados exatamente
+
+- Top blur em 5 camadas (6/13/24/39/58px), neutro, sem tinta e sem linha;
+  conteúdo distorcendo ao subir (aceito com "boa" — não mexer).
+- Tabbar flutuante fosca (~18px), botões Gota A (toque, stretch ≤ 6%,
+  sem borda branca, sem fundir com o vizinho).
+- Overlays com zoom a partir do ícone, Home desfocada atrás, X no topo.
+- Transições com spring; pull-to-refresh só na Home, ~260px.
+- Month strip sincronizado + botão de voltar ao mês atual.
+- Último item visível acima da navegação inferior.
+
+### Pontas soltas conhecidas (da prévia)
+
+- Mini-mapa de ATMs: carregamento ao vivo **não confirmado** no celular;
+  dados do Overpass são comunitários (podem faltar ATMs); geolocalização
+  precisa de permissão; testar na Fase 3 no aparelho.
+- 3º valor do carrossel (Saldo previsto) **não confirmado** pelo usuário.
+- Itens do Mais (Perfil, Configurações) **não confirmados**.
+- Oferta de remover o handle de arraste dos sheets: sem resposta.
+- Feedback de tamanho de ícones: sem resposta.
+- Oferta de trocar os ícones emoji restantes: sem resposta.
+- Top blur do sheet de cartões: **não confirmado** no celular.
+- RevPoints: estava no escopo aprovado, mas **não existe** na prévia —
+  construir ou descartar?
+- `sheet-data` (Dados): "Dados" foi removido do Mais — confirmar se o
+  sheet sai junto.
+- O vídeo do Revolut mostrava 4 itens na barra inferior sem aba Crypto,
+  enquanto prints antigos mostravam a aba Crypto — irrelevante para o
+  port (nossa nav tem 3 itens), registrado só para não reintroduzir nada.
+
+### Perguntas para o usuário (antes ou durante as fases)
+
+1. 3º valor do carrossel: manter "Saldo previsto" (saldo − total a pagar)?
+2. Foto e nome do perfil: onde guardar (nova coluna no banco vs. só na
+   sessão)? E o handle "@meykson · MK Data Solutions" — de onde vem?
+3. RevPoints: construir ou descartar?
+4. `sheet-data` sai junto com a remoção de "Dados" do Mais?
+5. Confirmar a ordem das fases (a proposta é Home → Movimentações →
+   Cartões → Parcelas/Fixas → Análise/Fluxo → Perfil → Categorias/
+   Patrimônio → limpeza) ou trocar alguma prioridade.
+
+### Riscos de execução
+
+- **Fidelidade vs. reescrita:** as animações/gestos em JS vanilla
+  (carrossel com arraste, deck, pull-to-refresh com resistência, Gota)
+  são o maior risco de regressão. Mitigação: manter a prévia como
+  oráculo visual lado a lado e verificar cada fase no celular.
+- **Constantes mock que escapam:** `projSeries60`, `4076,48`, saldos
+  hardcoded, "3 de 5", meta total 4.600 — qualquer uma que sobre em
+  produção vira número inventado. Mitigação: checklist por fase ("nenhum
+  literal da prévia permanece; todo número vem da API ou é derivado").
+- **Categorias da Pluggy** são texto livre; o mapa de ícones da v2 tem 7
+  fixas. Mitigação: tabela de mapeamento com fallback genérico.
+- **Meses sem dados:** a prévia sempre tem números; o real precisa de
+  estados vazios honestos em todo mês sem dados (a API já devolve
+  `isEmpty`).
+- **Tamanho:** 1,66 MB num arquivo só vira CSS/JS por componente; Leaflet
+  só carrega na tela de Cartões.
+- **CSP:** se o CSP não for estendido antes da Fase 3, o mapa falha
+  silenciosamente — por isso vai na Fase 0.
+
+---
+
+## 6. O que fica intocado
+
+- **Auth:** login por passphrase (`/login`, `POST /api/auth/login`,
+  hash SHA-256 + `timingSafeEqual`), sessão HMAC (`src/lib/auth/session.ts`,
+  cookie HttpOnly/Secure/SameSite=Lax), rate limiting de login
+  (`src/lib/auth/rate-limit.ts`), `middleware.ts` (protege tudo exceto
+  `/login`, `/api/auth/*`, `/api/pluggy/webhook`). O onboarding falso
+  (PIN/Face ID) da prévia **não** entra.
+- **Banco:** `prisma/schema.prisma` e `supabase/schema.sql` (17 tabelas)
+  não mudam; `category_goals` e `physical_assets` já existem — só ganham
+  rotas. `DATABASE_URL` continua no pooler
+  (`aws-0-sa-east-1.pooler.supabase.co:5432`, role `dashboard_app`).
+- **Pluggy (backend):** `src/lib/pluggy/*` (cliente, mapper, sync),
+  rotas `/api/pluggy/*` (connect-token, items, sync, accounts,
+  transactions, webhook com verificação HMAC + fail-closed). Só a
+  **superfície** muda: o widget passa a ser chamado da tela de Cartões
+  v2 (via `PluggyConnectLauncher`, já existente) em vez do `PluggyPanel` v1.
+- **Lógica de negócio:** `src/lib/billing.ts` (ciclos de fatura),
+  `FinanceProvider` / `DbFinanceProvider`, `src/lib/data/recurrence.ts`
+  (detecção de recorrência). A v2 herda o modelo de cobrança do usuário
+  (gasto do mês pago no mês seguinte, fechamento por cartão, receita dia 5
+  pagando vencimentos dos dias 7–10).
+- **Infra:** projeto Vercel `dashboard-settle`, variáveis de ambiente,
+  build com `prisma generate` (postinstall), deploy automático no push.
+- **Versão 1:** prévia e código ficam até o port estar no ar e o usuário
+  confirmar o que apagar (decisão registrada em `MEMORY.md`, 2026-12-10).

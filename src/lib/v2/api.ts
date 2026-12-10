@@ -1,0 +1,166 @@
+/**
+ * Cliente de dados da versão 2 — fetch tipado para as rotas da API real.
+ *
+ * Sem dados fictícios: nenhuma constante, nenhum valor padrão inventado —
+ * respostas vazias continuam vazias (o servidor devolve estados vazios
+ * honestos, ex.: { accounts: [] }). Todo número exibido vem da API ou é
+ * derivado dela (ver docs/port-v2-plan.md, "zero dados fictícios").
+ */
+import type {
+  AccountSummary,
+  Card,
+  CategoryGoal,
+  DashboardData,
+  PhysicalAsset,
+  RecurrenceSuggestion,
+  Transaction,
+} from '@/lib/types';
+
+export interface DashboardResponse extends DashboardData {
+  provider: 'mock' | 'db';
+  isEmpty: boolean;
+}
+
+export interface TransactionsResponse {
+  transactions: Transaction[];
+  suggestions: RecurrenceSuggestion[];
+}
+
+async function apiFetch<T>(input: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(input, {
+    ...init,
+    headers: { 'Content-Type': 'application/json', ...(init?.headers ?? {}) },
+  });
+  const data: unknown = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const message =
+      typeof data === 'object' && data !== null && 'error' in data
+        ? String((data as { error: unknown }).error)
+        : `Erro ${res.status} em ${input}`;
+    throw new Error(message);
+  }
+  return data as T;
+}
+
+// ── Dashboard e movimentações (rotas existentes) ─────────────────────────
+
+export async function fetchDashboard(
+  month: string,
+  projectionMonths = 60,
+): Promise<DashboardResponse> {
+  return apiFetch<DashboardResponse>(
+    `/api/dashboard?month=${encodeURIComponent(month)}&projectionMonths=${projectionMonths}`,
+  );
+}
+
+export async function fetchTransactions(month: string): Promise<TransactionsResponse> {
+  return apiFetch<TransactionsResponse>(`/api/transactions?month=${encodeURIComponent(month)}`);
+}
+
+export interface CreateTransactionInput {
+  description: string;
+  amount: number;
+  date: string;
+  category: string;
+  type: 'DEBIT' | 'CREDIT';
+  cardId?: string;
+  channel?: 'cartao' | 'pix' | 'boleto' | 'debito';
+  accountLabel?: string;
+  isRecurring?: boolean;
+  isFixed?: boolean;
+}
+
+export async function createTransaction(input: CreateTransactionInput): Promise<Transaction> {
+  const { transaction } = await apiFetch<{ transaction: Transaction }>('/api/transactions', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+  return transaction;
+}
+
+// ── Contas (G2) ──────────────────────────────────────────────────────────
+
+export async function fetchAccounts(): Promise<AccountSummary[]> {
+  const { accounts } = await apiFetch<{ accounts: AccountSummary[] }>('/api/accounts');
+  return accounts;
+}
+
+// ── Pluggy (contagem de conexões — só o número, para o aviso da Home) ──
+
+export async function fetchPluggyItemCount(): Promise<number> {
+  const { items } = await apiFetch<{ items: unknown[] }>('/api/pluggy/items');
+  return items.length;
+}
+
+// ── Metas por categoria (G3) ─────────────────────────────────────────────
+
+export async function fetchCategoryGoals(): Promise<CategoryGoal[]> {
+  const { goals } = await apiFetch<{ goals: CategoryGoal[] }>('/api/category-goals');
+  return goals;
+}
+
+export async function setCategoryGoal(
+  category: string,
+  targetAmount: number,
+): Promise<CategoryGoal> {
+  const { goal } = await apiFetch<{ goal: CategoryGoal }>('/api/category-goals', {
+    method: 'POST',
+    body: JSON.stringify({ category, targetAmount }),
+  });
+  return goal;
+}
+
+export async function updateCategoryGoal(
+  id: string,
+  targetAmount: number,
+): Promise<CategoryGoal> {
+  const { goal } = await apiFetch<{ goal: CategoryGoal }>('/api/category-goals', {
+    method: 'PUT',
+    body: JSON.stringify({ id, targetAmount }),
+  });
+  return goal;
+}
+
+// ── Patrimônio físico (G4) ───────────────────────────────────────────────
+
+export async function fetchPhysicalAssets(): Promise<PhysicalAsset[]> {
+  const { assets } = await apiFetch<{ assets: PhysicalAsset[] }>('/api/physical-assets');
+  return assets;
+}
+
+export async function createPhysicalAsset(input: {
+  name: string;
+  type: PhysicalAsset['type'];
+  value: number;
+}): Promise<PhysicalAsset> {
+  const { asset } = await apiFetch<{ asset: PhysicalAsset }>('/api/physical-assets', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+  return asset;
+}
+
+export async function deletePhysicalAsset(id: string): Promise<void> {
+  await apiFetch<{ ok: boolean }>('/api/physical-assets', {
+    method: 'DELETE',
+    body: JSON.stringify({ id }),
+  });
+}
+
+// ── Cartões (G5) ─────────────────────────────────────────────────────────
+
+export async function createCard(input: {
+  name: string;
+  last4: string;
+  limit: number;
+  closeDay: number;
+  dueDay: number;
+  gradient: Card['gradient'];
+  variant?: string;
+}): Promise<Card> {
+  const { card } = await apiFetch<{ card: Card }>('/api/cards', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+  return card;
+}

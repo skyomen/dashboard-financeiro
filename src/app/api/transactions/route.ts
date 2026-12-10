@@ -26,3 +26,46 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: message }, { status: 500 });
   }
 }
+
+/**
+ * POST /api/transactions — cria um lançamento manual (receita ou despesa).
+ * Body: { description, amount, date (AAAA-MM-DD), category, type
+ * ('DEBIT' | 'CREDIT'), cardId?, channel? ('cartao' | 'pix' | 'boleto' |
+ * 'debito'), accountLabel?, isRecurring?, isFixed? }. Valores zero ou
+ * negativos e campos obrigatórios ausentes devolvem 400. O lançamento é
+ * uma Transaction real (não cria override).
+ */
+export async function POST(req: NextRequest) {
+  try {
+    const body = (await req.json()) as {
+      description?: string;
+      amount?: number;
+      date?: string;
+      category?: string;
+      type?: string;
+      cardId?: string;
+      channel?: string;
+      accountLabel?: string;
+      isRecurring?: boolean;
+      isFixed?: boolean;
+    };
+    const transaction = await getFinanceProvider().createTransaction({
+      description: typeof body.description === 'string' ? body.description : '',
+      amount: typeof body.amount === 'number' ? body.amount : NaN,
+      date: typeof body.date === 'string' ? body.date : '',
+      category: typeof body.category === 'string' ? body.category : '',
+      // Valores crus: a validação (tipo inválido, campos ausentes) é do
+      // provedor e devolve 400 com a mensagem.
+      type: body.type as 'DEBIT' | 'CREDIT',
+      cardId: typeof body.cardId === 'string' ? body.cardId : undefined,
+      channel: body.channel as 'cartao' | 'pix' | 'boleto' | 'debito' | undefined,
+      accountLabel: typeof body.accountLabel === 'string' ? body.accountLabel : undefined,
+      isRecurring: typeof body.isRecurring === 'boolean' ? body.isRecurring : undefined,
+      isFixed: typeof body.isFixed === 'boolean' ? body.isFixed : undefined,
+    });
+    return NextResponse.json({ transaction }, { status: 201 });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Erro ao criar movimentação.';
+    return NextResponse.json({ error: message }, { status: 400 });
+  }
+}

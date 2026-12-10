@@ -1,12 +1,15 @@
 import type { FinanceProvider } from '@/lib/data/provider';
 import type {
+  AccountSummary,
   Card,
+  CategoryGoal,
   ClosingChecklistItem,
   FixedBill,
   Installment,
   MonthKey,
   MonthSummary,
   PaymentMethod,
+  PhysicalAsset,
   ProjectionMonth,
   RecurrenceSuggestion,
   Transaction,
@@ -447,6 +450,207 @@ export class DbFinanceProvider implements FinanceProvider {
       }
     }
     return { suggestion, bill };
+  }
+
+  // ── Versão 2 (Fase 0) ──
+
+  /** Cria um lançamento manual. É uma Transaction real (não override). */
+  async createTransaction(input: {
+    description: string;
+    amount: number;
+    date: string;
+    category: string;
+    type: 'DEBIT' | 'CREDIT';
+    cardId?: string;
+    channel?: PaymentMethod;
+    accountLabel?: string;
+    isRecurring?: boolean;
+    isFixed?: boolean;
+  }): Promise<Transaction> {
+    const description = input.description.trim();
+    if (!description) throw new Error('Dê uma descrição para o lançamento.');
+    if (!Number.isFinite(input.amount) || input.amount <= 0) {
+      throw new Error('O valor precisa ser maior que zero.');
+    }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(input.date)) {
+      throw new Error('A data precisa estar no formato AAAA-MM-DD.');
+    }
+    const category = input.category.trim();
+    if (!category) throw new Error('Informe a categoria do lançamento.');
+    if (input.type !== 'DEBIT' && input.type !== 'CREDIT') {
+      throw new Error('O tipo precisa ser receita ou despesa.');
+    }
+    if (
+      input.channel !== undefined &&
+      !['cartao', 'pix', 'boleto', 'debito'].includes(input.channel)
+    ) {
+      throw new Error('A origem precisa ser cartão, Pix, boleto ou débito.');
+    }
+    const cards = await this.getCards();
+    if (input.channel === 'cartao' && input.cardId && !cards.some((c) => c.id === input.cardId)) {
+      throw new Error('Cartão não encontrado.');
+    }
+    const tx: Transaction = {
+      id: `tx-manual-${Date.now().toString(36)}-${Math.floor(Math.random() * 1e6).toString(36)}`,
+      description,
+      category,
+      amount: Math.round(input.amount * 100) / 100,
+      date: input.date,
+      type: input.type,
+      status: 'POSTED',
+      paymentType: 'SINGLE',
+      cardId: input.channel === 'cartao' ? input.cardId : undefined,
+      channel: input.channel,
+      accountLabel: input.accountLabel?.trim() || undefined,
+      isRecurring: input.isRecurring ?? false,
+      isFixed: input.isFixed ?? false,
+      recurrenceSource:
+        input.isRecurring !== undefined || input.isFixed !== undefined ? 'manual' : undefined,
+    };
+    await this.repo.upsertTransactions(USER_ID, [tx]);
+    // Marcadores explícitos: aprende a regra, como nas marcações manuais.
+    if (input.isRecurring !== undefined || input.isFixed !== undefined) {
+      await this.repo.saveTxFlag(USER_ID, {
+        txId: tx.id,
+        isRecurring: tx.isRecurring,
+        isFixed: tx.isFixed,
+      });
+      await this.repo.saveRecurrenceRule(USER_ID, {
+        descriptionKey: normalizeDescription(description),
+        isRecurring: tx.isRecurring ?? false,
+        isFixed: tx.isFixed ?? false,
+      });
+    }
+    return tx;
+  }
+
+  /** Saldos persistidos das contas (banco). Sem contas: []. */
+  async getAccounts(): Promise<AccountSummary[]> {
+    const rows = await this.repo.listAccounts(USER_ID);
+    return rows.map((a) => ({
+      id: a.id,
+      name: a.name,
+      type: a.type,
+      subtype: a.subtype,
+      balance: a.balance,
+      currencyCode: a.currencyCode,
+      itemId: a.itemId,
+    }));
+  }
+
+  async getCategoryGoals(): Promise<CategoryGoal[]> {
+    const rows = await this.repo.listCategoryGoals(USER_ID);
+    return rows.map((g) => ({ id: g.id, category: g.category, targetAmount: g.targetAmount }));
+  }
+
+  async setCategoryGoal(category: string, targetAmount: number): Promise<CategoryGoal> {
+    const name = category.trim();
+    if (!name) throw new Error('Informe a categoria da meta.');
+    if (!Number.isFinite(targetAmount) || targetAmount <= 0) {
+      throw new Error('A meta precisa ser maior que zero.');
+    }
+    const row = await this.repo.upsertCategoryGoal(USER_ID, {
+      category: name,
+      targetAmount: Math.round(targetAmount * 100) / 100,
+    });
+    return { id: row.id, category: row.category, targetAmount: row.targetAmount };
+  }
+
+  async updateCategoryGoal(id: string, targetAmount: number): Promise<CategoryGoal> {
+    const current = (await this.repo.listCategoryGoals(USER_ID)).find((g) => g.id === id);
+    if (!current) throw new Error('Meta não encontrada.');
+    if (!Number.isFinite(targetAmount) || targetAmount <= 0) {
+      throw new Error('A meta precisa ser maior que zero.');
+    }
+    const row = await this.repo.upsertCategoryGoal(USER_ID, {
+      category: current.category,
+      targetAmount: Math.round(targetAmount * 100) / 100,
+    });
+    return { id: row.id, category: row.category, targetAmount: row.targetAmount };
+  }
+
+  async listPhysicalAssets(): Promise<PhysicalAsset[]> {
+    const rows = await this.repo.listPhysicalAssets(USER_ID);
+    return rows.map((a) => ({
+      id: a.id,
+      name: a.name,
+      type: a.type as PhysicalAsset['type'],
+      value: a.value,
+    }));
+  }
+
+  async createPhysicalAsset(input: {
+    name: string;
+    type: PhysicalAsset['type'];
+    value: number;
+  }): Promise<PhysicalAsset> {
+    const name = input.name.trim();
+    if (!name) throw new Error('Dê um nome para o bem (ex.: Apartamento).');
+    if (!['IMOVEL', 'VEICULO', 'OUTRO'].includes(input.type)) {
+      throw new Error('O tipo precisa ser imóvel, veículo ou outro.');
+    }
+    if (!Number.isFinite(input.value) || input.value <= 0) {
+      throw new Error('O valor precisa ser maior que zero.');
+    }
+    const row = await this.repo.createPhysicalAsset(USER_ID, {
+      name,
+      type: input.type,
+      value: Math.round(input.value * 100) / 100,
+    });
+    return {
+      id: row.id,
+      name: row.name,
+      type: row.type as PhysicalAsset['type'],
+      value: row.value,
+    };
+  }
+
+  async deletePhysicalAsset(id: string): Promise<void> {
+    const all = await this.repo.listPhysicalAssets(USER_ID);
+    if (!all.some((a) => a.id === id)) throw new Error('Bem não encontrado.');
+    await this.repo.deletePhysicalAsset(USER_ID, id);
+  }
+
+  /** Cria um cartão manual (nome, final, limite, fechamento, vencimento). */
+  async createCard(input: {
+    name: string;
+    last4: string;
+    limit: number;
+    closeDay: number;
+    dueDay: number;
+    gradient: Card['gradient'];
+    variant?: string;
+  }): Promise<Card> {
+    const name = input.name.trim();
+    if (!name) throw new Error('Dê um nome para o cartão (ex.: Nubank).');
+    if (input.last4 && !/^\d{4}$/.test(input.last4)) {
+      throw new Error('Os últimos 4 dígitos precisam ter 4 números.');
+    }
+    if (!Number.isFinite(input.limit) || input.limit <= 0) {
+      throw new Error('O limite precisa ser maior que zero.');
+    }
+    if (!Number.isInteger(input.closeDay) || input.closeDay < 1 || input.closeDay > 31) {
+      throw new Error('O dia de fechamento precisa ser de 1 a 31.');
+    }
+    if (!Number.isInteger(input.dueDay) || input.dueDay < 1 || input.dueDay > 31) {
+      throw new Error('O dia de vencimento precisa ser de 1 a 31.');
+    }
+    if (!['nubank', 'btg', 'xp', 'itau', 'default'].includes(input.gradient)) {
+      throw new Error('Cor do cartão inválida.');
+    }
+    const card: Card = {
+      id: `card-manual-${Date.now().toString(36)}-${Math.floor(Math.random() * 1e6).toString(36)}`,
+      name,
+      variant: input.variant?.trim() ?? '',
+      last4: input.last4,
+      gradient: input.gradient,
+      limit: Math.round(input.limit * 100) / 100,
+      closeDay: input.closeDay,
+      dueDay: input.dueDay,
+      recurringCost: 0,
+    };
+    await this.repo.upsertCard(USER_ID, card);
+    return card;
   }
 
   // ── Resumo, projeção e checklist ───────────────────────────────────────

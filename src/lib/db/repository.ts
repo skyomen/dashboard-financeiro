@@ -97,6 +97,23 @@ export interface TxFlag {
   isFixed?: boolean;
 }
 
+/** Meta de gasto mensal por categoria (tabela category_goals). */
+export interface CategoryGoalRecord {
+  id: string;
+  userId: string;
+  category: string;
+  targetAmount: number;
+}
+
+/** Bem físico (tabela physical_assets): imóvel, veículo ou outro. */
+export interface PhysicalAssetRecord {
+  id: string;
+  userId: string;
+  name: string;
+  type: string; // 'IMOVEL' | 'VEICULO' | 'OUTRO'
+  value: number;
+}
+
 export interface FinanceRepository {
   // Cartões
   listCards(userId: string): Promise<Card[]>;
@@ -147,6 +164,20 @@ export interface FinanceRepository {
     userId: string,
     account: Omit<AccountRecord, 'id' | 'createdAt' | 'updatedAt'>,
   ): Promise<AccountRecord>;
+  // Metas de gasto por categoria (tabela category_goals)
+  listCategoryGoals(userId: string): Promise<CategoryGoalRecord[]>;
+  /** Cria ou atualiza a meta da categoria (única por usuário + categoria). */
+  upsertCategoryGoal(
+    userId: string,
+    goal: { category: string; targetAmount: number },
+  ): Promise<CategoryGoalRecord>;
+  // Patrimônio físico (tabela physical_assets)
+  listPhysicalAssets(userId: string): Promise<PhysicalAssetRecord[]>;
+  createPhysicalAsset(
+    userId: string,
+    asset: { name: string; type: string; value: number },
+  ): Promise<PhysicalAssetRecord>;
+  deletePhysicalAsset(userId: string, id: string): Promise<void>;
   // Receita mensal (soma das fontes do mês; 0 quando não há nenhuma)
   getRevenue(userId: string, month: string): Promise<number>;
   upsertRevenue(userId: string, month: string, amount: number, source?: string): Promise<RevenueRecord>;

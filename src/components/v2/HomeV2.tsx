@@ -1,0 +1,923 @@
+'use client';
+
+/**
+ * Home da versão 2 — Fase 1 do porto.
+ *
+ * Visual copiado da prévia (dashboard-financeiro-segunda-view, v63): month
+ * strip sincronizado, carousel com 2 slides, quick actions, aviso Pluggy,
+ * próximos vencimentos, transações recentes, cartões, patrimônio, gasto do
+ * mês, gastos por categoria e receita × despesas. Pull-to-refresh só na
+ * Home (puxada longa, ~260px).
+ *
+ * Zero dados fictícios: todo número vem da API (GET /api/dashboard,
+ * GET /api/transactions, GET /api/accounts, GET /api/physical-assets,
+ * GET /api/pluggy/items) ou é derivado dela; meses sem dados mostram
+ * estados vazios honestos. O modelo de faturamento vive em
+ * src/lib/billing.ts — nunca nos arrays da prévia.
+ *
+ * O 3º slide do carousel ("Saldo previsto") NÃO foi implementado: o
+ * usuário ainda não confirmou esse valor (plano §5).
+ */
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { currentMonthKey, formatBRL, monthLabel, monthShort, parseMonthKey, toMonthKey } from '@/lib/month';
+import { cycleRange, formatCycleRange } from '@/lib/billing';
+import type { AccountSummary, Card, PhysicalAsset, Transaction } from '@/lib/types';
+import type { DashboardResponse } from '@/lib/v2/api';
+import {
+  categoryIcon,
+  IconAdd,
+  IconCheck,
+  IconChevronRight,
+  IconFlow,
+  IconJump,
+  IconLink,
+  IconMore,
+  IconParcels,
+} from './icons';
+
+export type V1PageId = 'parcelas' | 'projecao' | 'cartoes' | 'contas';
+
+export interface HomeV2Props {
+  month: string;
+  onMonthChange: (m: string) => void;
+  data: DashboardResponse | null;
+  transactions: Transaction[];
+  accounts: AccountSummary[];
+  physicalAssets: PhysicalAsset[];
+  pluggyCount: number;
+  loading: boolean;
+  loadError: string | null;
+  onRefresh: () => Promise<void>;
+  onToast: (msg: string) => void;
+  onSwitchTab: (tab: 'moves' | 'analysis') => void;
+  onOpenV1Page: (page: V1PageId) => void;
+  onBgChange: (cls: string) => void;
+  onPtrPulling: (pulling: boolean) => void;
+}
+
+/** 24 meses do strip: jan/2026 – dez/2027 (contínuo, como na prévia). */
+const STRIP_MONTHS: string[] = Array.from({ length: 24 }, (_, i) => toMonthKey(2026, i));
+
+const PTR_TRIGGER = 260;
+const PTR_SPIN_FROM = 175;
+
+function fmtNum(v: number): string {
+  return v.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
+function dateBR(iso: string): string {
+  const [, m, d] = iso.split('-');
+  const short = monthShort(`2026-${m}`).toLowerCase();
+  return `${Number(d)}/${short}`;
+}
+
+function initials(desc: string): string {
+  const words = desc.trim().split(/\s+/).filter(Boolean);
+  return (words[0]?.[0] ?? '?').toUpperCase() + (words[1]?.[0] ?? '').toUpperCase();
+}
+
+function cardSkin(gradient: Card['gradient']): string {
+  switch (gradient) {
+    case 'nubank':
+      return 'mc-nu';
+    case 'btg':
+      return 'mc-dark';
+    case 'xp':
+      return 'mc-grad';
+    case 'itau':
+      return 'mc-blue';
+    default:
+      return 'mc-teal';
+  }
+}
+
+/** Animação de contagem do valor do hero (0 → alvo, 750ms, easeOutCubic). */
+function useCountUp(value: number): number {
+  const [display, setDisplay] = useState(value);
+  const prevRef = useRef(value);
+  useEffect(() => {
+    const from = prevRef.current;
+    prevRef.current = value;
+    if (from === value) {
+      setDisplay(value);
+      return;
+    }
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      setDisplay(value);
+      return;
+    }
+    let raf = 0;
+    const start = performance.now();
+    const tick = (t: number) => {
+      const p = Math.min(1, (t - start) / 750);
+      const e = 1 - Math.pow(1 - p, 3);
+      setDisplay(from + (value - from) * e);
+      if (p < 1) raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [value]);
+  return display;
+}
+
+export default function HomeV2(props: HomeV2Props) {
+  const {
+    month,
+    onMonthChange,
+    data,
+    transactions,
+    accounts,
+    physicalAssets,
+    pluggyCount,
+    loading,
+    loadError,
+    onRefresh,
+    onToast,
+    onSwitchTab,
+    onOpenV1Page,
+    onBgChange,
+    onPtrPulling,
+  } = props;
+
+  const summary = data?.summary ?? null;
+  const isEmpty = data?.isEmpty ?? true;
+  const currentKey = currentMonthKey();
+  const monthName = monthLabel(month).split(' de ')[0].toLowerCase();
+
+  /* ── Derivados dos dados reais ── */
+  const accountsBRL = useMemo(
+    () => accounts.filter((a) => (a.currencyCode || 'BRL') === 'BRL'),
+    [accounts],
+  );
+  const accountsUSD = useMemo(() => accounts.filter((a) => a.currencyCode === 'USD'), [accounts]);
+  const balanceBRL = useMemo(() => accountsBRL.reduce((s, a) => s + a.balance, 0), [accountsBRL]);
+  const balanceUSD = useMemo(() => accountsUSD.reduce((s, a) => s + a.balance, 0), [accountsUSD]);
+  const investments = useMemo(
+    () => accounts.filter((a) => a.type === 'INVESTMENT').reduce((s, a) => s + a.balance, 0),
+    [accounts],
+  );
+  const physicalTotal = useMemo(() => physicalAssets.reduce((s, a) => s + a.value, 0), [physicalAssets]);
+  const wealthTotal = balanceBRL + investments + physicalTotal;
+
+  const sortedTx = useMemo(
+    () => [...transactions].sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0)),
+    [transactions],
+  );
+  const recentTx = sortedTx.slice(0, 4);
+  const totalDebit = useMemo(
+    () => transactions.filter((t) => t.type === 'DEBIT').reduce((s, t) => s + t.amount, 0),
+    [transactions],
+  );
+  const oneOff = useMemo(
+    () =>
+      transactions
+        .filter((t) => t.type === 'DEBIT' && !t.isRecurring && !t.isFixed && t.paymentType !== 'INSTALLMENT')
+        .reduce((s, t) => s + t.amount, 0),
+    [transactions],
+  );
+  const revenue = summary?.revenue ?? 0;
+  const totalToPay = summary?.totalToPay ?? 0;
+  const categories = useMemo(
+    () => [...(summary?.categories ?? [])].sort((a, b) => b.amount - a.amount),
+    [summary],
+  );
+  const maxCategory = categories[0]?.amount ?? 0;
+
+  /* ── Carousel (2 slides confirmados) ── */
+  const [slide, setSlide] = useState(0);
+  const [dragX, setDragX] = useState(0);
+  const [dragging, setDragging] = useState(false);
+  const dragRef = useRef<{ startX: number; startY: number; startT: number; active: boolean }>({
+    startX: 0,
+    startY: 0,
+    startT: 0,
+    active: false,
+  });
+  const trackRef = useRef<HTMLDivElement>(null);
+
+  const bgForSlide = useCallback(
+    (s: number) => (s === 0 ? 'bg-brl' : balanceBRL >= 0 ? 'bg-green' : 'bg-reddark'),
+    [balanceBRL],
+  );
+
+  const goSlide = useCallback(
+    (s: number) => {
+      const next = Math.max(0, Math.min(1, s));
+      setSlide(next);
+      onBgChange(bgForSlide(next));
+    },
+    [bgForSlide, onBgChange],
+  );
+
+  // O fundo segue o slide; quando o saldo muda de sinal, reaplica.
+  useEffect(() => {
+    onBgChange(bgForSlide(slide));
+  }, [bgForSlide, slide, onBgChange]);
+
+  const totalToPayShown = useCountUp(totalToPay);
+  const balanceShown = useCountUp(balanceBRL);
+
+  function onCarouselPointerDown(e: React.PointerEvent<HTMLDivElement>) {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    dragRef.current = { startX: e.clientX, startY: e.clientY, startT: performance.now(), active: true };
+    e.currentTarget.setPointerCapture(e.pointerId);
+  }
+  function onCarouselPointerMove(e: React.PointerEvent<HTMLDivElement>) {
+    const d = dragRef.current;
+    if (!d.active) return;
+    const dx = e.clientX - d.startX;
+    const dy = e.clientY - d.startY;
+    if (!dragging && Math.abs(dx) > 8 && Math.abs(dx) > Math.abs(dy)) setDragging(true);
+    if (!dragging) return;
+    // Resistência nas bordas (não há 3º slide).
+    let resisted = dx;
+    if ((slide === 0 && dx > 0) || (slide === 1 && dx < 0)) resisted = dx * 0.4;
+    setDragX(resisted);
+  }
+  function onCarouselPointerUp(e: React.PointerEvent<HTMLDivElement>) {
+    const d = dragRef.current;
+    if (!d.active) return;
+    d.active = false;
+    if (dragging) {
+      const dx = e.clientX - d.startX;
+      const dt = Math.max(1, performance.now() - d.startT);
+      const width = trackRef.current?.clientWidth ?? 360;
+      const velocity = dx / dt;
+      if (dx < -width * 0.18 || velocity < -0.4) goSlide(slide + 1);
+      else if (dx > width * 0.18 || velocity > 0.4) goSlide(slide - 1);
+      setDragX(0);
+      setDragging(false);
+    }
+  }
+
+  /* ── Month strip ── */
+  const stripRef = useRef<HTMLDivElement>(null);
+  const stripAnimUntil = useRef(0);
+  const scrollTimer = useRef<number | null>(null);
+
+  const centerMonth = useCallback((key: string, behavior: ScrollBehavior) => {
+    const strip = stripRef.current;
+    if (!strip) return;
+    const item = strip.querySelector<HTMLElement>(`[data-key="${key}"]`);
+    if (!item) return;
+    stripAnimUntil.current = Date.now() + 520;
+    strip.scrollTo({ left: item.offsetLeft - (strip.clientWidth - item.offsetWidth) / 2, behavior });
+  }, []);
+
+  // Centraliza o mês selecionado (na montagem, sem animação; depois, suave).
+  const firstCenter = useRef(true);
+  useEffect(() => {
+    centerMonth(month, firstCenter.current ? 'auto' : 'smooth');
+    firstCenter.current = false;
+  }, [month, centerMonth]);
+
+  function onStripScroll() {
+    if (Date.now() < stripAnimUntil.current) return;
+    if (scrollTimer.current) window.clearTimeout(scrollTimer.current);
+    scrollTimer.current = window.setTimeout(() => {
+      const strip = stripRef.current;
+      if (!strip) return;
+      const center = strip.scrollLeft + strip.clientWidth / 2;
+      let bestEl: HTMLElement | null = null;
+      let bestDist = Infinity;
+      const items = strip.querySelectorAll<HTMLElement>('.m-item');
+      for (let i = 0; i < items.length; i++) {
+        const el = items[i];
+        const c = el.offsetLeft + el.offsetWidth / 2;
+        const dist = Math.abs(c - center);
+        if (dist < bestDist) {
+          bestDist = dist;
+          bestEl = el;
+        }
+      }
+      const key = bestEl?.dataset.key;
+      if (key && key !== month) onMonthChange(key);
+    }, 130);
+  }
+
+  const jumpVisible = month !== currentKey;
+  const jumpFlip = month > currentKey; // mês futuro → a seta aponta para trás
+
+  /* ── Pull-to-refresh (só na Home) ── */
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const ptrRef = useRef({ startY: 0, startX: 0, active: false, ready: false });
+  const [ptrOffset, setPtrOffset] = useState(0);
+  const [ptrSnap, setPtrSnap] = useState(false);
+  const [ptrLoading, setPtrLoading] = useState(false);
+  const [ptrVisible, setPtrVisible] = useState(0);
+
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    function onTouchStart(e: TouchEvent) {
+      if (el!.scrollTop <= 0) {
+        ptrRef.current = { startY: e.touches[0].clientY, startX: e.touches[0].clientX, active: true, ready: false };
+      }
+    }
+    function onTouchMove(e: TouchEvent) {
+      const p = ptrRef.current;
+      if (!p.active) return;
+      const dy = e.touches[0].clientY - p.startY;
+      const dx = e.touches[0].clientX - p.startX;
+      if (dy > 0 && el!.scrollTop <= 0 && Math.abs(dy) > Math.abs(dx) * 1.2) {
+        e.preventDefault();
+        const pull = 110 * (1 - Math.exp(-dy / 90));
+        setPtrSnap(false);
+        setPtrOffset(pull);
+        setPtrVisible(Math.min(1, pull / 120));
+        p.ready = pull >= PTR_TRIGGER;
+        onPtrPulling(pull > 2);
+      }
+    }
+    async function onTouchEnd() {
+      const p = ptrRef.current;
+      if (!p.active) return;
+      p.active = false;
+      if (p.ready) {
+        setPtrSnap(true);
+        setPtrOffset(54);
+        setPtrVisible(1);
+        setPtrLoading(true);
+        try {
+          await onRefresh();
+        } finally {
+          setPtrLoading(false);
+          setPtrOffset(0);
+          setPtrVisible(0);
+          onPtrPulling(false);
+        }
+      } else {
+        setPtrSnap(true);
+        setPtrOffset(0);
+        setPtrVisible(0);
+        onPtrPulling(false);
+      }
+    }
+    el.addEventListener('touchstart', onTouchStart, { passive: true });
+    el.addEventListener('touchmove', onTouchMove, { passive: false });
+    el.addEventListener('touchend', onTouchEnd);
+    el.addEventListener('touchcancel', onTouchEnd);
+    return () => {
+      el.removeEventListener('touchstart', onTouchStart);
+      el.removeEventListener('touchmove', onTouchMove);
+      el.removeEventListener('touchend', onTouchEnd);
+      el.removeEventListener('touchcancel', onTouchEnd);
+    };
+  }, [onRefresh, onPtrPulling]);
+
+  /* ── Promo Pluggy (só quando não há conexões; dispensável) ── */
+  const [promoDismissed, setPromoDismissed] = useState(false);
+  const showPromo = pluggyCount === 0 && !promoDismissed;
+
+  /* ── Próximos vencimentos ── */
+  const timeline = summary?.timeline ?? [];
+  const period = summary?.paymentPeriods?.[0];
+  const incomeDay = summary?.incomeDay ?? 5;
+  const timelineCovers = summary?.timelineCovers ?? true;
+  const periodTotalDue = period?.totalDue ?? timeline.filter((e) => e.kind !== 'income').reduce((s, e) => s + Math.abs(e.amount), 0);
+  const periodBalanceAfter = period?.balanceAfter ?? revenue - periodTotalDue;
+  const periodPct = revenue > 0 ? Math.round((periodTotalDue / revenue) * 100) : 0;
+
+  const cardById = useMemo(() => {
+    const map = new Map<string, Card>();
+    (data?.cards ?? []).forEach((c) => map.set(c.id, c));
+    return map;
+  }, [data]);
+
+  const gastoPct = totalDebit > 0 ? Math.round((oneOff / totalDebit) * 100) : 0;
+  const rxDespPct = revenue > 0 ? Math.round((totalDebit / revenue) * 100) : 0;
+  const rxSaldo = revenue - totalDebit;
+
+  const monthTitle = month === currentKey ? 'Gasto este mês' : `Gasto em ${monthName}`;
+
+  return (
+    <>
+      {/* Spinner do pull-to-refresh */}
+      <div
+        className={`ptr${ptrLoading ? ' loading' : ''}`}
+        style={{ opacity: ptrVisible, transform: ptrOffset > 0 && !ptrLoading ? `translateY(${ptrOffset * 0.45}px)` : undefined }}
+      >
+        <div
+          className="ptr-spin"
+          style={
+            !ptrLoading && ptrOffset > 0
+              ? { transform: `rotate(${Math.min(ptrOffset, PTR_TRIGGER) * 1.4}deg)` }
+              : undefined
+          }
+        />
+      </div>
+
+      <div className="scroll" id="home-scroll" ref={scrollRef}>
+        <div
+          className={`ptr-wrap${ptrSnap ? ' snap' : ''}`}
+          style={ptrOffset ? { transform: `translateY(${ptrOffset}px)` } : undefined}
+        >
+          {/* ── Month strip ── */}
+          <div className="month-strip-wrap">
+            <div className="month-strip" id="month-strip" ref={stripRef} onScroll={onStripScroll} aria-label="Mês de referência — deslize para trocar">
+              <div className="month-track" id="month-track">
+                {STRIP_MONTHS.map((key) => {
+                  const { year, monthIndex0 } = parseMonthKey(key);
+                  const isJan = monthIndex0 === 0;
+                  return (
+                    <span key={key} style={{ display: 'contents' }}>
+                      {isJan && <span className="m-year">{year}</span>}
+                      <button
+                        type="button"
+                        className={`m-item${key === month ? ' on' : ''}`}
+                        data-key={key}
+                        onClick={() => onMonthChange(key)}
+                        aria-current={key === month ? 'true' : undefined}
+                      >
+                        <span className="m-ab">{monthShort(key)}</span>
+                        <span className="m-yr">’{String(year).slice(2)}</span>
+                      </button>
+                    </span>
+                  );
+                })}
+              </div>
+            </div>
+            <button
+              type="button"
+              className={`month-jump${jumpVisible ? ' show' : ''}`}
+              onClick={() => onMonthChange(currentKey)}
+              aria-label="Voltar ao mês atual"
+              title="Voltar ao mês atual"
+            >
+              <IconJump style={jumpFlip ? { transform: 'scaleX(-1)' } : undefined} />
+            </button>
+          </div>
+
+          {/* ── Carousel ── */}
+          <div
+            className={`carousel${dragging ? ' dragging' : ''}`}
+            id="acct-carousel"
+            onPointerDown={onCarouselPointerDown}
+            onPointerMove={onCarouselPointerMove}
+            onPointerUp={onCarouselPointerUp}
+            onPointerCancel={onCarouselPointerUp}
+          >
+            <div
+              className="carousel-track"
+              ref={trackRef}
+              style={{ transform: `translateX(calc(${-slide * 100}% + ${dragX}px))` }}
+            >
+              <div className="slide" aria-hidden={slide !== 0}>
+                <div className="hero">
+                  <p className="acct-label">
+                    Total a pagar · <span>{monthName}</span>
+                  </p>
+                  <p className="balance">
+                    <small>R$</small> <span>{fmtNum(totalToPayShown)}</span>
+                  </p>
+                  <button type="button" className="contas-pill" onClick={() => onSwitchTab('moves')}>
+                    Contas <span style={{ color: 'var(--ink-55)' }}>›</span>
+                  </button>
+                  <p className="hero-sub">Faturas e contas fixas até o último vencimento do mês</p>
+                </div>
+              </div>
+              <div className="slide" aria-hidden={slide !== 1}>
+                <div className="hero">
+                  <p className="acct-label">Saldo atual · todas as contas</p>
+                  <p className="balance">
+                    <small>R$</small> <span>{fmtNum(balanceShown)}</span>
+                  </p>
+                  <button type="button" className="contas-pill" onClick={() => onSwitchTab('moves')}>
+                    Contas <span style={{ color: 'var(--ink-55)' }}>›</span>
+                  </button>
+                  <p className="hero-sub">
+                    {accountsUSD.length > 0
+                      ? 'Contas em BRL, no saldo de hoje · o saldo em USD está no Patrimônio'
+                      : 'Contas em BRL, no saldo de hoje'}
+                  </p>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div className="dots" id="acct-dots">
+            {[0, 1].map((i) => (
+              <i key={i} className={slide === i ? 'on' : ''} onClick={() => goSlide(i)} />
+            ))}
+          </div>
+
+          {/* ── Quick actions ── */}
+          <div className="quick" id="quick-actions">
+            <button type="button" onClick={() => onToast('Adicionar chega na Fase 2 — Movimentações')}>
+              <span className="qc">
+                <IconAdd />
+              </span>
+              Adicionar
+            </button>
+            <button type="button" onClick={() => onOpenV1Page('parcelas')}>
+              <span className="qc">
+                <IconParcels />
+              </span>
+              Parcelas
+            </button>
+            <button type="button" onClick={() => onOpenV1Page('projecao')}>
+              <span className="qc">
+                <IconFlow />
+              </span>
+              Fluxo de Caixa
+            </button>
+            <button type="button" onClick={() => onToast('O menu Mais chega na Fase 6 — Perfil e configurações')}>
+              <span className="qc">
+                <IconMore />
+              </span>
+              Mais
+            </button>
+          </div>
+
+          {/* ── Aviso Pluggy ── */}
+          {showPromo && (
+            <div className="promo" id="promo-card">
+              <div style={{ flex: 1 }}>
+                <h4>Seus cartões, sem planilha</h4>
+                <p>Conecte via Pluggy e veja limite, saldo consumido e a fatura de cada ciclo em um só lugar.</p>
+              </div>
+              <div className="promo-ic" aria-hidden="true">
+                <IconLink />
+              </div>
+              <button type="button" className="x" onClick={() => setPromoDismissed(true)} aria-label="Dispensar">
+                ✕
+              </button>
+            </div>
+          )}
+
+          {/* ── Erro de carregamento (banco inacessível) ── */}
+          {loadError && (
+            <div className="card" role="alert" style={{ borderColor: 'rgba(255,107,94,.4)' }}>
+              <p style={{ fontSize: '15px', fontWeight: 700, lineHeight: 1.35 }}>
+                Não consegui carregar seus dados
+              </p>
+              <p style={{ fontSize: '13.5px', color: 'var(--ink-55)', marginTop: 4, lineHeight: 1.5 }}>
+                O banco está inacessível no momento ({loadError}). Os números abaixo estão em zero até a
+                conexão voltar — nada foi inventado.
+              </p>
+            </div>
+          )}
+
+          <div className="stagger">
+            {/* ── Próximos vencimentos ── */}
+            <div>
+              <div className="sec-head">
+                <h3>Próximos vencimentos</h3>
+                <button type="button" onClick={() => onOpenV1Page('contas')}>
+                  Ver tudo
+                </button>
+              </div>
+              <div className="card">
+                {timeline.length === 0 ? (
+                  <p style={{ fontSize: '14.5px', color: 'var(--ink-55)', lineHeight: 1.5 }}>
+                    Nenhum vencimento neste mês.
+                    {isEmpty && ' Conecte suas contas ou cadastre lançamentos — até lá, os números ficam em zero.'}
+                  </p>
+                ) : (
+                  <>
+                    <div style={{ display: 'flex', gap: 13, alignItems: 'flex-start' }}>
+                      <span className="cover-ic">
+                        <IconCheck />
+                      </span>
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <p style={{ fontSize: '16.5px', fontWeight: 700, lineHeight: 1.3 }}>
+                          {timelineCovers
+                            ? `A receita do dia ${incomeDay} cobre os vencimentos`
+                            : `A receita do dia ${incomeDay} não cobre os vencimentos`}
+                        </p>
+                        <p style={{ fontSize: '13.5px', color: 'var(--ink-55)', marginTop: 3, lineHeight: 1.5 }}>
+                          {period ? (
+                            <>
+                              Os dias {period.startDay} e {period.endDay} somam{' '}
+                              <strong style={{ color: '#fff' }}>{formatBRL(periodTotalDue)}</strong> dos{' '}
+                              {formatBRL(revenue)} de receita. Depois de pagá-los, sobram{' '}
+                              <strong className={periodBalanceAfter >= 0 ? 'pos' : 'neg'}>
+                                {formatBRL(periodBalanceAfter)}
+                              </strong>
+                              .
+                            </>
+                          ) : (
+                            <>
+                              Os vencimentos do mês somam{' '}
+                              <strong style={{ color: '#fff' }}>{formatBRL(periodTotalDue)}</strong> dos{' '}
+                              {formatBRL(revenue)} de receita.
+                            </>
+                          )}
+                        </p>
+                      </div>
+                    </div>
+                    <div className="bar">
+                      <i className={timelineCovers ? 'ok' : ''} style={{ width: `${Math.min(100, periodPct)}%` }} />
+                    </div>
+                    <p style={{ fontSize: '12.5px', color: 'var(--ink-55)', marginTop: 8 }}>
+                      {periodPct}% da receita comprometida com os vencimentos
+                      {period ? ` dos dias ${period.startDay} e ${period.endDay}` : ' do mês'}
+                    </p>
+                    <div style={{ height: 1, background: 'rgba(255,255,255,.07)', margin: '14px 0 2px' }} />
+                    {timeline.slice(0, 4).map((ev) => (
+                      <div className="due-row" key={ev.id}>
+                        <span className={`due-day${ev.kind === 'income' ? ' in' : ''}`}>{ev.day}</span>
+                        <span className="grow">
+                          <span className="t1">{ev.label}</span>
+                          {ev.detail && <span className="t2">{ev.detail}</span>}
+                        </span>
+                        <strong className={ev.kind === 'income' ? 'pos' : ''}>
+                          {ev.kind === 'income' ? '+' : ''}
+                          {formatBRL(Math.abs(ev.amount))}
+                        </strong>
+                      </div>
+                    ))}
+                  </>
+                )}
+              </div>
+            </div>
+
+            {/* ── Transações recentes ── */}
+            <div>
+              <div className="sec-head">
+                <h3>Transações recentes</h3>
+                <button type="button" onClick={() => onSwitchTab('moves')}>
+                  Ver tudo
+                </button>
+              </div>
+              <div className="card" style={{ padding: '6px 18px' }}>
+                {recentTx.length === 0 ? (
+                  <p style={{ fontSize: '14.5px', color: 'var(--ink-55)', lineHeight: 1.5, padding: '12px 0' }}>
+                    Nenhum lançamento em {monthLabel(month).toLowerCase()}.
+                  </p>
+                ) : (
+                  recentTx.map((tx) => {
+                    const card = tx.cardId ? cardById.get(tx.cardId) : undefined;
+                    const sub = [
+                      dateBR(tx.date.slice(0, 10)),
+                      tx.category,
+                      tx.installmentNumber && tx.totalInstallments
+                        ? `${tx.installmentNumber}/${tx.totalInstallments}`
+                        : null,
+                      card ? card.name : tx.accountLabel,
+                    ]
+                      .filter(Boolean)
+                      .join(' · ');
+                    return (
+                      <div className="tx" key={tx.id}>
+                        <span className="tav">{initials(tx.description)}</span>
+                        <span className="tbody">
+                          <span className="tname">{tx.description}</span>
+                          <span className="tsub">{sub}</span>
+                        </span>
+                        <strong className={`tval ${tx.type === 'CREDIT' ? 'pos' : 'neg'}`}>
+                          {tx.type === 'CREDIT' ? '+' : '−'}
+                          {formatBRL(tx.amount)}
+                        </strong>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+
+            {/* ── Cartões ── */}
+            <div>
+              <div className="sec-head">
+                <h3>Cartões</h3>
+                <button type="button" onClick={() => onOpenV1Page('cartoes')}>
+                  Ver tudo
+                </button>
+              </div>
+              <div>
+                {(data?.cards ?? []).length === 0 ? (
+                  <div className="card">
+                    <p style={{ fontSize: '14.5px', color: 'var(--ink-55)', lineHeight: 1.5 }}>
+                      Nenhum cartão cadastrado ainda. Os cartões aparecem aqui quando você conectar via
+                      Pluggy ou cadastrar manualmente — o cadastro manual chega na Fase 3.
+                    </p>
+                  </div>
+                ) : (
+                  (data?.cards ?? []).map((card) => {
+                    const inv = summary?.cards.find((c) => c.cardId === card.id);
+                    const used = inv ? (card.limit * inv.limitUsedPct) / 100 : 0;
+                    const pct = inv ? Math.round(inv.limitUsedPct) : 0;
+                    const range = cycleRange(card, month);
+                    const rangeLabel = formatCycleRange(range.start, range.end);
+                    return (
+                      <button
+                        type="button"
+                        className="ccard"
+                        key={card.id}
+                        onClick={() => onOpenV1Page('cartoes')}
+                      >
+                        <span className={`mini-card ${cardSkin(card.gradient)}`}>
+                          <span
+                            className="mc-logo"
+                            style={{ fontSize: 10, fontWeight: 800, color: '#fff', letterSpacing: '.06em', textTransform: 'uppercase' }}
+                          >
+                            {card.name.split('·')[0].trim()}
+                          </span>
+                          <span
+                            className="mc-brand"
+                            style={{ fontSize: 9.5, fontWeight: 700, color: 'rgba(255,255,255,.9)' }}
+                          >
+                            {card.variant || `final ${card.last4}`}
+                          </span>
+                        </span>
+                        <span className="grow">
+                          <span className="n" style={{ display: 'block' }}>
+                            {card.name}
+                          </span>
+                          <span className="s" style={{ display: 'block' }}>
+                            Fecha dia {card.closeDay} · vence dia {card.dueDay} · {pct}% do limite
+                            {inv ? ` · ciclo ${rangeLabel}` : ''}
+                          </span>
+                          <span className="bar" style={{ display: 'block' }}>
+                            <i style={{ width: `${Math.min(100, pct)}%` }} />
+                          </span>
+                        </span>
+                        <span className="ccard-amt" style={{ textAlign: 'right' }}>
+                          <span style={{ display: 'block', fontWeight: 700 }}>{formatBRL(used)}</span>
+                          <span style={{ display: 'block', fontSize: '12.5px', color: 'var(--ink-55)' }}>
+                            de {formatBRL(card.limit)}
+                          </span>
+                        </span>
+                      </button>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+
+            {/* ── Patrimônio total ── */}
+            <div>
+              <div className="sec-head">
+                <h3>Patrimônio total</h3>
+                <button type="button" onClick={() => onToast('Investimentos e patrimônio físico chegam na Fase 7')}>
+                  Investimentos
+                </button>
+              </div>
+              <div className="card">
+                <p style={{ fontSize: 27, fontWeight: 800 }}>{formatBRL(wealthTotal)}</p>
+                <div className="minirow">
+                  <div className="ic">
+                    <svg width="25" height="25" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="M3.5 7.5A2.5 2.5 0 0 1 6 5h12a2.5 2.5 0 0 1 2.5 2.5V9" />
+                      <path d="M3.5 7.5V17A2.5 2.5 0 0 0 6 19.5h13A2.5 2.5 0 0 0 21.5 17v-5A2.5 2.5 0 0 0 19 9.5H6A2.5 2.5 0 0 1 3.5 7.5Z" />
+                      <circle cx="16.8" cy="14.2" r="1.15" fill="#fff" stroke="none" />
+                    </svg>
+                  </div>
+                  <div className="grow">
+                    <p className="t1">Saldo em contas</p>
+                    <p className="t2">Contas em BRL</p>
+                  </div>
+                  <p style={{ fontWeight: 700 }}>{formatBRL(balanceBRL)}</p>
+                </div>
+                {accountsUSD.length > 0 && (
+                  <div className="minirow">
+                    <div className="ic">
+                      <svg width="25" height="25" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                        <path d="M3.5 7.5A2.5 2.5 0 0 1 6 5h12a2.5 2.5 0 0 1 2.5 2.5V9" />
+                        <path d="M3.5 7.5V17A2.5 2.5 0 0 0 6 19.5h13A2.5 2.5 0 0 0 21.5 17v-5A2.5 2.5 0 0 0 19 9.5H6A2.5 2.5 0 0 1 3.5 7.5Z" />
+                        <circle cx="16.8" cy="14.2" r="1.15" fill="#fff" stroke="none" />
+                      </svg>
+                    </div>
+                    <div className="grow">
+                      <p className="t1">Contas em USD</p>
+                      <p className="t2">Sem conversão — saldo em dólar</p>
+                    </div>
+                    <p style={{ fontWeight: 700 }}>US$ {fmtNum(balanceUSD)}</p>
+                  </div>
+                )}
+                <div className="minirow">
+                  <div className="ic">
+                    <svg width="25" height="25" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="M3.5 17.5 9 11l3.5 3L19 7.5" />
+                      <path d="M14.5 7.5H19V12" />
+                    </svg>
+                  </div>
+                  <div className="grow">
+                    <p className="t1">Investimentos</p>
+                    <p className="t2">{investments > 0 ? 'Contas de investimento' : 'Virão do Pluggy'}</p>
+                  </div>
+                  <p style={{ fontWeight: 700 }}>{formatBRL(investments)}</p>
+                </div>
+                <div className="minirow">
+                  <div className="ic">
+                    <svg width="25" height="25" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="M4 11 12 4l8 7" />
+                      <path d="M6 9.5V20h12V9.5" />
+                      <path d="M10 20v-5h4v5" />
+                    </svg>
+                  </div>
+                  <div className="grow">
+                    <p className="t1">Patrimônio físico</p>
+                    <p className="t2">
+                      {physicalAssets.length > 0
+                        ? physicalAssets.map((a) => a.name).slice(0, 2).join(' · ') +
+                          (physicalAssets.length > 2 ? ` e mais ${physicalAssets.length - 2}` : '')
+                        : 'Nenhum bem cadastrado'}
+                    </p>
+                  </div>
+                  <p style={{ fontWeight: 700 }}>{formatBRL(physicalTotal)}</p>
+                </div>
+              </div>
+            </div>
+
+            {/* ── Gasto este mês (só pontuais) ── */}
+            <div>
+              <div className="sec-head">
+                <h3>{monthTitle}</h3>
+                <button type="button" onClick={() => onSwitchTab('analysis')}>
+                  Detalhes
+                </button>
+              </div>
+              <div className="card">
+                <p style={{ fontSize: 24, fontWeight: 800 }}>
+                  <span>{formatBRL(oneOff)}</span>{' '}
+                  <span style={{ fontSize: 14, color: 'var(--ink-55)', fontWeight: 500 }}>
+                    de <span>{formatBRL(totalDebit)}</span> de despesas do mês
+                  </span>
+                </p>
+                <div className="bar">
+                  <i style={{ width: `${gastoPct}%` }} />
+                </div>
+                <p style={{ fontSize: '13.5px', color: 'var(--ink-55)', marginTop: 10, lineHeight: 1.5 }}>
+                  Só lançamentos pontuais — parcelas e gastos recorrentes ficam de fora, porque já estão
+                  contados no total a pagar. <span>{gastoPct}% das despesas do mês</span>
+                </p>
+              </div>
+            </div>
+
+            {/* ── Gastos por categoria ── */}
+            <div>
+              <div className="sec-head">
+                <h3>Gastos por categoria</h3>
+                <button type="button" onClick={() => onToast('Categorias com metas chegam na Fase 7')}>
+                  Detalhes
+                </button>
+              </div>
+              <div className="card" style={{ padding: '6px 18px' }}>
+                {categories.length === 0 ? (
+                  <p style={{ fontSize: '14.5px', color: 'var(--ink-55)', lineHeight: 1.5, padding: '12px 0' }}>
+                    Nenhum gasto por categoria neste mês.
+                  </p>
+                ) : (
+                  categories.map((cat) => {
+                    const { Icon, cls } = categoryIcon(cat.name);
+                    const pct = maxCategory > 0 ? Math.round((cat.amount / maxCategory) * 100) : 0;
+                    return (
+                      <div className="minirow" key={cat.categoryId}>
+                        <div className={`ic cat-ic ${cls}`} style={cls ? undefined : { color: cat.color }}>
+                          <Icon />
+                        </div>
+                        <div className="grow">
+                          <p className="t1">{cat.name}</p>
+                          <div className="bar">
+                            <i style={{ width: `${Math.max(pct, 2)}%` }} />
+                          </div>
+                        </div>
+                        <p style={{ fontWeight: 700 }}>{formatBRL(cat.amount)}</p>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+
+            {/* ── Receita × despesas ── */}
+            <div>
+              <div className="sec-head">
+                <h3>Receita × despesas</h3>
+              </div>
+              <div className="card">
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '14.5px' }}>
+                  <span style={{ color: 'var(--ink-72)' }}>Receita do mês</span>
+                  <strong>{formatBRL(revenue)}</strong>
+                </div>
+                <div className="bar">
+                  <i style={{ width: '100%', background: 'linear-gradient(90deg,#2ee6a8,#5eead4)' }} />
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '14.5px', marginTop: 16 }}>
+                  <span style={{ color: 'var(--ink-72)' }}>Despesas do mês</span>
+                  <strong>{formatBRL(totalDebit)}</strong>
+                </div>
+                <div className="bar">
+                  <i style={{ width: `${Math.min(100, rxDespPct)}%` }} />
+                </div>
+                <p style={{ fontSize: '14.5px', marginTop: 16 }}>
+                  Saldo do mês{' '}
+                  <strong className={rxSaldo >= 0 ? 'pos' : 'neg'} style={{ float: 'right' }}>
+                    {rxSaldo >= 0 ? '+' : '−'}
+                    {formatBRL(Math.abs(rxSaldo))}
+                  </strong>
+                </p>
+              </div>
+            </div>
+          </div>
+
+          {loading && (
+            <p style={{ textAlign: 'center', fontSize: '13px', color: 'var(--ink-38)', padding: '8px 0 20px' }}>
+              Carregando seus dados…
+            </p>
+          )}
+        </div>
+      </div>
+    </>
+  );
+}

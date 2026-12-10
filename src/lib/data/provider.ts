@@ -1,11 +1,14 @@
 import type {
+  AccountSummary,
   Card,
+  CategoryGoal,
   ClosingChecklistItem,
   FixedBill,
   Installment,
   MonthKey,
   MonthSummary,
   PaymentMethod,
+  PhysicalAsset,
   ProjectionMonth,
   RecurrenceSuggestion,
   Transaction,
@@ -88,4 +91,46 @@ export interface FinanceProvider {
     action: 'confirm' | 'dismiss',
     kind?: 'fixed' | 'recurring',
   ): Promise<{ suggestion: RecurrenceSuggestion; bill: FixedBill | null }>;
+  // ── Versão 2 (Fase 0) ──
+  /** Cria um lançamento manual (receita ou despesa). Não cria override:
+   * o lançamento novo é uma Transaction real. */
+  createTransaction(input: {
+    description: string;
+    amount: number;
+    date: string;
+    category: string;
+    type: 'DEBIT' | 'CREDIT';
+    cardId?: string;
+    channel?: PaymentMethod;
+    accountLabel?: string;
+    isRecurring?: boolean;
+    isFixed?: boolean;
+  }): Promise<Transaction>;
+  /** Saldos persistidos das contas (lidos do banco, nunca da Pluggy ao
+   * vivo). Sem contas, devolve [] — nunca saldo inventado. */
+  getAccounts(): Promise<AccountSummary[]>;
+  /** Metas de gasto por categoria (tabela category_goals). */
+  getCategoryGoals(): Promise<CategoryGoal[]>;
+  /** Cria ou atualiza a meta da categoria. */
+  setCategoryGoal(category: string, targetAmount: number): Promise<CategoryGoal>;
+  /** Atualiza a meta existente pelo id (404 quando não existe). */
+  updateCategoryGoal(id: string, targetAmount: number): Promise<CategoryGoal>;
+  /** Patrimônio físico (tabela physical_assets). */
+  listPhysicalAssets(): Promise<PhysicalAsset[]>;
+  createPhysicalAsset(input: {
+    name: string;
+    type: PhysicalAsset['type'];
+    value: number;
+  }): Promise<PhysicalAsset>;
+  deletePhysicalAsset(id: string): Promise<void>;
+  /** Cria um cartão manual (nome, final, limite, fechamento, vencimento). */
+  createCard(input: {
+    name: string;
+    last4: string;
+    limit: number;
+    closeDay: number;
+    dueDay: number;
+    gradient: Card['gradient'];
+    variant?: string;
+  }): Promise<Card>;
 }

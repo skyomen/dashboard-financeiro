@@ -10,8 +10,10 @@
  */
 import type {
   AccountRecord,
+  CategoryGoalRecord,
   CategoryRecord,
   FinanceRepository,
+  PhysicalAssetRecord,
   PluggyItemRecord,
   RecurrenceRule,
   RevenueRecord,
@@ -31,6 +33,8 @@ export class MemoryRepository implements FinanceRepository {
   private accounts = new Map<string, AccountRecord>();
   private revenues: RevenueRecord[] = [];
   private categories = new Map<string, CategoryRecord>();
+  private categoryGoals = new Map<string, CategoryGoalRecord>(); // chave: `${userId}|${category}`
+  private physicalAssets = new Map<string, PhysicalAssetRecord>();
   private paidFixedBills = new Set<string>(); // `${billId}|${month}`
   // ── Modelo de contas fixas e recorrentes (camadas 1–3) ──
   private deletedFixedBillIds = new Set<string>();
@@ -235,6 +239,55 @@ export class MemoryRepository implements FinanceRepository {
   }
   async markFixedBillPaid(_userId: string, billId: string, month: string): Promise<void> {
     this.paidFixedBills.add(`${billId}|${month}`);
+  }
+
+  // ── Metas por categoria e patrimônio físico ──
+  async listCategoryGoals(userId: string): Promise<CategoryGoalRecord[]> {
+    return [...this.categoryGoals.values()]
+      .filter((g) => g.userId === userId)
+      .sort((a, b) => a.category.localeCompare(b.category, 'pt-BR'));
+  }
+  async upsertCategoryGoal(
+    userId: string,
+    goal: { category: string; targetAmount: number },
+  ): Promise<CategoryGoalRecord> {
+    const key = `${userId}|${goal.category}`;
+    const existing = this.categoryGoals.get(key);
+    if (existing) {
+      existing.targetAmount = goal.targetAmount;
+      return existing;
+    }
+    const rec: CategoryGoalRecord = {
+      id: `goal-${Date.now().toString(36)}-${Math.floor(Math.random() * 1e6).toString(36)}`,
+      userId,
+      category: goal.category,
+      targetAmount: goal.targetAmount,
+    };
+    this.categoryGoals.set(key, rec);
+    return rec;
+  }
+  async listPhysicalAssets(userId: string): Promise<PhysicalAssetRecord[]> {
+    return [...this.physicalAssets.values()]
+      .filter((a) => a.userId === userId)
+      .sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
+  }
+  async createPhysicalAsset(
+    userId: string,
+    asset: { name: string; type: string; value: number },
+  ): Promise<PhysicalAssetRecord> {
+    const rec: PhysicalAssetRecord = {
+      id: `asset-${Date.now().toString(36)}-${Math.floor(Math.random() * 1e6).toString(36)}`,
+      userId,
+      name: asset.name,
+      type: asset.type,
+      value: asset.value,
+    };
+    this.physicalAssets.set(rec.id, rec);
+    return rec;
+  }
+  async deletePhysicalAsset(userId: string, id: string): Promise<void> {
+    const rec = this.physicalAssets.get(id);
+    if (rec?.userId === userId) this.physicalAssets.delete(id);
   }
 }
 

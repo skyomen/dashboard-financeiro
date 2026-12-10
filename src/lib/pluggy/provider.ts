@@ -3,13 +3,16 @@ import { syncAllItems, syncItem } from '@/lib/pluggy/sync';
 import type { SyncAllResult, SyncItemResult } from '@/lib/pluggy/sync';
 import type { FinanceProvider } from '@/lib/data/provider';
 import type {
+  AccountSummary,
   Card,
+  CategoryGoal,
   ClosingChecklistItem,
   FixedBill,
   Installment,
   MonthKey,
   MonthSummary,
   PaymentMethod,
+  PhysicalAsset,
   ProjectionMonth,
   RecurrenceSuggestion,
   Transaction,
@@ -135,5 +138,58 @@ export class PluggyFinanceProvider implements FinanceProvider {
     kind?: 'fixed' | 'recurring',
   ): Promise<{ suggestion: RecurrenceSuggestion; bill: FixedBill | null }> {
     return this.delegate.resolveSuggestion(id, action, kind);
+  }
+
+  // ── Versão 2 (Fase 0): delegação 1:1 ao DbFinanceProvider. ──
+
+  createTransaction(input: {
+    description: string;
+    amount: number;
+    date: string;
+    category: string;
+    type: 'DEBIT' | 'CREDIT';
+    cardId?: string;
+    channel?: PaymentMethod;
+    accountLabel?: string;
+    isRecurring?: boolean;
+    isFixed?: boolean;
+  }): Promise<Transaction> {
+    return this.delegate.createTransaction(input);
+  }
+  getAccounts(): Promise<AccountSummary[]> {
+    return this.delegate.getAccounts();
+  }
+  getCategoryGoals(): Promise<CategoryGoal[]> {
+    return this.delegate.getCategoryGoals();
+  }
+  setCategoryGoal(category: string, targetAmount: number): Promise<CategoryGoal> {
+    return this.delegate.setCategoryGoal(category, targetAmount);
+  }
+  updateCategoryGoal(id: string, targetAmount: number): Promise<CategoryGoal> {
+    return this.delegate.updateCategoryGoal(id, targetAmount);
+  }
+  listPhysicalAssets(): Promise<PhysicalAsset[]> {
+    return this.delegate.listPhysicalAssets();
+  }
+  createPhysicalAsset(input: {
+    name: string;
+    type: PhysicalAsset['type'];
+    value: number;
+  }): Promise<PhysicalAsset> {
+    return this.delegate.createPhysicalAsset(input);
+  }
+  deletePhysicalAsset(id: string): Promise<void> {
+    return this.delegate.deletePhysicalAsset(id);
+  }
+  createCard(input: {
+    name: string;
+    last4: string;
+    limit: number;
+    closeDay: number;
+    dueDay: number;
+    gradient: Card['gradient'];
+    variant?: string;
+  }): Promise<Card> {
+    return this.delegate.createCard(input);
   }
 }

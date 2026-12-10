@@ -27,8 +27,10 @@ import type {
 } from '@prisma/client';
 import type {
   AccountRecord,
+  CategoryGoalRecord,
   CategoryRecord,
   FinanceRepository,
+  PhysicalAssetRecord,
   PluggyItemRecord,
   RecurrenceRule,
   RevenueRecord,
@@ -186,6 +188,36 @@ function toRevenue(row: PrismaRevenue): RevenueRecord {
 
 function toCategory(row: PrismaCategory): CategoryRecord {
   return { id: row.id, userId: row.userId, name: row.name, color: row.color };
+}
+
+function toCategoryGoal(row: {
+  id: string;
+  userId: string;
+  category: string;
+  targetAmount: Prisma.Decimal;
+}): CategoryGoalRecord {
+  return {
+    id: row.id,
+    userId: row.userId,
+    category: row.category,
+    targetAmount: num(row.targetAmount),
+  };
+}
+
+function toPhysicalAsset(row: {
+  id: string;
+  userId: string;
+  name: string;
+  type: string;
+  value: Prisma.Decimal;
+}): PhysicalAssetRecord {
+  return {
+    id: row.id,
+    userId: row.userId,
+    name: row.name,
+    type: row.type,
+    value: num(row.value),
+  };
 }
 
 export class PrismaFinanceRepository implements FinanceRepository {
@@ -697,6 +729,57 @@ export class PrismaFinanceRepository implements FinanceRepository {
       create: { userId, name, color },
     });
     return toCategory(row);
+  }
+
+  // ── Metas por categoria ────────────────────────────────────────────────
+
+  async listCategoryGoals(userId: string): Promise<CategoryGoalRecord[]> {
+    await this.ensureDefaultUser();
+    const rows = await this.db.categoryGoal.findMany({
+      where: { userId },
+      orderBy: { category: 'asc' },
+    });
+    return rows.map(toCategoryGoal);
+  }
+
+  async upsertCategoryGoal(
+    userId: string,
+    goal: { category: string; targetAmount: number },
+  ): Promise<CategoryGoalRecord> {
+    await this.ensureDefaultUser();
+    const row = await this.db.categoryGoal.upsert({
+      where: { userId_category: { userId, category: goal.category } },
+      update: { targetAmount: dec(goal.targetAmount) },
+      create: { userId, category: goal.category, targetAmount: dec(goal.targetAmount) },
+    });
+    return toCategoryGoal(row);
+  }
+
+  // ── Patrimônio físico ──────────────────────────────────────────────────
+
+  async listPhysicalAssets(userId: string): Promise<PhysicalAssetRecord[]> {
+    await this.ensureDefaultUser();
+    const rows = await this.db.physicalAsset.findMany({
+      where: { userId },
+      orderBy: { name: 'asc' },
+    });
+    return rows.map(toPhysicalAsset);
+  }
+
+  async createPhysicalAsset(
+    userId: string,
+    asset: { name: string; type: string; value: number },
+  ): Promise<PhysicalAssetRecord> {
+    await this.ensureDefaultUser();
+    const row = await this.db.physicalAsset.create({
+      data: { userId, name: asset.name, type: asset.type, value: dec(asset.value) },
+    });
+    return toPhysicalAsset(row);
+  }
+
+  async deletePhysicalAsset(userId: string, id: string): Promise<void> {
+    await this.ensureDefaultUser();
+    await this.db.physicalAsset.deleteMany({ where: { userId, id } });
   }
 
   // ── Pagamento de contas fixas no mês ───────────────────────────────────

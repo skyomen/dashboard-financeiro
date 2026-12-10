@@ -54,9 +54,9 @@ const PAGE_META: Record<Page, { title: string; subtitle: string }> = {
   },
 };
 
-export default function Dashboard() {
+export default function Dashboard({ initialPage }: { initialPage?: Page } = {}) {
   const [month, setMonth] = useState<string>(currentMonthKey());
-  const [page, setPage] = useState<Page>('visao');
+  const [page, setPage] = useState<Page>(initialPage ?? 'visao');
   const [cardFilter, setCardFilter] = useState<string>('all'); // 'all' ou cardId
   const [data, setData] = useState<
     (DashboardData & { provider?: 'mock' | 'db'; isEmpty?: boolean }) | null
