@@ -1069,7 +1069,26 @@ Decisões do usuário (2026-12-10, todas respondidas) executadas em ordem, um it
    aparecem em nenhum total, lista ou tela. "Saldo em contas" continua
    somando só contas BRL.
 5. **NÃO apagar** o artefato de prévia `dashboard-financeiro-segunda-view` (referência da entrega).
-6. **Patrimônio sem dobrar** — contas INVESTMENT do Pluggy entram SOMENTE em investimentos, nunca no "Saldo em contas".
+6. **Patrimônio sem dobrar** — FEITO em 2026-12-10 (commit
+   2e5e79a993e6879bf43edab8f39926662183d787, deploy
+   dpl_6CPTSPxY8H9CHqpijpfBjcoYzxrr READY). Contas INVESTMENT do Pluggy
+   entram SOMENTE em investimentos, nunca no "Saldo em contas": o
+   `computeWealth` (`src/lib/v2/analysis.ts`) somava uma conta INVESTMENT
+   em BRL duas vezes — em `balanceBRL` (todas as contas BRL) e em
+   `investments`. Corrigido em 3 pontos + 1 de passagem: `computeWealth`
+   (`balanceBRL` agora exclui `type === 'INVESTMENT'`), a Home
+   (`HomeV2.tsx`: `accountsBRL`/`balanceBRL`, o que corrige também o
+   Patrimônio total da Home e o "Saldo previsto" = saldo em contas −
+   total a pagar) e o Patrimônio (`WealthV2.tsx`, via `computeWealth`);
+   de passagem, o "Saldo real de hoje" do Fluxo de Caixa (`CashFlowV2.tsx`)
+   passou a usar a mesma regra. Total continua: saldo em contas (BRL,
+   sem investimento) + investimentos (BRL) + bens físicos; USD fora de
+   tudo (item 4, intacto). Verificado com o `computeWealth` real:
+   corrente BRL 10.000 + investimento BRL 20.000 + investimento USD
+   7.000 + bem físico 420.000 → `balanceBRL` 10.000, `investments`
+   20.000, `physicalTotal` 420.000, total 450.000 (antes: 470.000,
+   dobrado). Typecheck 0 erros, build OK, ao vivo: GET / 307→/login,
+   /api/dashboard 401, /login 200.
 7. **Fundos sólidos vs vidro** — EM ESPERA, não mexer.
 8. **Adicionar (Home)** — construir a sheet "Nova movimentação" totalmente funcional (via `POST /api/transactions`).
 9. **"Comprometido 6 meses"** — usar o committed total da projeção (mesmo do Fluxo de Caixa).
