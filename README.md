@@ -1,6 +1,8 @@
-# Dashboard Financeiro
+# Dashboard Financeiro — Settle
 
 Dashboard pessoal de finanças — gastos por cartão **e** por categoria, faturas, parcelas em aberto, contas fixas, receita × despesa e projeção de valores já comprometidos nos próximos meses (com alerta de mês que já começa negativo).
+
+O app se chama **Settle** ("Suas contas, resolvidas.") e usa a interface da **versão 2**: telas inspiradas no Revolut — Home com carrossel de valores e tira de meses, Movimentações, Análise em 6 capítulos, Cartões com mini-mapa de ATMs, Parcelas, Contas fixas, Fluxo de Caixa, Categorias com metas e Patrimônio — com splash e login na identidade Settle (tipografia Sora, logotipo do kit `brand/`). Os dados são sempre reais: tudo vem do banco via API, ou é derivado dela; sem dados, o app mostra estados vazios honestos, nunca números inventados.
 
 Rebuild em Next.js do modelo visual original, já preparado para receber dados reais via **Pluggy (Open Finance)** e banco de dados (Prisma). Por padrão roda com o **provedor de banco** (`FINANCE_PROVIDER=db`): lê do Postgres (Supabase) quando `DATABASE_URL` está definida, senão do repositório em memória (vazio — estados vazios honestos, nada inventado). O provedor com dados fictícios só vale com `FINANCE_PROVIDER=mock` explícito, para desenvolvimento.
 
@@ -69,7 +71,7 @@ Tempo estimado: 30–45 minutos. Tudo abaixo usa plano gratuito. Você vai preci
 ### Passo 6 — Webhook da Pluggy (para os dados atualizarem sozinhos)
 
 1. No painel da Pluggy (aplicação → **Webhooks**), cadastre `https://<seu-domínio>/api/pluggy/webhook` com o mesmo `PLUGGY_WEBHOOK_SECRET` do Passo 3.
-2. No app, abra a área da Pluggy e conecte pelo widget escolhendo **MeuPluggy** (não o banco direto, não o Sandbox) e autorize. Pronto: contas e transações passam a sincronizar e o dashboard lê do banco.
+2. No app, abra a **tela de Cartões** (ícone no topo da Home) e toque em **Adicionar via OpenFinance**: conecte pelo widget escolhendo **MeuPluggy** (não o banco direto, não o Sandbox) e autorize. Pronto: contas e transações passam a sincronizar e o dashboard lê do banco.
 
 ### Passo 7 — Conferir se deu tudo certo
 
@@ -158,11 +160,15 @@ Sem `DATABASE_URL`, o app continua funcionando com o repositório em memória �
 
 ```
 ┌───────────────────────────── navegador ─────────────────────────────┐
-│  page.tsx → Dashboard (client)                                      │
-│    ├─ MonthSelector + ThemeToggle (header)                          │
-│    ├─ KPIs, RevenueChart (recharts), categorias, cartões,           │
-│    │  parcelas, contas fixas, checklist, projeção                   │
-│    └─ PluggyPanel (pede connect token ao backend)                   │
+│  page.tsx → V2Shell (client, src/components/v2/)                    │
+│    ├─ HomeV2 (carrossel, tira de meses, cartões, vencimentos,       │
+│    │  categorias, patrimônio) + pull-to-refresh                     │
+│    ├─ MovesV2 (lista, filtros em sheet, busca, edição em sheet)    │
+│    ├─ AnalysisV2 + AnalysisDeck (6 capítulos) + CashFlowV2          │
+│    ├─ CardsV2 (skins, sync, add manual/OpenFinance) + AtmMap       │
+│    ├─ ParcelsV2, FixedV2 (+ FixedBillSheet), CategoriesV2,          │
+│    │  WealthV2, ProfileV2, SearchV2                                 │
+│    └─ PluggyConnectLauncher (widget Pluggy, na tela de Cartões)     │
 └───────────────┬──────────────────────────────┬──────────────────────┘
                 │ fetch /api/dashboard         │ POST /api/pluggy/*
 ┌───────────────▼──────────────────────────────▼──────────────────────┐
@@ -227,7 +233,7 @@ Tudo que o usuário gasta num mês, ele paga no mês seguinte. O mês do dashboa
 1. **Fatura do mês M** de um cartão = gastos do dia (closeDay + 1) do mês M-1 até o dia closeDay do mês M. Ex.: cartão que fecha no dia 1 — gastos de 02/dez a 01/jan pertencem à fatura de janeiro, paga em janeiro. O dia de fechamento pode não existir no mês (dia 31 em fevereiro): vale o último dia do mês.
 2. **Atribuição por data**: cada movimentação com data cai na fatura do ciclo que contém a data (`invoiceMonthForDate`). Parcelas também: cada cobrança mensal cai no dia `chargeDay` do parcelamento, e o valor entra na fatura do ciclo daquele dia. A fatura exibida no mês é a soma dos gastos do ciclo — não há mais valor fixo por mês.
 3. **"A pagar" do mês** = faturas cujo **vencimento** cai no mês + contas fixas com vencimento no mês. O vencimento é o dueDay: se dueDay > closeDay, vence no mesmo mês; senão, no mês seguinte (ex.: fecha dia 28, vence dia 5 → a fatura de dezembro vence em 05/jan). Por isso a fatura do ciclo de dezembro pode ser paga em janeiro — é o modelo do usuário.
-4. **Linha do tempo do dinheiro** (`MoneyTimeline`): a receita chega no dia 5 e depois vêm os vencimentos em ordem, com o saldo acumulado depois de cada um. Vencimentos com até 3 dias de distância formam um período de pagamento. O painel diz se a receita cobre tudo que vence no mês e quanto falta quando não cobre.
+4. **Linha do tempo do dinheiro** (Próximos vencimentos, na Home): a receita chega no dia 5 e depois vêm os vencimentos em ordem, com o saldo acumulado depois de cada um. Vencimentos com até 3 dias de distância formam um período de pagamento. O painel diz se a receita cobre tudo que vence no mês e quanto falta quando não cobre.
 5. **Fechamento e vencimento são editáveis por cartão** (botão no card da página de Cartões, `PATCH /api/cards/[id]`, persistido no repositório — no banco quando há `DATABASE_URL`, senão em memória). O ciclo é recalculado a partir dos novos dias.
 6. **Contas fixas pagas no cartão** já estão dentro da fatura (a cobrança aparece como movimentação do ciclo) e **não** somam no total de fixas, para não contar duas vezes — na página de Contas elas levam o selo "Na fatura". A projeção de 60 meses usa as faturas por ciclo + fixas fora do cartão. (No provedor mock, julho ainda soma um custo anual fictício de R$ 5.000 e receita menor — no provedor de banco não há custo anual fictício: sem dados, o mês projeta 0.)
 
@@ -259,9 +265,9 @@ Tudo que o usuário gasta num mês, ele paga no mês seguinte. O mês do dashboa
 
 ## Próximos passos
 
-1. **Pluggy — terminar o sync:** ligar o widget (`react-pluggy-connect`) no `PluggyPanel` com o connect token; no `onSuccess`, salvar o `itemId` (`PluggyItem`) via API; implementar o sync lendo contas/transações/faturas da API da Pluggy e persistindo em `Transaction`/`Account`/`Installment`/`Revenue` (usar `pluggyId` para não duplicar) e atualizando `pluggy_items.lastSyncAt`. O dashboard já lê do banco (`DbFinanceProvider`, padrão) — nada mais precisa mudar na tela.
+1. **Pluggy — terminar o sync:** ligar o widget (`react-pluggy-connect`, via `PluggyConnectLauncher`) na tela de Cartões com o connect token; no `onSuccess`, salvar o `itemId` (`PluggyItem`) via API; implementar o sync lendo contas/transações/faturas da API da Pluggy e persistindo em `Transaction`/`Account`/`Installment`/`Revenue` (usar `pluggyId` para não duplicar) e atualizando `pluggy_items.lastSyncAt`. O dashboard já lê do banco (`DbFinanceProvider`, padrão) — nada mais precisa mudar na tela.
 2. **Webhook:** confirmar o header de assinatura na documentação atual da Pluggy, implementar o re-sync no `POST /api/pluggy/webhook` e atualizar `PluggyItem.lastSyncAt`.
-3. **Refinamentos:** criação manual de lançamentos novos pela UI (a edição de lançamentos já existe — ver seção acima), notificações de fatura próxima do vencimento, e projeção de até 120 meses na tela (o modelo já suporta — `getProjection(month, 120)`).
+3. **Refinamentos:** criação manual de lançamentos novos pela UI (o botão Adicionar da Home ainda é um aviso — a edição de lançamentos já existe, ver seção acima), notificações de fatura próxima do vencimento, e projeção de até 120 meses na tela (o modelo já suporta — `getProjection(month, 120)`).
 
 ---
 

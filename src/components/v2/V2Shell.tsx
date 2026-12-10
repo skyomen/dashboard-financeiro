@@ -22,6 +22,10 @@
  * já é v2 (Fase 3), o Fluxo de Caixa já é v2 (Fase 5, CashFlowV2) e
  * Perfil/Configurações/Mais/Busca já são v2 (Fase 6) — overlays e sheet
  * sobre a Home, com dados reais.
+ *
+ * Fase 8: a ponte para as páginas v1 saiu — todos os destinos do
+ * `openV1Page` já são overlays v2 e os componentes v1 foram removidos
+ * do repositório (o código continua no histórico do Git).
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { currentMonthKey } from '@/lib/month';
@@ -43,7 +47,6 @@ import {
   type DashboardResponse,
   type FixedBillsResponse,
 } from '@/lib/v2/api';
-import Dashboard, { type Page } from '@/components/Dashboard';
 import { loadPrefs, savePrefs, type V2Prefs } from '@/lib/v2/prefs';
 import AnalysisDeck from './AnalysisDeck';
 import AnalysisV2 from './AnalysisV2';
@@ -61,7 +64,6 @@ import { SETTLE_LOGO_CREME_SVG } from './logo';
 import {
   IconAnalysisTab,
   IconAnalysisTop,
-  IconArrowLeft,
   IconCardsTop,
   IconHome,
   IconMoves,
@@ -83,7 +85,6 @@ export default function V2Shell() {
   const [goals, setGoals] = useState<CategoryGoal[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [v1Page, setV1Page] = useState<Page | null>(null);
   const [ptrPulling, setPtrPulling] = useState(false);
 
   /* ── Cartões v2 (Fase 3): overlay sobre a Home. `cardsOpenId` abre o
@@ -96,8 +97,7 @@ export default function V2Shell() {
   }, []);
 
   /* ── Parcelas + Contas fixas v2 (Fase 4): overlays sobre a Home.
-     Abertos via openV1Page ('parcelas'/'contas'), que intercepta antes
-     da ponte v1. ── */
+     Abertos via openV1Page ('parcelas'/'contas'). ── */
   const [parcelsOpen, setParcelsOpen] = useState(false);
   const [fixedOpen, setFixedOpen] = useState(false);
 
@@ -290,7 +290,8 @@ export default function V2Shell() {
   const refresh = useCallback(() => load(month), [load, month]);
 
   /* Parcelas, Contas fixas e Fluxo de Caixa já são v2 (Fases 4 e 5) —
-     abrem como overlay; o resto continua na ponte v1 até a sua fase. */
+     abrem como overlay. (Fase 8: a ponte v1 que ficava no fim deste
+     despachante saiu junto com os componentes v1.) */
   const openV1Page = useCallback((page: V1PageId) => {
     if (page === 'parcelas') {
       setParcelsOpen(true);
@@ -304,43 +305,7 @@ export default function V2Shell() {
       setCashFlowOpen(true);
       return;
     }
-    setV1Page(page);
   }, []);
-
-  /* ── Ponte para as páginas v1 (tela cheia, com volta) ── */
-  if (v1Page) {
-    return (
-      <div>
-        <button
-          type="button"
-          onClick={() => setV1Page(null)}
-          style={{
-            position: 'fixed',
-            top: 14,
-            left: 14,
-            zIndex: 80,
-            display: 'inline-flex',
-            alignItems: 'center',
-            gap: 6,
-            minHeight: 40,
-            padding: '0 16px',
-            borderRadius: 999,
-            background: 'rgba(18,24,30,.72)',
-            border: '1px solid rgba(255,255,255,.16)',
-            color: '#fff',
-            fontSize: 14,
-            fontWeight: 600,
-            backdropFilter: 'blur(16px)',
-            WebkitBackdropFilter: 'blur(16px)',
-            cursor: 'pointer',
-          }}
-        >
-          <IconArrowLeft /> Voltar à Home
-        </button>
-        <Dashboard initialPage={v1Page} />
-      </div>
-    );
-  }
 
   const cards = data?.cards ?? [];
   const profileInitial = profile.name.trim().charAt(0).toUpperCase() || 'M';

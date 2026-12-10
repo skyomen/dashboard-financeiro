@@ -11,9 +11,9 @@ const PluggyConnect = dynamic(() => import('react-pluggy-connect').then((m) => m
 });
 
 /**
- * Botão + widget Pluggy Connect, compartilhado pelo PluggyPanel (Visão
- * geral) e pelo PluggyConnections (Cartões): os dois fluxos abrem o mesmo
- * widget e terminam do mesmo jeito.
+ * Botão + widget Pluggy Connect, usado pela tela de Cartões v2 (CardsV2):
+ * o fluxo abre o widget e termina do mesmo jeito para o add manual e o
+ * add via OpenFinance.
  *
  * Fluxo (nada aqui finge conexão antes do onSuccess):
  *   1. Clique → POST /api/pluggy/connect-token (só o servidor vê o

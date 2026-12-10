@@ -91,36 +91,9 @@ section[id] {
   scroll-margin-top: 84px;
 }
 
-/* ── Painéis ── */
-.panel {
-  background: var(--panel);
-  border: 1px solid var(--line-soft);
-  border-radius: 24px;
-  padding: 22px;
-  backdrop-filter: blur(10px);
-  position: relative;
-  transition: background-color 0.35s ease, border-color 0.35s ease;
-}
-.panel::after {
-  content: '';
-  position: absolute;
-  top: 0;
-  left: 22px;
-  right: 22px;
-  height: 1px;
-  background: linear-gradient(90deg, transparent, rgba(86, 182, 232, 0.18), transparent);
-}
-
-.kpi-hero {
-  background: linear-gradient(135deg, rgba(86, 182, 232, 0.12), rgba(86, 182, 232, 0.03) 55%), var(--panel);
-  border-color: rgba(86, 182, 232, 0.28);
-}
-.kpi-hero .kpi-value {
-  color: var(--cyan);
-  text-shadow: var(--hero-glow);
-}
-
-/* ── Cartões de crédito (gradientes suaves, menos saturados) ── */
+/* ── Cartões de crédito (gradientes suaves, menos saturados).
+   Usado pela v2 (CardsV2 monta `cc-<gradient>` no cartão grande e
+   `cardSkin()` no mini-card) — não apagar. ── */
 .ccard {
   border-radius: 24px;
   padding: 20px;
@@ -148,45 +121,10 @@ section[id] {
 .cc-itau { background: linear-gradient(135deg, #17407f, #2b62b8 60%, #122e57); }
 .cc-default { background: linear-gradient(135deg, #273449, #3a4a63 60%, #1a2436); }
 
-/* ── Barras ── */
-.bar-track {
-  height: 8px;
-  border-radius: 99px;
-  background: var(--track);
-  overflow: hidden;
-}
-.bar-fill {
-  height: 100%;
-  border-radius: 99px;
-  transition: width 0.6s cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-/* ── Abas de páginas (estilo Revolut: pílulas, acento contido) ── */
-.page-tab {
-  flex: none;
-  border-radius: 999px;
-  border: 1px solid var(--line-soft);
-  background: var(--panel);
-  color: var(--muted);
-  padding: 9px 16px;
-  font-size: 14px;
-  font-weight: 600;
-  cursor: pointer;
-  transition: background-color 0.2s ease, color 0.2s ease, border-color 0.2s ease;
-  white-space: nowrap;
-}
-.page-tab:hover { color: var(--txt); border-color: var(--line); }
-.page-tab[aria-current='page'] {
-  background: var(--cyan-dim);
-  border-color: rgba(86, 182, 232, 0.45);
-  color: var(--cyan);
-}
-
-.fade { animation: fadeIn 0.45s ease both; }
-@keyframes fadeIn {
-  from { opacity: 0; transform: translateY(5px); }
-  to { opacity: 1; transform: none; }
-}
+/* ── Fase 8: as regras da v1 (.panel, .kpi-hero, .bar-track/.bar-fill,
+   .page-tab, .fade) saíram junto com os componentes v1. O resto deste
+   arquivo continua: variáveis de tema, fundo do body, .ccard e os
+   gradientes .cc-* (usados pela v2). ── */
 @media (prefers-reduced-motion: reduce) {
   * { animation: none !important; transition: none !important; }
   html { scroll-behavior: auto; }

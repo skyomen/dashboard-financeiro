@@ -28,7 +28,8 @@
  *   duas vezes, como em summary.totalFixed e na projeção).
  */
 import { useEffect, useMemo, useState } from 'react';
-import { addMonths, formatBRL, monthLabel, monthShort } from '@/lib/month';
+import { addMonths, formatBRL, monthLabel } from '@/lib/month';
+import { monthAbbr } from '@/lib/v2/analysis';
 import type { Card, FixedBill, Installment } from '@/lib/types';
 import type { DashboardResponse, FixedBillsResponse } from '@/lib/v2/api';
 import FixedBillSheet from './FixedBillSheet';
@@ -63,11 +64,9 @@ function parcSeriesAll(installments: Installment[]): number[] {
   return out;
 }
 
-/** "dez/26" a partir de uma chave de mês. */
-function monthAbbr(key: string): string {
-  const [, y] = key.split('-');
-  return `${monthShort(key).toLowerCase()}/${y.slice(2)}`;
-}
+/* monthAbbr vive em src/lib/v2/analysis.ts (única definição; "dez/26").
+   A cópia local que havia aqui usava o 2º campo da chave ("12") e
+   `slice(2)` devolvia "" — os rótulos saíam "dez/" sem o ano. */
 
 const BLUE = '#6ea8ff';
 const GREEN = '#2ee6a8';

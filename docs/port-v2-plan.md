@@ -629,6 +629,58 @@ como mudança dedicada.
 
 ### Fase 8 — Limpeza e encerramento
 
+**FEITA em 2026-12-10 (commit a incluir no push Fase 8).** Removidos os
+12 componentes v1 (`Dashboard`, `TransactionsPage`, `CardsPage`,
+`FixedBillsPage`, `ProjectionChart`, `MoneyTimeline`, `MonthSelector`,
+`BottomNav`, `ThemeToggle`, `RevenueChart`, `PluggyPanel`,
+`PluggyConnections`) — nenhum era mais importado por nada: a ponte v1
+no `V2Shell` já estava morta (o `V1PageId` só tinha
+'parcelas'/'contas'/'projecao', todos interceptados para os overlays v2
+antes do `setV1Page`), então a ponte saiu junto (import do `Dashboard`,
+estado `v1Page`, bloco "Voltar à Home" e o fallthrough do
+`openV1Page`). `PluggyConnectLauncher` fica (usado pela `CardsV2`) e
+teve só o comentário atualizado. O CSS antigo podado foi só o que era
+provadamente v1 em `globals.css` (`.panel`, `.kpi-hero`, `.bar-track`/`.bar-fill`,
+`.page-tab`, `.fade`); o resto do arquivo fica — `.ccard` e os
+gradientes `.cc-*` são usados pela v2 (`cc-<gradient>` no cartão grande
+da `CardsV2`), assim como as variáveis de tema e o fundo do `body`.
+Corrigido o bug do `monthAbbr` em `ParcelsV2.tsx` (Fase 5): a cópia
+local usava o 2º campo da chave ("12") e `slice(2)` devolvia "" —
+"dez/" sem o ano. Agora importa o `monthAbbr` compartilhado de
+`src/lib/v2/analysis.ts` ("dez/26"); verificado no overlay renderizado
+em jsdom (rótulos dez/26, jan/27, fev/27, mar/27, abr/27, mai/27;
+nenhum rótulo sem ano). Revisão final verificada localmente (código +
+jsdom, modo mock e modo db): top blur em 5 camadas neutras
+(6/13/24/39/58px, sem saturação/tinta/linha), tabbar em pílula fosca
+(blur 18px), transições `screenIn .55s`, `.scroll` com
+`padding-bottom: calc(156px + safe-area)`, pull-to-refresh só na Home
+com gatilho em ~260px, Sora em títulos/valores grandes/botões com
+Inter no corpo, `tabular-nums` herdado no `.v2`, botões com borda
+transparente e blur neutro de 24px, login e splash com a logo do Claude
+e a tagline "Suas contas, resolvidas.", e estados vazios honestos em
+modo db (o erro conhecido do pooler `.co` vira banner de erro, nunca
+número inventado). README atualizado: o guia de amigos descreve a v2
+(Settle, telas v2, splash + login) e o diagrama de arquitetura trocou
+`Dashboard`/`MonthSelector`/`ThemeToggle`/`PluggyPanel` pelo
+`V2Shell` + telas v2; o modelo por instância (fork + Supabase + Vercel
++ Pluggy próprios, sem segredos compartilhados) e a regra "senhas nunca
+vão para o git" continuam iguais. **Limitação do push por snapshot:
+o mecanismo não apaga arquivos — os 12 arquivos v1 continuam no
+GitHub mesmo depois deste push; só o código local saiu (o histórico do
+Git guarda tudo).** Verificado localmente: typecheck 0 erros, build
+OK, servidor de produção local em modo mock (login 307→/login,
+/api/dashboard 401 sem auth, /login 200, Home + Parcelas + Movimentações
++ Análise renderizando em jsdom) e em modo db (o erro conhecido do
+pooler `.co`; Home 200 com banner de erro + estados vazios). Falta
+verificar no celular do usuário: visual final das telas, gestos
+(carrossel, tira de meses, pull-to-refresh) e transições com os dados
+reais dele (o banco continua inacessível pelo pooler `.co`, então hoje
+veria os estados vazios honestos). **Pendente de confirmação do
+usuário:** apagar a prévia da v2 (artefato); a definição de Patrimônio
+(possível dupla contagem de contas INVESTMENT em `computeWealth` — não
+alterada nesta fase); o 3º valor do carrossel (Saldo previsto); a foto
+e o nome do perfil persistentes (G7, hoje só na sessão).
+
 - Remover os componentes da v1 (`Dashboard`, `TransactionsPage`,
   `CardsPage`, `FixedBillsPage`, `ProjectionChart`, `MoneyTimeline`,
   `MonthSelector`, `BottomNav`, `ThemeToggle` se substituído) e o CSS
