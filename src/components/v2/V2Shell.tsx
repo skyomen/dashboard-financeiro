@@ -448,7 +448,9 @@ export default function V2Shell() {
             aria-label="Perfil"
           >
             {photoUrl ? <img className="profile-img" src={photoUrl} alt="" /> : profileInitial}
-            <span className="dot" />
+            {/* Sem bolinha vermelha (.dot): removida a pedido do usuário
+                (2026-12-10, Tarefa 4) — era um selo decorativo sem função
+                (nenhum estado de notificação por trás). Não repor. */}
           </button>
           <button type="button" className="search-pill" onClick={() => setSearchOpen(true)}>
             <IconSearch />
