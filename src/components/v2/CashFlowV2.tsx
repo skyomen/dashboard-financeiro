@@ -158,7 +158,7 @@ export default function CashFlowV2(props: CashFlowV2Props) {
 
             {slice.length === 0 ? (
               <p style={{ fontSize: '14.5px', color: 'var(--ink-55)', padding: '14px 0 4px' }}>
-                Sem projeção para os próximos meses — os dados chegam com o sync da Pluggy ou com os lançamentos
+                Sem projeção para os próximos meses — os dados chegam com a sincronização do banco ou com os lançamentos
                 cadastrados no app.
               </p>
             ) : (

@@ -38,6 +38,7 @@ import { createCard,
   type DashboardResponse,
   type PluggyItem, friendlyError, isFriendlyErrorMessage } from '@/lib/v2/api';
 import PluggyConnectLauncher from '@/components/PluggyConnectLauncher';
+import { OpenFinanceLogo, OpenFinanceSymbol } from './OpenFinanceLogo';
 import { bankLogoSrc, brandLogo } from './cardLogos';
 import { cardSkin } from './HomeV2';
 import { IconCheck, IconClose } from './icons';
@@ -65,12 +66,14 @@ export interface CardsV2Props {
 /** Limite de conexões do Meu Pluggy (o "de 5" da prévia). */
 const PLUGGY_LIMIT = 5;
 
+// Rótulos só de cor (rodada 3, tarefa 9): sem nomes de bancos. Os
+// valores internos dos gradientes não mudam.
 const GRADIENT_OPTIONS: { value: Card['gradient']; label: string }[] = [
-  { value: 'default', label: 'Padrão (azul-petróleo)' },
-  { value: 'nubank', label: 'Roxo (Nubank)' },
-  { value: 'btg', label: 'Azul-escuro (BTG)' },
-  { value: 'xp', label: 'Preto (XP)' },
-  { value: 'itau', label: 'Azul (Itaú)' },
+  { value: 'default', label: 'Padrão' },
+  { value: 'nubank', label: 'Roxo' },
+  { value: 'btg', label: 'Azul-escuro' },
+  { value: 'xp', label: 'Preto' },
+  { value: 'itau', label: 'Azul' },
 ];
 
 function dateBR(iso: string): string {
@@ -203,7 +206,7 @@ export default function CardsV2(props: CardsV2Props) {
         if (syncedTimer.current) window.clearTimeout(syncedTimer.current);
         syncedTimer.current = window.setTimeout(() => setSyncedId(null), 2200);
         await Promise.all([loadAll(), onRefresh()]);
-        onToast('Cartão sincronizado via Pluggy');
+        onToast('Cartão sincronizado.');
       } catch (err) {
         onToast(friendlyError(err, 'Falha na sincronização.'));
       } finally {
@@ -326,11 +329,12 @@ export default function CardsV2(props: CardsV2Props) {
         <div className="scroll no-nav">
           <h2 className="screen-title">Cartões</h2>
 
-          {/* ── Integração Pluggy: só "N de 5", sem listar conexões ── */}
+          {/* ── Conexões: contador "N de 5" + barras,
+              sem listar conexões e sem frase explicativa ── */}
           <div className="card" style={{ marginTop: 10 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
-              <span className="pluggy-tile" aria-hidden>
-                Pluggy
+              <span className="of-tile" aria-hidden>
+                <OpenFinanceLogo height={18} />
               </span>
               <div style={{ flex: 1, minWidth: 0 }}>
                 <div
@@ -342,13 +346,13 @@ export default function CardsV2(props: CardsV2Props) {
                   }}
                 >
                   <p style={{ fontSize: 14, color: 'var(--ink-55)', fontWeight: 600 }}>
-                    Conexões Pluggy
+                    Conexões
                   </p>
-                  <p style={{ fontSize: 21, fontWeight: 800 }}>
+                  <p style={{ fontSize: 21, fontWeight: 800, whiteSpace: 'nowrap' }}>
                     {activeItems.length} de {PLUGGY_LIMIT}
                   </p>
                 </div>
-                <div className="pluggy-bars" aria-hidden="true">
+                <div className="of-bars" aria-hidden="true">
                   {Array.from({ length: PLUGGY_LIMIT }, (_, i) => (
                     <i key={i} className={i < pluggyUsed ? 'used' : ''} />
                   ))}
@@ -382,14 +386,14 @@ export default function CardsV2(props: CardsV2Props) {
                 Nenhum cartão cadastrado ainda. Conecte um banco via Open Finance ou cadastre um cartão
                 manualmente — ele aparece aqui com limite, fatura e ciclo.
               </p>
-              <div style={{ display: 'flex', gap: 10, marginTop: 14 }}>
-                <button type="button" className="cta ghosty" style={{ flex: 1 }} onClick={() => setSheet('manual')}>
-                  Add manual
-                </button>
-                <button type="button" className="cta" style={{ flex: 1.4 }} onClick={() => setSheet('pluggy')}>
-                  Conectar via OpenFinance
-                </button>
-              </div>
+              <button
+                type="button"
+                className="cta"
+                style={{ width: '100%', marginTop: 14 }}
+                onClick={() => setSheet('add')}
+              >
+                Adicionar cartão
+              </button>
             </div>
           ) : (
             cards.map((card) => {
@@ -482,11 +486,25 @@ export default function CardsV2(props: CardsV2Props) {
       {/* ── Sheets ── */}
       <Scrim open={sheetOpen} onClick={closeSheets} />
 
-      {/* Add cartão: manual ou OpenFinance */}
+      {/* Adicionar cartão: Open Finance em destaque (recomendado),
+          manual continua visível logo abaixo */}
       <Sheet open={sheet === 'add'} keepMounted ariaLabel="Adicionar novo cartão">
         <div className="grab" />
         <h3>Adicionar novo cartão</h3>
         <p className="sub">Conta pessoal</p>
+        <button type="button" className="sheet-row of-featured" onClick={() => setSheet('pluggy')}>
+          <span className="ic of-ic" aria-hidden>
+            <OpenFinanceSymbol size={30} />
+          </span>
+          <span className="grow">
+            <span className="t1">
+              Conectar via Open Finance <span className="of-badge">Recomendado</span>
+            </span>
+            <br />
+            <span className="t2">Traz cartões, faturas e parcelas automaticamente</span>
+          </span>
+          <span style={{ color: 'var(--ink-55)', fontSize: 22 }}>›</span>
+        </button>
         <button type="button" className="sheet-row" onClick={() => setSheet('manual')}>
           <span className="ic" aria-hidden>
             <svg width="27" height="27" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round">
@@ -496,36 +514,22 @@ export default function CardsV2(props: CardsV2Props) {
             </svg>
           </span>
           <span className="grow">
-            <span className="t1">Add cartão manual</span>
+            <span className="t1">Adicionar cartão manual</span>
             <br />
             <span className="t2">Cadastro manual · nome, limite, fechamento e vencimento</span>
-          </span>
-          <span style={{ color: 'var(--ink-55)', fontSize: 22 }}>›</span>
-        </button>
-        <button type="button" className="sheet-row" onClick={() => setSheet('pluggy')}>
-          <span className="ic" aria-hidden>
-            <svg width="27" height="27" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round">
-              <path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7" />
-              <path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7" />
-            </svg>
-          </span>
-          <span className="grow">
-            <span className="t1">Add via OpenFinance</span>
-            <br />
-            <span className="t2">Conectar o banco pela Pluggy · traz cartões, faturas e parcelas</span>
           </span>
           <span style={{ color: 'var(--ink-55)', fontSize: 22 }}>›</span>
         </button>
       </Sheet>
 
       {/* Add manual */}
-      <Sheet open={sheet === 'manual'} keepMounted ariaLabel="Add cartão manual">
+      <Sheet open={sheet === 'manual'} keepMounted ariaLabel="Adicionar cartão manual">
         <div className="grab" />
-        <h3>Add cartão manual</h3>
-        <p className="sub">Cadastro manual, sem conexão Pluggy — o cartão entra na lista com o ciclo que você informar.</p>
+        <h3>Adicionar cartão manual</h3>
+        <p className="sub">Cadastro manual, sem conexão com o banco — o cartão entra na lista com o ciclo que você informar.</p>
         <div className="field">
           <label htmlFor="mc-name">Nome do cartão</label>
-          <input id="mc-name" value={mcName} onChange={(e) => setMcName(e.target.value)} placeholder="Ex.: Nubank · Roxinho" />
+          <input id="mc-name" value={mcName} onChange={(e) => setMcName(e.target.value)} placeholder="Ex.: Cartão principal" />
         </div>
         <div className="frow">
           <div className="field">
@@ -567,17 +571,21 @@ export default function CardsV2(props: CardsV2Props) {
         </div>
       </Sheet>
 
-      {/* Add via OpenFinance */}
-      <Sheet open={sheet === 'pluggy'} keepMounted ariaLabel="Add via OpenFinance — Pluggy Connect">
+      {/* Conectar via Open Finance: o widget abre em modal
+          centralizado sobre Cartões (portal no .v2.device) */}
+      <Sheet open={sheet === 'pluggy'} keepMounted ariaLabel="Conectar via Open Finance">
         <div className="grab" />
-        <h3>Add via OpenFinance</h3>
+        <h3>Conectar via Open Finance</h3>
         <p className="sub">
-          Conecte seu banco pelo Open Finance (Pluggy) para trazer cartões, faturas e parcelas
-          automaticamente. A conexão aparece no contador “N de 5” — no máximo 5 conexões.
+          Conecte seu banco pelo Open Finance para trazer cartões, faturas e parcelas
+          automaticamente. Você autoriza no ambiente do seu banco — suas credenciais não passam
+          pelo app.
         </p>
         <PluggyConnectLauncher
           label="Conectar via Open Finance"
           buttonClassName="cta"
+          onToast={onToast}
+          onModalOpen={() => setSheet(null)}
           onConnected={async () => {
             await Promise.all([loadAll(), onRefresh()]);
             setSheet(null);
@@ -682,7 +690,7 @@ export default function CardsV2(props: CardsV2Props) {
                   <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginTop: 16, background: 'rgba(255,255,255,.06)', border: '1px solid rgba(255,255,255,.09)', borderRadius: 16, padding: '13px 15px' }}>
                     <span className="sync-dot" />
                     <div style={{ flex: 1, minWidth: 0 }}>
-                      <p style={{ fontSize: 14.5, fontWeight: 600 }}>Conectado via Pluggy</p>
+                      <p style={{ fontSize: 14.5, fontWeight: 600 }}>Conectado via Open Finance</p>
                       <p style={{ fontSize: 13, color: 'var(--ink-55)' }}>
                         Última sincronização: {formatLastSync(item.lastSyncAt)}
                       </p>
@@ -709,7 +717,7 @@ export default function CardsV2(props: CardsV2Props) {
                   </div>
                 ) : (
                   <p style={{ fontSize: 13, color: 'var(--ink-55)', marginTop: 14 }}>
-                    Cartão sem conexão Pluggy — atualizado manualmente.
+                    Cartão sem conexão com o banco — atualizado manualmente.
                   </p>
                 )}
 

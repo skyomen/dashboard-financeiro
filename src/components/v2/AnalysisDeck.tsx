@@ -383,7 +383,7 @@ export default function AnalysisDeck(props: AnalysisDeckProps) {
               <p className="deck-cap">em contas e investimentos hoje</p>
               {future60.length === 0 ? (
                 <p style={{ textAlign: 'center', color: 'var(--ink-55)', fontSize: '15.5px', padding: '24px 0' }}>
-                  Sem projeção para os próximos meses — os dados chegam com o sync da Pluggy ou com os
+                  Sem projeção para os próximos meses — os dados chegam com a sincronização do banco ou com os
                   lançamentos cadastrados no app.
                 </p>
               ) : (

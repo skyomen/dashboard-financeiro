@@ -1,6 +1,7 @@
 'use client';
 
 import { useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { isFriendlyErrorMessage } from '@/lib/friendly-error';
 import dynamic from 'next/dynamic';
 
@@ -12,21 +13,33 @@ const PluggyConnect = dynamic(() => import('react-pluggy-connect').then((m) => m
 });
 
 /**
- * Botão + widget Pluggy Connect, usado pela tela de Cartões v2 (CardsV2):
- * o fluxo abre o widget e termina do mesmo jeito para o add manual e o
- * add via OpenFinance.
+ * Botão + widget de conexão via Open Finance, usado pela tela de
+ * Cartões v2 (CardsV2). O nome do provedor só aparece dentro do
+ * próprio widget, depois do clique em conectar — nas páginas do app a
+ * marca é Open Finance (rodada 3, entrega 3, tarefa 7).
+ *
+ * Modal centralizado: o SDK injeta um overlay `position: fixed` e o
+ * modal como irmão em fluxo normal dentro do elemento onde é montado.
+ * Montado dentro da sheet (transform + backdrop-filter + overflow),
+ * o fixed virava relativo à sheet e o modal ficava recortado dentro
+ * da bandeja — "abre dentro da bandeja e não dá para ver a página".
+ * Por isso o widget agora monta via portal no nível do `.v2.device`,
+ * num host próprio (`.connect-host`, cards.css) que é o bloco
+ * contenedor do fixed e centraliza o modal sobre a página de Cartões,
+ * acima de overlay/sheet/tabbar e abaixo do toast. Fechar/cancelar
+ * desmonta o host e volta para Cartões intacta.
  *
  * Fluxo (nada aqui finge conexão antes do onSuccess):
  *   1. Clique → POST /api/pluggy/connect-token (só o servidor vê o
- *      CLIENT_ID/CLIENT_SECRET; o frontend só recebe o accessToken, válido
- *      30 min) → abre o widget com `includeSandbox` em dev.
- *   2. onSuccess `{ item }` → POST /api/pluggy/items salva o itemId (com
- *      o nome do banco) → POST /api/pluggy/sync traz contas, transações,
- *      faturas e parcelas.
- *   3. onError/onClose sem sucesso → mensagem honesta, nenhuma conexão é
- *      criada nem contada.
- *
- * `includeSandbox` é true fora de produção (bancos de teste da Pluggy).
+ *      CLIENT_ID/CLIENT_SECRET; o frontend só recebe o accessToken,
+ *      válido 30 min) → fecha a bandeja e abre o modal com
+ *      `includeSandbox` em dev.
+ *   2. onSuccess `{ item }` → POST /api/pluggy/items salva o itemId
+ *      (com o nome do banco) → POST /api/pluggy/sync traz contas,
+ *      transações, faturas e parcelas. O andamento aparece num cartão
+ *      centralizado no mesmo host; o desfecho vai pelo toast branco.
+ *   3. onError/onClose sem sucesso → toast amigável, nenhuma conexão
+ *      é criada nem contada, e nenhuma mensagem fica presa na bandeja.
  */
 type Phase = 'idle' | 'token' | 'saving' | 'syncing' | 'done' | 'error';
 
@@ -34,76 +47,88 @@ const DEFAULT_BUTTON_CLASS =
   'min-h-[48px] rounded-[12px] bg-[var(--cyan)] px-5 font-semibold text-[15px] text-[#04222b] transition hover:brightness-110 disabled:opacity-60';
 
 export default function PluggyConnectLauncher({
-  label = 'Conectar conta bancária',
+  label = 'Conectar via Open Finance',
   disabled = false,
   onConnected,
+  onToast,
+  onModalOpen,
   buttonClassName = DEFAULT_BUTTON_CLASS,
 }: {
   label?: string;
   disabled?: boolean;
   onConnected?: () => void | Promise<void>;
+  /** Toast branco do shell — desfecho de cancelar/erro/sucesso. */
+  onToast?: (msg: string) => void;
+  /** Chamado quando o modal abre (a bandeja fecha atrás dele). */
+  onModalOpen?: () => void;
   buttonClassName?: string;
 }) {
   const [connectToken, setConnectToken] = useState<string | null>(null);
   const [phase, setPhase] = useState<Phase>('idle');
-  const [message, setMessage] = useState<string | null>(null);
+  const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [lastItemId, setLastItemId] = useState<string | null>(null);
+  const [portalEl, setPortalEl] = useState<Element | null>(null);
   // true quando onSuccess/onError já tratou o fechamento do widget (o
-  // onClose dispara depois do onSuccess — sem isto ele apagaria a mensagem).
+  // onClose dispara depois do onSuccess — sem isto ele apagaria o estado).
   const handledRef = useRef(false);
+
+  const notify = (msg: string) => {
+    if (onToast) onToast(msg);
+    else setStatusMsg(msg);
+  };
+
+  // O host do modal vive no `.v2.device` (portal), nunca dentro da
+  // sheet/overlay com transform — ver o comentário do topo.
+  const openHost = () => {
+    setPortalEl(document.querySelector('.v2.device') ?? document.body);
+    onModalOpen?.();
+  };
 
   async function handleConnect() {
     handledRef.current = false;
     setLastItemId(null);
-    setMessage(null);
+    setStatusMsg(null);
     setPhase('token');
     try {
       const res = await fetch('/api/pluggy/connect-token', { method: 'POST' });
       const data = (await res.json()) as { accessToken?: string; error?: string };
       if (!res.ok || !data.accessToken) {
-        setPhase('error');
-        // Item 14: o erro da API (ex.: detalhe de credencial) não vai à
-        // tela; só a mensagem amigável conhecida passa.
-        setMessage(
+        setPhase('idle');
+        // O erro da API (ex.: detalhe de credencial) não vai à tela;
+        // só a mensagem amigável conhecida passa.
+        notify(
           isFriendlyErrorMessage(data.error ?? '')
             ? data.error!
             : 'Não foi possível conectar ao banco agora. Tente de novo.',
         );
         return;
       }
+      openHost();
       setConnectToken(data.accessToken);
     } catch {
-      setPhase('error');
-      setMessage('Não foi possível falar com o servidor. Tente novamente.');
+      setPhase('idle');
+      notify('Não foi possível falar com o servidor. Tente novamente.');
     }
   }
 
   async function runSync(itemId: string): Promise<boolean> {
     setPhase('syncing');
-    setMessage('Sincronizando contas, faturas e parcelas… Isso pode levar alguns segundos.');
+    setStatusMsg('Sincronizando contas, faturas e parcelas… Isso pode levar alguns segundos.');
     try {
       const res = await fetch('/api/pluggy/sync', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ itemId }),
       });
-      const data = (await res.json()) as { error?: string };
-      if (!res.ok) {
-        setPhase('error');
-        setMessage(
-          'Conta conectada e salva, mas não foi possível sincronizar agora. ' +
-            'Você pode tentar sincronizar novamente abaixo.',
-        );
-        return false;
-      }
+      if (!res.ok) throw new Error('sync');
       setPhase('done');
-      setMessage('Conta conectada e sincronizada. Os dados reais já aparecem no dashboard.');
+      setStatusMsg(null);
       return true;
     } catch {
       setPhase('error');
-      setMessage(
+      setStatusMsg(
         'Conta conectada e salva, mas não foi possível sincronizar agora. ' +
-          'Você pode tentar sincronizar novamente abaixo.',
+          'Você pode tentar sincronizar novamente.',
       );
       return false;
     }
@@ -115,7 +140,7 @@ export default function PluggyConnectLauncher({
     setConnectToken(null);
     setLastItemId(item.id);
     setPhase('saving');
-    setMessage('Conexão criada no banco. Salvando…');
+    setStatusMsg('Conexão criada no banco. Salvando…');
     try {
       const res = await fetch('/api/pluggy/items', {
         method: 'POST',
@@ -126,50 +151,51 @@ export default function PluggyConnectLauncher({
           status: 'ACTIVE',
         }),
       });
-      const saved = (await res.json()) as { error?: string };
-      if (!res.ok) {
-        setPhase('error');
-        setMessage(
-          'A conexão foi criada no banco, mas não consegui salvá-la aqui. ' +
-            'Feche e tente conectar novamente.',
-        );
-        return;
-      }
+      if (!res.ok) throw new Error('save');
       const ok = await runSync(item.id);
-      if (ok) await onConnected?.();
+      if (ok) {
+        setPhase('idle');
+        setLastItemId(null);
+        if (onConnected) await onConnected();
+        else notify('Conta conectada e sincronizada.');
+      }
     } catch {
-      setPhase('error');
-      setMessage(
-        'A conexão foi criada no banco, mas não consegui salvá-la aqui. ' +
-          'Feche e tente conectar novamente.',
-      );
+      setPhase('idle');
+      setStatusMsg(null);
+      setLastItemId(null);
+      notify('A conexão foi criada no banco, mas não consegui salvá-la aqui. Tente conectar novamente.');
     }
   }
 
-  function handleWidgetError(_error: { message: string }) {
+  function handleWidgetError() {
     handledRef.current = true;
     setConnectToken(null);
-    setPhase('error');
-    // Item 14: a mensagem do widget pode ser técnica — não vai à tela.
-    setMessage('Não foi possível concluir a conexão. Tente de novo.');
+    setPhase('idle');
+    // A mensagem do widget pode ser técnica — não vai à tela.
+    notify('Não foi possível concluir a conexão. Tente de novo.');
   }
 
   function handleWidgetClose() {
     if (handledRef.current) return; // onSuccess/onError já trataram.
     setConnectToken(null);
     setPhase('idle');
-    setMessage('Conexão cancelada — nenhuma conta foi conectada.');
+    notify('Conexão cancelada — nenhuma conta foi conectada.');
   }
 
   const busy = phase === 'token' || phase === 'saving' || phase === 'syncing';
   const buttonLabel =
     phase === 'token'
-      ? 'Gerando token…'
+      ? 'Preparando conexão…'
       : phase === 'saving'
         ? 'Salvando conexão…'
         : phase === 'syncing'
           ? 'Sincronizando…'
           : label;
+
+  // Host do modal: widget aberto, ou cartão de andamento/retentativa.
+  const hostOpen =
+    connectToken !== null || phase === 'saving' || phase === 'syncing' ||
+    (phase === 'error' && lastItemId !== null);
 
   return (
     <div>
@@ -182,39 +208,84 @@ export default function PluggyConnectLauncher({
         {buttonLabel}
       </button>
 
-      {phase === 'error' && lastItemId && (
-        <button
-          type="button"
-          onClick={() => void runSync(lastItemId)}
-          disabled={busy}
-          className="ml-2 min-h-[48px] rounded-[12px] border border-[var(--line)] px-5 font-semibold text-[15px] text-[var(--txt)] transition hover:brightness-110 disabled:opacity-60"
-        >
-          Sincronizar novamente
-        </button>
-      )}
-
-      {message && (
+      {!onToast && statusMsg && !hostOpen && (
         <p className="mt-3 rounded-[10px] border border-[var(--line-soft)] bg-[var(--panel2)] px-3 py-2 text-[13.5px] leading-relaxed text-[var(--muted)]">
-          {message}
+          {statusMsg}
         </p>
       )}
 
-      {connectToken && (
-        <PluggyConnect
-          connectToken={connectToken}
-          includeSandbox={process.env.NODE_ENV !== 'production'}
-          language="pt-BR"
-          onSuccess={(data) => void handleSuccess(data)}
-          onError={(error) => handleWidgetError(error)}
-          onClose={handleWidgetClose}
-          onLoadError={(error) => {
-            handledRef.current = true;
-            setConnectToken(null);
-            setPhase('error');
-            setMessage('Não foi possível carregar a conexão com o banco. Tente de novo.');
-          }}
-        />
-      )}
+      {hostOpen &&
+        portalEl &&
+        createPortal(
+          <div className="connect-host" role="dialog" aria-label="Conectar via Open Finance">
+            <div className="connect-backdrop" aria-hidden />
+            {connectToken ? (
+              <PluggyConnect
+                connectToken={connectToken}
+                includeSandbox={process.env.NODE_ENV !== 'production'}
+                language="pt-BR"
+                onSuccess={(data) => void handleSuccess(data)}
+                onError={() => handleWidgetError()}
+                onClose={handleWidgetClose}
+                onLoadError={(error) => {
+                  // Fechar o widget ainda carregando rejeita o init
+                  // com "Component closed": isso é cancelamento, não
+                  // falha de carga — o toast tem que dizer a verdade.
+                  const closed =
+                    error instanceof Error && /closed/i.test(error.message);
+                  handledRef.current = true;
+                  setConnectToken(null);
+                  setPhase('idle');
+                  notify(
+                    closed
+                      ? 'Conexão cancelada — nenhuma conta foi conectada.'
+                      : 'Não foi possível carregar a conexão com o banco. Tente de novo.',
+                  );
+                }}
+              />
+            ) : (
+              <div className="connect-status">
+                {(phase === 'saving' || phase === 'syncing') && (
+                  <span className="atm-spin" aria-hidden="true" />
+                )}
+                <p>{statusMsg}</p>
+                {phase === 'error' && lastItemId && (
+                  <div style={{ display: 'flex', gap: 10, width: '100%' }}>
+                    <button
+                      type="button"
+                      className="cta ghosty"
+                      style={{ flex: 1 }}
+                      onClick={() => {
+                        setPhase('idle');
+                        setStatusMsg(null);
+                        setLastItemId(null);
+                      }}
+                    >
+                      Fechar
+                    </button>
+                    <button
+                      type="button"
+                      className="cta"
+                      style={{ flex: 1.4 }}
+                      onClick={async () => {
+                        const ok = await runSync(lastItemId);
+                        if (ok) {
+                          setPhase('idle');
+                          setLastItemId(null);
+                          if (onConnected) await onConnected();
+                          else notify('Conta conectada e sincronizada.');
+                        }
+                      }}
+                    >
+                      Sincronizar novamente
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>,
+          portalEl,
+        )}
     </div>
   );
 }

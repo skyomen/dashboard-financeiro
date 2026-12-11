@@ -311,8 +311,8 @@ export default function ParcelsV2(props: ParcelsV2Props) {
             </p>
             {installments.length === 0 ? (
               <p style={{ fontSize: '14.5px', color: 'var(--ink-55)', padding: '14px 0 4px' }}>
-                Nenhuma parcela em aberto. Parcelas de compras no cartão aparecem aqui quando o Pluggy
-                sincronizar — ou cadastre lançamentos parcelados em Movimentações.
+                Nenhuma parcela em aberto. Parcelas de compras no cartão aparecem aqui quando a conexão
+                com o banco sincronizar — ou cadastre lançamentos parcelados em Movimentações.
               </p>
             ) : (
               <ParcelsChart series={series} month={month} />

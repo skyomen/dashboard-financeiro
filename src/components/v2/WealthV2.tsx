@@ -272,14 +272,14 @@ export default function WealthV2(props: WealthV2Props) {
               <div className="minirow" style={{ paddingTop: 2 }}>
                 <div className="grow">
                   <p className="t1">BTG Pactual e XP</p>
-                  <p className="t2">Posições e saldos virão do Pluggy, como os cartões</p>
+                  <p className="t2">Posições e saldos virão da conexão com o banco, como os cartões</p>
                 </div>
                 <span className="badge" style={{ background: 'rgba(242,184,75,.25)', color: '#ffd98a' }}>
                   A CONECTAR
                 </span>
               </div>
               <button type="button" className="cta ghosty" style={{ marginTop: 12 }} onClick={onOpenCards}>
-                Conectar via Pluggy
+                Conectar via Open Finance
               </button>
             </>
           ) : (

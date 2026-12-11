@@ -596,7 +596,7 @@ export default function HomeV2(props: HomeV2Props) {
             <div className="promo" id="promo-card">
               <div style={{ flex: 1 }}>
                 <h4>Seus cartões, sem planilha</h4>
-                <p>Conecte via Pluggy e veja limite, saldo consumido e a fatura de cada ciclo em um só lugar.</p>
+                <p>Conecte via Open Finance e veja limite, saldo consumido e a fatura de cada ciclo em um só lugar.</p>
               </div>
               <div className="promo-ic" aria-hidden="true">
                 <IconLink />
@@ -775,7 +775,7 @@ export default function HomeV2(props: HomeV2Props) {
                   <div className="card">
                     <p style={{ fontSize: '14.5px', color: 'var(--ink-55)', lineHeight: 1.5 }}>
                       Nenhum cartão cadastrado ainda. Os cartões aparecem aqui quando você conectar via
-                      Pluggy ou cadastrar manualmente — toque em “Ver tudo” para adicionar.
+                      Open Finance ou cadastrar manualmente — toque em “Ver tudo” para adicionar.
                     </p>
                   </div>
                 ) : (
@@ -879,7 +879,7 @@ export default function HomeV2(props: HomeV2Props) {
                   </div>
                   <div className="grow">
                     <p className="t1">Investimentos</p>
-                    <p className="t2">{investments > 0 ? 'Contas de investimento' : 'Virão do Pluggy'}</p>
+                    <p className="t2">{investments > 0 ? 'Contas de investimento' : 'Virão da conexão com o banco'}</p>
                   </div>
                   <p style={{ fontWeight: 700 }}>{formatBRL(investments)}</p>
                 </div>

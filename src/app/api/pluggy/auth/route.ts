@@ -15,7 +15,7 @@ export async function POST() {
   } catch (err) {
     logApiError('[api/pluggy/auth] POST falhou:', err);
     return NextResponse.json(
-      { error: friendlyErrorMessage(err, 'Falha ao autenticar na Pluggy.') },
+      { error: friendlyErrorMessage(err, 'Não foi possível conectar ao banco agora. Tente de novo.') },
       { status: 500 },
     );
   }

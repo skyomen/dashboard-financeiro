@@ -633,7 +633,7 @@ export default function MovesV2(props: MovesV2Props) {
 
           <p className="mv-note">
             Lançamentos de todos os cartões e contas, ordenados por <strong>data de lançamento</strong>, como
-            chegam do Pluggy. Toque em uma linha para editar.
+            chegam da conexão com o banco. Toque em uma linha para editar.
           </p>
 
           {/* ── Busca ── */}

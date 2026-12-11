@@ -723,14 +723,14 @@ export function checklistFor(
     activePluggy.length > 0
       ? {
           id: 'pluggy',
-          label: 'Conta conectada via Pluggy',
+          label: 'Conta conectada via Open Finance',
           status: 'done',
           detail:
             activePluggy.length === 1 && activePluggy[0].connectorName
               ? activePluggy[0].connectorName
               : `${activePluggy.length} ${activePluggy.length === 1 ? 'conexão ativa' : 'conexões ativas'}`,
         }
-      : { id: 'pluggy', label: 'Conta conectada via Pluggy', status: 'pending', detail: 'nenhuma conexão ativa' };
+      : { id: 'pluggy', label: 'Conta conectada via Open Finance', status: 'pending', detail: 'nenhuma conexão ativa' };
 
   return [invoices, bills, income, pluggy];
 }
