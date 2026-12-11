@@ -20,6 +20,15 @@
  * editável. Lista, detalhe, anel e Home leem os mesmos números via
  * cardLimitView (limite efetivo = ajustado quando existe).
  *
+ * Rodada 3.8 (tarefas 1–2): Ultravioleta com skin roxo escuro
+ * degradê (fiel ao físico, não preto) e card da lista redesenhado
+ * (.card-tile): cabeçalho com mini/skin + nome + consumido, barra de
+ * uso, grade Limite total / Fecha / Vence e rodapé de conexão
+ * ("Conectado via Open Finance" e última sincronização, uma linha
+ * cada). Nada essencial trunca em 390px; o ciclo não divide mais a
+ * linha com o valor. Home mantém a linha compacta (.ccard) com a
+ * mesma skin/logo.
+ *
  * Zero dados fictícios: cartões de GET /api/cards, fatura/consumo do mês
  * de GET /api/dashboard (summary.cards), conexões de GET /api/pluggy/items
  * (só o número de ativas; "3 de 5" da prévia era mock e some). Sem
@@ -610,59 +619,119 @@ export default function CardsV2(props: CardsV2Props) {
                 invoiceTotal: inv?.invoiceTotal,
               });
               const brand = brandLogo(card.variant);
+              const item = account?.itemId ? itemById.get(account.itemId) : undefined;
+              const closeKnown = card.closeDay > 0 && card.closeDayKnown !== false;
+              const dueKnown = card.dueDay > 0;
+              // Limite da grade: total do banco quando existe (ajustado
+              // vira sublinha); só ajustado → ele é o limite exibido,
+              // rotulado como ajustado; manual → o limite cadastrado.
+              // Sem limite: estado honesto, nenhum número inventado.
+              const limitCell = view.totalLimit
+                ? { label: 'Limite total', value: formatBRL(view.totalLimit), muted: false }
+                : view.adjustedLimit
+                  ? { label: 'Limite ajustado', value: formatBRL(view.adjustedLimit), muted: false }
+                  : view.hasLimit
+                    ? { label: 'Limite total', value: formatBRL(view.limit), muted: false }
+                    : {
+                        label: 'Limite total',
+                        value: pres.connected ? 'não informado pelo banco' : 'não informado',
+                        muted: true,
+                      };
+              const cycleCell = (known: boolean, day: number) =>
+                known
+                  ? { value: `dia ${day}`, muted: false }
+                  : {
+                      value: pres.connected ? 'não informado' : 'a definir',
+                      muted: true,
+                    };
+              const subId = [
+                pres.variantLabel,
+                /\d/.test(card.last4) ? `•• ${card.last4}` : '',
+              ]
+                .filter(Boolean)
+                .join(' · ');
+              const pctSub = view.hasLimit
+                ? `${view.pct}% do ${view.adjustedLimit ? 'ajustado' : 'limite'}`
+                : pres.connected
+                  ? 'limite não informado'
+                  : 'sem limite informado';
               return (
                 <button
                   type="button"
-                  className="ccard"
+                  className="ccard card-tile"
                   key={card.id}
                   onClick={() => setSelected(card)}
+                  aria-label={`${pres.displayName}. Consumido ${formatBRL(view.used)}. ${cycleLabel(card, pres.connected)}.`}
                 >
-                  <span className="mini-card" style={{ background: pres.background }}>
-                    <BankMark presentation={pres} />
-                    {brand ? (
-                      <span className={`mc-brand ${brand.cls}`}>
-                        <img src={brand.src} alt={brand.alt} />
-                      </span>
-                    ) : (
-                      <span className="mc-brand" style={{ fontSize: 9.5, fontWeight: 700, color: 'rgba(255,255,255,.9)' }}>
-                        {pres.variantLabel || `•• ${card.last4}`}
-                      </span>
-                    )}
+                  <span className="ct-head">
+                    <span className="mini-card" style={{ background: pres.background }}>
+                      <BankMark presentation={pres} />
+                      {brand ? (
+                        <span className={`mc-brand ${brand.cls}`}>
+                          <img src={brand.src} alt={brand.alt} />
+                        </span>
+                      ) : (
+                        <span className="mc-brand" style={{ fontSize: 9.5, fontWeight: 700, color: 'rgba(255,255,255,.9)' }}>
+                          {pres.variantLabel || `•• ${card.last4}`}
+                        </span>
+                      )}
+                    </span>
+                    <span className="ct-id">
+                      <span className="n">{pres.displayName}</span>
+                      {subId && <span className="s ct-sub">{subId}</span>}
+                    </span>
+                    <span className="ct-chev" aria-hidden>›</span>
                   </span>
-                  <span className="grow">
-                    <span className="n" style={{ display: 'block' }}>
-                      {pres.displayName}
+                  <span className="ct-stats">
+                    <span className="ct-stat">
+                      <span className="ct-k">Consumido</span>
+                      <span className="ct-big val">{formatBRL(view.used)}</span>
+                      <span className="amt-sub">{pctSub}</span>
                     </span>
-                    <span className="s" style={{ display: 'block' }}>
-                      {view.hasLimit
-                        ? cycleLabel(card, pres.connected)
-                        : pres.connected
-                          ? `${cycleLabel(card, true)} · limite não informado pelo banco`
-                          : 'Limite a definir · toque para editar o ciclo'}
+                    <span className="ct-stat">
+                      <span className="ct-k">{limitCell.label}</span>
+                      <span className={`ct-big${limitCell.muted ? ' muted' : ' val'}`}>{limitCell.value}</span>
+                      {view.totalLimit && view.adjustedLimit ? (
+                        <span className="ct-sub2 val">ajustado {formatBRL(view.adjustedLimit)}</span>
+                      ) : null}
                     </span>
-                    {view.hasLimit && (
-                      <span className="bar" style={{ display: 'block' }}>
-                        <i style={{ width: `${Math.min(100, view.pct)}%` }} />
-                      </span>
-                    )}
                   </span>
-                  {view.hasLimit ? (
-                    <span className="ccard-amt" style={{ textAlign: 'right' }}>
-                      <span style={{ display: 'block', fontWeight: 700 }}>{formatBRL(view.used)}</span>
-                      <span className="amt-sub" style={{ display: 'block', fontSize: 12.5, color: 'var(--ink-55)' }}>
-                        de {formatBRL(view.limit)} · {view.pct}%
-                      </span>
+                  {view.hasLimit && (
+                    <span
+                      className="bar ct-bar"
+                      role="img"
+                      aria-label={`${view.pct}% do limite ${view.adjustedLimit ? 'ajustado ' : ''}consumido`}
+                    >
+                      <i style={{ width: `${Math.min(100, view.pct)}%` }} />
                     </span>
-                  ) : pres.connected ? (
-                    <span className="ccard-amt" style={{ textAlign: 'right' }}>
-                      <span style={{ display: 'block', fontWeight: 700 }}>{formatBRL(view.used)}</span>
-                      <span className="amt-sub" style={{ display: 'block', fontSize: 12.5, color: 'var(--ink-55)' }}>
-                        consumido
-                      </span>
-                    </span>
-                  ) : (
-                    <span className="open-pill">Editar</span>
                   )}
+                  <span className="ct-cycle">
+                    <span>
+                      <span className="ct-k">Fecha</span>{' '}
+                      <strong className={cycleCell(closeKnown, card.closeDay).muted ? 'muted' : undefined}>
+                        {cycleCell(closeKnown, card.closeDay).value}
+                      </strong>
+                    </span>
+                    <span>
+                      <span className="ct-k">Vence</span>{' '}
+                      <strong className={cycleCell(dueKnown, card.dueDay).muted ? 'muted' : undefined}>
+                        {cycleCell(dueKnown, card.dueDay).value}
+                      </strong>
+                    </span>
+                  </span>
+                  {pres.connected ? (
+                    <span className="ct-conn">
+                      <span className="ct-conn-line">
+                        <i className="sync-dot" aria-hidden />
+                        Conectado via Open Finance
+                      </span>
+                      <span className="ct-conn-line ct-sync">
+                        Última sincronização: {formatLastSync(item?.lastSyncAt)}
+                      </span>
+                    </span>
+                  ) : !view.hasLimit || !closeKnown || !dueKnown ? (
+                    <span className="ct-note">Toque para ver e editar o ciclo</span>
+                  ) : null}
                 </button>
               );
             })

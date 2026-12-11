@@ -104,8 +104,14 @@ export const BANKS: BankIdentity[] = [
     ['#ffe45c', '#ffd60a', '#e0b800'], '#111111', 'will', { wordmarkColor: '#111111' }),
 ];
 
-/** Skin especial: Nubank Ultravioleta é cartão preto (Black), não roxo. */
-export const ULTRAVIOLET_GRADIENT = ['#3a3f46', '#17181c', '#050607'];
+/**
+ * Skin especial do Nubank Ultravioleta: ROXO ESCURO COM DEGRADÊ,
+ * fiel ao cartão físico (correção do Meykson, rodada 3.8) — não é
+ * preto e é bem mais escuro que o roxo do Nubank comum
+ * (#9c4dff → #820ad1 → #5b0a99). O logo branco do Nubank mantém
+ * contraste alto sobre o stop mais claro (#5e1a96).
+ */
+export const ULTRAVIOLET_GRADIENT = ['#5e1a96', '#38105f', '#1c0533'];
 
 const byKey = new Map(BANKS.map((b) => [b.key, b]));
 const byCode = new Map<string, BankIdentity>();
@@ -183,10 +189,31 @@ export function identifyBank(input: BankIdentificationInput): BankIdentity | nul
   return null;
 }
 
-/** true quando o cartão é o Ultravioleta (preto) do Nubank. */
+/** true quando nome/variant nomeiam o Ultravioleta (EN ou PT). */
 export function isUltraviolet(cardName: string | undefined | null, variant?: string | null): boolean {
   const t = normalizeBankText(`${cardName ?? ''} ${variant ?? ''}`);
-  return /ultraviolet/.test(t);
+  return /ultravioleta?/.test(t);
+}
+
+/**
+ * true quando o cartão conectado é o Nubank Ultravioleta. Sinais, em
+ * conjunto: banco identificado como Nubank (código 260 / Nu
+ * Pagamentos) E (nome "ultraviolet-black"/"Ultravioleta" OU nível
+ * BLACK na variant — o Ultravioleta é o cartão Black do Nubank; o
+ * comum é Gold/Platinum). Nome que diz Platinum/Gold explicitamente
+ * vence um "Black" contraditório. Black de outro banco NÃO vira
+ * Ultravioleta: sem banco Nubank, false.
+ */
+export function isNubankUltraviolet(
+  bank: BankIdentity | null | undefined,
+  cardName: string | undefined | null,
+  variant?: string | null,
+): boolean {
+  if (bank?.key !== 'nubank') return false;
+  if (isUltraviolet(cardName, variant)) return true;
+  const name = normalizeBankText(cardName);
+  if (/\b(platinum|platina|gold|ouro)\b/.test(name)) return false;
+  return /\bblack\b/.test(normalizeBankText(variant));
 }
 
 /**
@@ -201,7 +228,7 @@ export function connectedCardDisplayName(
   variant?: string | null,
 ): string {
   const raw = (rawName ?? '').trim();
-  if (bank && isUltraviolet(raw, variant)) return 'Nubank Ultravioleta';
+  if (isNubankUltraviolet(bank, raw, variant)) return 'Nubank Ultravioleta';
   const norm = normalizeBankText(raw);
   if (bank) {
     // Nome cru já traz o banco de forma legível ("Nubank", "Itaú Click"):

@@ -22,7 +22,7 @@ import {
   connectedAccountDisplayName,
   connectedCardDisplayName,
   identifyBank,
-  isUltraviolet,
+  isNubankUltraviolet,
   LEGACY_GRADIENT_CSS,
   type BankIdentity,
 } from '@/lib/banks';
@@ -99,7 +99,12 @@ export function cardPresentation(
       cardName: card.name,
     }) ??
     bankByKey(card.gradient);
-  const ultraviolet = bank?.key === 'nubank' && (card.gradient === 'nubank-ultraviolet' || isUltraviolet(card.name, card.variant));
+  // Skin derivada na leitura: o cartão já conectado (gradient gravado
+  // 'nubank-ultraviolet' ou nome Ultravioleta/Black) ganha o roxo
+  // escuro degradê atual sem precisar reconectar nem re-sincronizar.
+  const ultraviolet =
+    bank?.key === 'nubank' &&
+    (card.gradient === 'nubank-ultraviolet' || isNubankUltraviolet(bank, card.name, card.variant));
   return {
     bank,
     ultraviolet,

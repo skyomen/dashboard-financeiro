@@ -19,7 +19,7 @@ import type { Card, MonthKey, Transaction } from '@/lib/types';
 import {
   connectedCardDisplayName,
   identifyBank,
-  isUltraviolet,
+  isNubankUltraviolet,
   type BankIdentity,
 } from '@/lib/banks';
 import { resolveCardLimits } from '@/lib/card-limits';
@@ -93,7 +93,7 @@ export function mapPluggyAccountToCard(
     }) ?? itemBank ?? null;
   const variant = cardVariantLabel(a);
   const limits = resolveCardLimits(a.creditData, a.balance);
-  const ultraviolet = bank?.key === 'nubank' && isUltraviolet(a.name, variant);
+  const ultraviolet = isNubankUltraviolet(bank, a.name, variant);
   const additionalLast4 = (a.creditData?.additionalCards ?? [])
     .map((c) => String(c.number ?? '').replace(/\D/g, '').slice(-4))
     .filter((n) => n.length === 4);
@@ -102,7 +102,7 @@ export function mapPluggyAccountToCard(
     name: connectedCardDisplayName(a.name, bank, variant),
     variant,
     last4: (a.number ?? '').replace(/\D/g, '').slice(-4) || '••••',
-    // Skin = banco identificado (Ultravioleta é preto, não roxo);
+    // Skin = banco identificado (Ultravioleta: roxo escuro degradê);
     // desconhecido fica no padrão, sem logo errado.
     gradient: bank ? (ultraviolet ? 'nubank-ultraviolet' : bank.key) : 'default',
     limit: limits.limit,

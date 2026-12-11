@@ -1492,3 +1492,26 @@ Relatos do teste no celular após a rodada 3 e após a primeira conexão Open Fi
 - Typecheck/build 0 erros em cada entrega local. Testes: anel 22/22; excluir/alinhar rotas 22/22 + 10/10 e Chromium 23/23; conectado puros 56/56 e Chromium 25/25; categorias puros 57/57 e Chromium 27/27; investimentos/conexão puros 58/58 e Chromium 21/21; regressões r3 e1/e2/e4 verdes. Screenshots `~/workspace/settle-verify/shots/r37-*.png`.
 - Migrações a aplicar no SQL Editor do Supabase DB_SETTLE (app funciona antes, cada uma ativa sem novo deploy): sessões (`20261211_sessions.sql`, da rodada 3), cartão conectado, category_rules e investment_positions. Depois, sincronizar em Cartões.
 - Teste no celular é o gate: anel e cartão Nubank reais, excluir manual real, importado sem excluir, fila de categorização real, busca sem zoom no Safari, conexão caindo direto no MeuPluggy e retorno do OAuth, posições CDB reais sem resgatadas e total batendo com a Home. Nenhuma rota autenticada contra o banco real foi provada da VM.
+
+## 8.8 Ajuste pós-rodada 3.7 — skin Ultravioleta, card de Cartões e auditoria de ciclo (2026-12-11)
+
+Relatos do teste no celular após a primeira conexão (Nubank conta + Ultravioleta fecha 03/vence 10) e após as 4 migrações aplicadas. Processo: verificação local por tarefa, push/deploy/alias/smoke uma única vez no fim.
+
+### Tarefa 1 — Skin específica do Nubank Ultravioleta
+- Correção do Meykson: Ultravioleta é **roxo escuro com degradê**, não preto. `ULTRAVIOLET_GRADIENT` em `src/lib/banks.ts`: `#5e1a96 → #38105f → #1c0533`, bem mais escuro que o roxo do Nubank comum (`#9c4dff→#820ad1→#5b0a99`, intacto); logo Nubank branco com contraste 10,17:1 sobre o stop mais claro.
+- Identificação automática `isNubankUltraviolet(bank, cardName, variant)`: banco Nubank (código 260/Nu Pagamentos) e (nome `ultraviolet-black`/`Ultravioleta` ou nível BLACK); Platinum/Gold explícito vence "Black" contraditório; Black de outro banco não vira Ultravioleta. Usada em `src/lib/pluggy/mapper.ts` e `src/components/v2/cardLogos.tsx`.
+- Cartão já conectado não precisa reconectar: skin derivada na leitura do `gradient: 'nubank-ultraviolet'` gravado (ou nome/variant); lista, Home e detalhe mudam com o deploy.
+
+### Tarefa 2 — Card da lista de Cartões redesenhado
+- `.card-tile` em `src/components/v2/CardsV2.tsx` + `cards.css`: o ciclo não divide mais linha com o valor (era o truncamento "fecha 03 · vence 10 · limite...").
+- Cabeçalho: mini-card com skin/logo + nome (Sora) + bandeira/nível/final + chevron. Grade 2 colunas: **Consumido** (+ % do limite efetivo) × **Limite total** (+ "ajustado" quando existe; só ajustado é rotulado como tal; nenhum número inventado, %/barra sempre sobre o limite efetivo). Barra de uso. Linha curta **FECHA dia X · VENCE dia Y**. Rodapé conectado: "Conectado via Open Finance" e "Última sincronização" cada um em sua linha.
+- Manual sem limite/ciclo: "não informado"/"a definir", sem barra nem %, estado honesto. Alturas em 390px: conectado 240px, manual com limite 183px, manual sem limite 204px. Home mantém a linha compacta com a skin nova; detalhe, anel, botão único e sync intactos; valores respeitam "ocultar valores".
+
+### Tarefa 3 — Ciclo × Total a pagar: auditoria (sem mudança de comportamento)
+- Auditoria somente-leitura em `~/workspace/settle-verify/audit-ciclo-total-a-pagar.md`. Veredito: o cálculo já segue o modelo do Meykson (cartão pela fatura que **vence** no mês; conta sem vencimento pelo mês do lançamento); o desencontro é o mês de referência da Home e a semântica de "a pagar" (obrigação do mês, não restante — fatura já paga continua no total e o Saldo previsto a subtrai de novo).
+- Achados: bases divergentes na mesma tela (categorias/"Fatura atual" pelo ciclo que fecha × Total pelo que vence); pagamento de fatura na conta conectada pode dobrar com a fatura (risco nº 1 ao conectar mais cartões, sem filtro hoje); valor da fatura do banco é descartado e reconstruído das transações; clamp fecha 31/vence 29 pode fazer uma fatura sumir do Total; Fluxo de Caixa/"Comprometido 6 meses" já estão na regra estrita.
+- Aguardando definição do Meykson: (A) hero da Home no mês corrente (mês selecionado × próximo vencimento × restante a partir de hoje); (B) obrigação do mês × restante não pago; (C) alinhar categorias/"Fatura atual" ao vencimento ou rotular o ciclo; (D) exceção da conta manual com dia fixo. Nada implementado até ele responder.
+
+### Verificação e pendências
+- Typecheck/build limpos. Puros: `test-r38-ultraviolet.cjs` 28 ok, `test-r37-connected.cjs` 56 ok. Chromium 390px: `verify-r38-card-tile.mjs` 20 PASS (zero truncamento nos textos essenciais, elementFromPoint nos tiles/botões, anel coerente), `verify-r37-connected.mjs` 25 PASS. Screenshots `~/workspace/settle-verify/shots/r38-*.png`.
+- Teste no celular é o gate: tom do roxo escuro degradê vs cartão físico, altura do tile conectado, e as decisões A–D da Tarefa 3. Nenhuma rota autenticada contra o banco real foi provada da VM.
