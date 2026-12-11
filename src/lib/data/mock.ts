@@ -1,18 +1,15 @@
-import type { FinanceProvider } from '@/lib/data/provider';
+import type { BootstrapData, FinanceProvider } from '@/lib/data/provider';
 import type {
   AccountSummary,
   Card,
   CategoryGoal,
-  CategorySpend,
   ClosingChecklistItem,
+  DashboardData,
   FixedBill,
-  HistoryPoint,
   Installment,
   MonthKey,
   MonthSummary,
-  MonthTimelineEvent,
   PaymentMethod,
-  PaymentPeriod,
   PhysicalAsset,
   ProjectionMonth,
   RecurrenceSuggestion,
@@ -21,24 +18,23 @@ import type {
 } from '@/lib/types';
 import { PAYMENT_METHOD_LABELS } from '@/lib/types';
 import { validateProfilePatch } from '@/lib/profile';
+import { addMonths, currentMonthKey, monthSeed } from '@/lib/month';
 import {
-  addMonths,
-  currentMonthKey,
-  monthLabel,
-  monthSeed,
-  monthShort,
-  parseMonthKey,
-  toMonthKey,
-} from '@/lib/month';
-import {
-  clampDay,
-  cycleRange,
-  daysInMonth,
-  dueDateForInvoice,
-  invoiceMonthDueIn,
-  invoiceMonthForDate,
-  isoDate,
-} from '@/lib/billing';
+  accountsForDisplay,
+  CATEGORY_COLORS,
+  decorateAccount,
+  descriptionHints,
+  encodeManualSubtype,
+  installmentsForMonth,
+  manualAccountBalance,
+  mergeTransactions,
+  parseManualSubtype,
+  projectionFor,
+  summaryFor,
+  todayISODate,
+  type FinanceDataset,
+  type ManualAccountKind,
+} from '@/lib/data/engine';
 import { getRepository } from '@/lib/db/memory';
 import { installmentInMonth } from '@/lib/db/repository';
 import { detectRecurrences, normalizeDescription } from '@/lib/data/recurrence';
@@ -62,7 +58,7 @@ export const MOCK_CARDS: Card[] = [
 ];
 
 // As faturas NÃO são mais valores fixos por mês: derivam das movimentações
-// do ciclo de cada cartão (ver invoiceDetailFor). Manter valores fixos
+// do ciclo de cada cartão (motor em src/lib/data/engine.ts). Manter valores fixos
 // escondia o ciclo real.
 /** Dia do mês em que a receita é recebida (dia 5: paga os vencimentos do mês). */
 export const INCOME_DAY = 5;
@@ -70,16 +66,8 @@ const BASE_REVENUE = 14000;
 
 export const round2 = (n: number) => Math.round(n * 100) / 100;
 
-/** Cores por categoria (os valores agora derivam do ciclo — ver categoriesFor). */
-export const CATEGORIES: { name: string; color: string }[] = [
-  { name: 'Alimentação', color: '#56b6e8' },
-  { name: 'Compras parceladas', color: '#f472b6' },
-  { name: 'Saúde', color: '#34d399' },
-  { name: 'Casa', color: '#f2b84b' },
-  { name: 'Transporte', color: '#60a5fa' },
-  { name: 'Lazer', color: '#f2a06b' },
-  { name: 'Assinaturas', color: '#a78bfa' },
-];
+/** Cores por categoria (mesma paleta do motor). */
+export const CATEGORIES = CATEGORY_COLORS;
 
 // Parcelas em aberto — com início e fim, para a projeção de meses futuros.
 // chargeDay é o dia do mês em que a parcela é cobrada no cartão: ele define
@@ -265,258 +253,6 @@ async function fixedBillsFor(month: MonthKey): Promise<FixedBill[]> {
   return (await allBillsFor(month)).filter((b) => b.isFixed);
 }
 
-// ── Ciclo de faturamento ───────────────────────────────────────────────
-// A fatura do mês M de um cartão é a soma dos gastos do ciclo que fecha
-// nele: movimentações com data dentro do ciclo + parcelas cuja cobrança
-// (chargeDay) cai no ciclo. Nada aqui é valor fixo por mês.
-
-export interface InvoiceDetail {
-  card: Card;
-  invoiceTotal: number;
-  txTotal: number;
-  instTotal: number;
-  cycleStart: string;
-  cycleEnd: string;
-  dueDate: string;
-  dueMonth: MonthKey;
-}
-
-/** Quanto deste parcelamento cai na fatura do mês (pela data da cobrança). */
-export function installmentAmountInInvoice(
-  card: Card,
-  def: Omit<Installment, 'current' | 'remainingAmount'>,
-  invoiceMonth: MonthKey,
-): number {
-  let total = 0;
-  for (let k = 0; k < def.total; k++) {
-    const calMonth = addMonths(def.startMonth, k);
-    const { year, monthIndex0 } = parseMonthKey(calMonth);
-    const day = clampDay(def.chargeDay, year, monthIndex0);
-    const chargeDate = `${calMonth}-${String(day).padStart(2, '0')}`;
-    if (invoiceMonthForDate(card, chargeDate) === invoiceMonth) total += def.monthlyAmount;
-  }
-  return total;
-}
-
-/** Fatura do ciclo que fecha no mês: gastos do ciclo + parcelas do ciclo.
- * Usa as movimentações com os overrides aplicados (edições do usuário),
- * para a edição de um lançamento refletir na fatura do ciclo. */
-export async function invoiceDetailFor(
-  getTx: (month: MonthKey) => Promise<Transaction[]>,
-  card: Card,
-  invoiceMonth: MonthKey,
-  installmentDefs: Omit<Installment, 'current' | 'remainingAmount'>[] = INSTALLMENT_DEFS,
-): Promise<InvoiceDetail> {
-  const { start, end } = cycleRange(card, invoiceMonth);
-  const startMonth = start.slice(0, 7);
-  const endMonth = end.slice(0, 7);
-  let txTotal = 0;
-  // O ciclo pode começar no mês anterior: gerar os dois meses e filtrar
-  // pela data. Os overrides já vêm aplicados em getTransactions().
-  const months = startMonth === endMonth ? [startMonth] : [startMonth, endMonth];
-  for (const m of months) {
-    for (const tx of await getTx(m)) {
-      if (tx.cardId === card.id && tx.type === 'DEBIT' && tx.date >= start && tx.date <= end) {
-        txTotal += tx.amount;
-      }
-    }
-  }
-  let instTotal = 0;
-  for (const def of installmentDefs) {
-    if (def.cardId !== card.id) continue;
-    instTotal += installmentAmountInInvoice(card, def, invoiceMonth);
-  }
-  const due = dueDateForInvoice(card, invoiceMonth);
-  return {
-    card,
-    invoiceTotal: round2(txTotal + instTotal),
-    txTotal: round2(txTotal),
-    instTotal: round2(instTotal),
-    cycleStart: start,
-    cycleEnd: end,
-    dueDate: isoDate(due),
-    dueMonth: toMonthKey(due.getFullYear(), due.getMonth()),
-  };
-}
-
-export interface DueTotals {
-  /** Uma entrada por cartão: a fatura cujo vencimento cai no mês. */
-  invoicesDue: InvoiceDetail[];
-  totalCardsDue: number;
-  /** Contas fixas fora do cartão, com vencimento no mês. Contas pagas no
-   * cartão já estão dentro da fatura e não somam aqui (não contar 2x). */
-  fixed: FixedBill[];
-  totalFixed: number;
-  totalToPay: number;
-}
-
-/** Tudo que vence no mês M: faturas com vencimento em M + fixas de M. */
-export async function dueTotals(
-  getTx: (month: MonthKey) => Promise<Transaction[]>,
-  month: MonthKey,
-  cards: Card[],
-  fixedBills: FixedBill[],
-  installmentDefs: Omit<Installment, 'current' | 'remainingAmount'>[] = INSTALLMENT_DEFS,
-): Promise<DueTotals> {
-  const invoicesDue = await Promise.all(
-    cards.map((card) =>
-      invoiceDetailFor(getTx, card, invoiceMonthDueIn(card, month), installmentDefs),
-    ),
-  );
-  const totalCardsDue = round2(invoicesDue.reduce((a, i) => a + i.invoiceTotal, 0));
-  const fixed = fixedBills.filter((b) => b.paymentMethod !== 'cartao');
-  const totalFixed = round2(fixed.reduce((a, b) => a + b.amount, 0));
-  return { invoicesDue, totalCardsDue, fixed, totalFixed, totalToPay: round2(totalCardsDue + totalFixed) };
-}
-
-/** Gasto por categoria: movimentações do ciclo, por categoria, + parcelas
- * atribuídas à fatura do mês como "Compras parceladas". Usa as
- * movimentações com os overrides aplicados. */
-export async function categoriesFor(
-  getTx: (month: MonthKey) => Promise<Transaction[]>,
-  month: MonthKey,
-  cards: Card[],
-  installmentDefs: Omit<Installment, 'current' | 'remainingAmount'>[] = INSTALLMENT_DEFS,
-  colorByName: Map<string, string> = new Map(CATEGORIES.map((c) => [c.name, c.color])),
-): Promise<CategorySpend[]> {
-  const byCat = new Map<string, number>();
-  for (const card of cards) {
-    const { start, end } = cycleRange(card, month);
-    const startMonth = start.slice(0, 7);
-    const endMonth = end.slice(0, 7);
-    const months = startMonth === endMonth ? [startMonth] : [startMonth, endMonth];
-    for (const m of months) {
-      for (const tx of await getTx(m)) {
-        if (tx.cardId === card.id && tx.type === 'DEBIT' && tx.date >= start && tx.date <= end) {
-          byCat.set(tx.category, round2((byCat.get(tx.category) ?? 0) + tx.amount));
-        }
-      }
-    }
-  }
-  let instTotal = 0;
-  for (const card of cards) {
-    for (const def of installmentDefs) {
-      if (def.cardId !== card.id) continue;
-      instTotal += installmentAmountInInvoice(card, def, month);
-    }
-  }
-  if (instTotal > 0) {
-    byCat.set('Compras parceladas', round2((byCat.get('Compras parceladas') ?? 0) + instTotal));
-  }
-  return [...byCat.entries()]
-    .filter(([, v]) => v > 0)
-    .sort((a, b) => b[1] - a[1])
-    .map(([name, amount], i) => ({
-      categoryId: `cat-${i}`,
-      name,
-      color: colorByName.get(name) ?? '#56b6e8',
-      amount,
-    }));
-}
-
-/** Linha do tempo do mês: receita no dia INCOME_DAY e depois os vencimentos
- * em ordem, com o saldo acumulado. O mês é avaliado sozinho (começa em 0):
- * o saldo final é o saldo previsto do mês. */
-export function buildTimeline(
-  month: MonthKey,
-  revenue: number,
-  due: DueTotals,
-): { events: MonthTimelineEvent[]; periods: PaymentPeriod[]; covers: boolean; shortfall: number } {
-  const { year, monthIndex0 } = parseMonthKey(month);
-  const raw: Omit<MonthTimelineEvent, 'balanceAfter'>[] = [
-    {
-      id: `income:${month}`,
-      day: INCOME_DAY,
-      date: `${month}-${String(INCOME_DAY).padStart(2, '0')}`,
-      kind: 'income',
-      label: 'Receita do mês',
-      detail: `Recebida no dia ${INCOME_DAY}`,
-      amount: revenue,
-    },
-    ...due.invoicesDue.map((inv) => ({
-      id: `inv:${inv.card.id}:${month}`,
-      day: Number(inv.dueDate.split('-')[2]),
-      date: inv.dueDate,
-      kind: 'invoice' as const,
-      label: `Fatura ${inv.card.name}`,
-      detail: `Vence dia ${Number(inv.dueDate.split('-')[2])} · fatura do ciclo ${inv.cycleStart.slice(8, 10)}/${inv.cycleStart.slice(5, 7)}–${inv.cycleEnd.slice(8, 10)}/${inv.cycleEnd.slice(5, 7)}`,
-      amount: -inv.invoiceTotal,
-      cardId: inv.card.id,
-    })),
-    ...due.fixed.map((b) => ({
-      id: `bill:${b.id}:${month}`,
-      day: b.day,
-      date: `${month}-${String(Math.min(b.day, daysInMonth(year, monthIndex0))).padStart(2, '0')}`,
-      kind: 'bill' as const,
-      label: b.name,
-      detail: b.detail,
-      amount: -b.amount,
-    })),
-  ];
-  const kindOrder = { income: 0, invoice: 1, bill: 2 };
-  raw.sort(
-    (a, b) =>
-      a.day - b.day ||
-      kindOrder[a.kind] - kindOrder[b.kind] ||
-      a.label.localeCompare(b.label, 'pt-BR'),
-  );
-  let balance = 0;
-  const events: MonthTimelineEvent[] = raw.map((e) => {
-    balance = round2(balance + e.amount);
-    return { ...e, balanceAfter: balance };
-  });
-  const covers = balance >= 0;
-  const shortfall = covers ? 0 : round2(-balance);
-  // Períodos de pagamento: vencimentos com até 3 dias de distância ficam no
-  // mesmo bloco (ex.: cartões que vencem dia 7 e dia 10).
-  const dues = events.filter((e) => e.kind !== 'income');
-  const periods: PaymentPeriod[] = [];
-  let current: MonthTimelineEvent[] = [];
-  const flush = () => {
-    if (current.length === 0) return;
-    const startDay = current[0].day;
-    const endDay = current[current.length - 1].day;
-    const totalDue = round2(current.reduce((a, e) => a - e.amount, 0));
-    const balanceAfter = current[current.length - 1].balanceAfter;
-    const monthName = monthLabel(month).split(' de ')[0].toLowerCase();
-    periods.push({
-      id: `periodo-${startDay}-${endDay}`,
-      label: startDay === endDay ? `dia ${startDay} de ${monthName}` : `${startDay} a ${endDay} de ${monthName}`,
-      startDay,
-      endDay,
-      totalDue,
-      balanceAfter,
-      covered: balanceAfter >= 0,
-    });
-    current = [];
-  };
-  for (const e of dues) {
-    if (current.length > 0 && e.day - current[current.length - 1].day > 3) flush();
-    current.push(e);
-  }
-  flush();
-  return { events, periods, covers, shortfall };
-}
-
-/** Receita × Despesa dos últimos 6 meses — despesa = o que venceu no mês. */
-export async function historyFor(
-  getTx: (month: MonthKey) => Promise<Transaction[]>,
-  month: MonthKey,
-  cards: Card[],
-  revenueForFn: (month: MonthKey) => Promise<number> | number,
-  fixedBillsForFn: (month: MonthKey) => Promise<FixedBill[]>,
-): Promise<HistoryPoint[]> {
-  const points: HistoryPoint[] = [];
-  for (let i = 5; i >= 0; i--) {
-    const m = addMonths(month, -i);
-    const revenue = await revenueForFn(m);
-    const fixed = (await fixedBillsForFn(m)).filter((b) => b.isFixed);
-    const due = await dueTotals(getTx, m, cards, fixed);
-    points.push({ month: m, label: monthShort(m), revenue, expense: due.totalToPay });
-  }
-  return points;
-}
-
 export class MockFinanceProvider implements FinanceProvider {
   async getCards(): Promise<Card[]> {
     // O repositório em memória começa vazio: os cartões fictícios vivem
@@ -526,6 +262,142 @@ export class MockFinanceProvider implements FinanceProvider {
     const byId = new Map(MOCK_CARDS.map((c) => [c.id, c]));
     for (const c of stored) byId.set(c.id, c);
     return [...byId.values()];
+  }
+
+  /** Dataset fictício no mesmo formato do provedor de banco: o motor
+   * puro calcula os mesmos números em qualquer rota (rodada 3). */
+  private async loadDataset(month: MonthKey, projectionMonths: number): Promise<FinanceDataset> {
+    const repo = getRepository();
+    const current = currentMonthKey();
+    const fromMonth = addMonths(month, -8);
+    const toMonth = addMonths(month, Math.max(1, Math.min(120, projectionMonths)));
+    const txById = new Map<string, Transaction>();
+    for (let m = fromMonth; m <= toMonth; m = addMonths(m, 1)) {
+      for (const tx of await this.getTransactions(m)) txById.set(tx.id, tx);
+    }
+    if (current < fromMonth || current > toMonth) {
+      for (const tx of await this.getTransactions(current)) txById.set(tx.id, tx);
+    }
+    const revenues = new Map<MonthKey, number>();
+    for (let m = fromMonth; m <= toMonth; m = addMonths(m, 1)) revenues.set(m, revenueFor(m));
+    const [cards, accountRows, fixedBills, paidFixedIds, pluggyItems, goals, assets, dismissed, confirmed] =
+      await Promise.all([
+        this.getCards(),
+        repo.listAccounts(USER_ID),
+        allBillsFor(month),
+        repo.listPaidFixedBills(USER_ID, month),
+        repo.listPluggyItems(USER_ID),
+        repo.listCategoryGoals(USER_ID),
+        repo.listPhysicalAssets(USER_ID),
+        repo.listDismissedSuggestions(USER_ID),
+        repo.listConfirmedSuggestions(USER_ID),
+      ]);
+    return {
+      cards,
+      accounts: accountRows.map((a) => ({
+        id: a.id, name: a.name, type: a.type, subtype: a.subtype, balance: a.balance,
+        currencyCode: a.currencyCode, itemId: a.itemId, pluggyId: a.pluggyId || undefined,
+      })),
+      transactions: [...txById.values()],
+      installmentDefs: INSTALLMENT_DEFS,
+      fixedBills,
+      revenues,
+      categoryColors: new Map(CATEGORY_COLORS.map((c) => [c.name, c.color])),
+      pluggyItems: pluggyItems.map((i) => ({ status: i.status, connectorName: i.connectorName })),
+      paidFixedIds,
+      goals: goals.map((g) => ({ id: g.id, category: g.category, targetAmount: g.targetAmount })),
+      physicalAssets: assets.map((a) => ({
+        id: a.id, name: a.name, type: a.type as PhysicalAsset['type'], value: a.value,
+      })),
+      dismissedSuggestions: dismissed,
+      confirmedSuggestions: confirmed,
+    };
+  }
+
+  private async dashboardFrom(
+    ds: FinanceDataset,
+    month: MonthKey,
+    projectionMonths: number,
+  ): Promise<DashboardData & { isEmpty: boolean }> {
+    const summary = summaryFor(ds, month);
+    return {
+      summary,
+      cards: ds.cards,
+      installments: installmentsForMonth(ds, month),
+      fixedBills: ds.fixedBills.filter((b) => b.isFixed),
+      projection: projectionFor(ds, month, projectionMonths),
+      checklist: await this.getClosingChecklist(month),
+      isEmpty: false,
+    };
+  }
+
+  async getBootstrap(month: MonthKey): Promise<BootstrapData> {
+    const ds = await this.loadDataset(month, 66);
+    const dashboard = await this.dashboardFrom(ds, month, 66);
+    const transactions = ds.transactions
+      .filter((t) => t.date.startsWith(month))
+      .sort((a, b) => b.date.localeCompare(a.date));
+    const suggestions = (await this.getRecurrenceSuggestions(month)).filter(
+      (sug) =>
+        !ds.dismissedSuggestions.includes(sug.id) && !ds.confirmedSuggestions.includes(sug.id),
+    );
+    return {
+      ...dashboard,
+      month,
+      transactions,
+      suggestions,
+      accounts: accountsForDisplay(ds, todayISODate()),
+      physicalAssets: ds.physicalAssets,
+      pluggyCount: ds.pluggyItems.length,
+      bills: {
+        fixed: ds.fixedBills.filter((b) => b.isFixed),
+        recurringOnly: ds.fixedBills.filter((b) => b.isRecurring && !b.isFixed),
+      },
+      goals: ds.goals,
+      descriptionHints: descriptionHints(transactions, 50),
+    };
+  }
+
+  async getDashboard(
+    month: MonthKey,
+    projectionMonths: number,
+  ): Promise<DashboardData & { isEmpty: boolean }> {
+    const ds = await this.loadDataset(month, projectionMonths);
+    return this.dashboardFrom(ds, month, projectionMonths);
+  }
+
+  /** Mesma validação de instrumento do provedor de banco. */
+  private async validateInstrument(input: {
+    cardId?: string;
+    channel?: PaymentMethod;
+    accountLabel?: string;
+  }): Promise<{ cardId?: string; channel: PaymentMethod; accountLabel?: string }> {
+    const [cards, accountRows] = await Promise.all([
+      this.getCards(),
+      getRepository().listAccounts(USER_ID),
+    ]);
+    const brlAccounts = accountRows.filter((a) => (a.currencyCode || 'BRL') === 'BRL');
+    if (cards.length === 0 && brlAccounts.length === 0) {
+      throw new Error('Cadastre um cartão ou uma conta antes de lançar uma movimentação.');
+    }
+    const wantsCard =
+      input.channel === 'cartao' || (input.channel === undefined && Boolean(input.cardId));
+    if (wantsCard) {
+      if (!input.cardId) throw new Error('Escolha um cartão para este lançamento.');
+      if (!cards.some((c) => c.id === input.cardId)) throw new Error('Cartão não encontrado.');
+      return { cardId: input.cardId, channel: 'cartao', accountLabel: undefined };
+    }
+    const label = input.accountLabel?.trim();
+    if (!label) throw new Error('Escolha um cartão ou uma conta para este lançamento.');
+    const account = brlAccounts.find((a) => a.name === label);
+    if (!account) throw new Error('Conta não encontrada. Escolha uma conta cadastrada.');
+    const channel =
+      input.channel && input.channel !== 'cartao'
+        ? input.channel
+        : parseManualSubtype(account.subtype)
+          ? 'pix'
+          : 'debito';
+    return { cardId: undefined, channel, accountLabel: account.name };
   }
 
   /** Edita o ciclo do cartão: dia de fechamento e/ou de vencimento (1–31). */
@@ -719,8 +591,9 @@ export class MockFinanceProvider implements FinanceProvider {
     }>,
   ): Promise<Transaction> {
     const month = id.split(':')[1];
-    if (!/^\d{4}-\d{2}$/.test(month ?? '')) throw new Error('Movimentação não encontrada.');
-    let current = (await this.getTransactions(month)).find((t) => t.id === id);
+    let current = /^\d{4}-\d{2}$/.test(month ?? '')
+      ? (await this.getTransactions(month)).find((t) => t.id === id)
+      : undefined;
     if (!current) {
       // A edição anterior pode ter mudado a data para outro mês: o
       // lançamento não está mais no mês do id — buscar nos overrides.
@@ -748,13 +621,13 @@ export class MockFinanceProvider implements FinanceProvider {
     if (patch.channel !== undefined && !['cartao', 'pix', 'boleto', 'debito'].includes(patch.channel)) {
       throw new Error('A origem precisa ser cartão, Pix, boleto ou débito.');
     }
-    const cards = await this.getCards();
-    if (patch.channel === 'cartao' || (patch.channel === undefined && current.channel === 'cartao')) {
-      const cardId = patch.cardId !== undefined ? patch.cardId : current.cardId;
-      if (cardId && !cards.some((c) => c.id === cardId)) {
-        throw new Error('Cartão não encontrado.');
-      }
-    }
+    const instrumentPatch =
+      patch.channel !== undefined || patch.cardId !== undefined || patch.accountLabel !== undefined;
+    const instrument = await this.validateInstrument(
+      instrumentPatch
+        ? { cardId: patch.cardId, channel: patch.channel, accountLabel: patch.accountLabel }
+        : { cardId: current.cardId, channel: current.channel, accountLabel: current.accountLabel },
+    );
     const updated: Transaction = {
       ...current,
       description: patch.description?.trim() ?? current.description,
@@ -762,9 +635,7 @@ export class MockFinanceProvider implements FinanceProvider {
         patch.amount !== undefined ? Math.round(patch.amount * 100) / 100 : current.amount,
       date: patch.date ?? current.date,
       category: patch.category?.trim() ?? current.category,
-      cardId: patch.cardId !== undefined ? patch.cardId : current.cardId,
-      channel: patch.channel ?? current.channel,
-      accountLabel: patch.accountLabel !== undefined ? patch.accountLabel : current.accountLabel,
+      ...instrument,
       type: patch.type ?? current.type,
       isRecurring: patch.isRecurring ?? current.isRecurring ?? false,
       isFixed: patch.isFixed ?? current.isFixed ?? false,
@@ -773,8 +644,6 @@ export class MockFinanceProvider implements FinanceProvider {
           ? 'manual'
           : current.recurrenceSource,
     };
-    // Cartão desmarcado: limpar o vínculo.
-    if (patch.channel !== undefined && patch.channel !== 'cartao') updated.cardId = undefined;
     const repo = getRepository();
     await repo.saveTxOverride(USER_ID, updated);
     // Mudança de marcador: salvar flag e aprender a regra com a descrição
@@ -814,8 +683,9 @@ export class MockFinanceProvider implements FinanceProvider {
     flags: { isRecurring?: boolean; isFixed?: boolean },
   ): Promise<Transaction> {
     const month = id.split(':')[1];
-    if (!/^\d{4}-\d{2}$/.test(month ?? '')) throw new Error('Movimentação não encontrada.');
-    const tx = (await this.getTransactions(month)).find((t) => t.id === id);
+    const tx = /^\d{4}-\d{2}$/.test(month ?? '')
+      ? (await this.getTransactions(month)).find((t) => t.id === id)
+      : (await getRepository().listTxOverrides(USER_ID)).find((t) => t.id === id);
     if (!tx) throw new Error('Movimentação não encontrada.');
     const repo = getRepository();
     await repo.saveTxFlag(USER_ID, { txId: id, ...flags });
@@ -889,108 +759,13 @@ export class MockFinanceProvider implements FinanceProvider {
   }
 
   async getMonthSummary(month: MonthKey): Promise<MonthSummary> {
-    const cards = await this.getCards();
-    const revenue = revenueFor(month);
-    const getTx = (m: MonthKey) => this.getTransactions(m);
-    // Faturas do ciclo que fecha no mês: o consumo do mês, por cartão.
-    const cycleInvoices = await Promise.all(
-      cards.map((card) => invoiceDetailFor(getTx, card, month)),
-    );
-    // "A pagar" do mês: só o que VENCE nele (faturas + fixas fora do cartão).
-    const due = await dueTotals(getTx, month, cards, await fixedBillsFor(month));
-    const totalCards = due.totalCardsDue;
-    const totalFixed = due.totalFixed;
-    const totalToPay = due.totalToPay;
-    const projectedBalance = round2(revenue - totalToPay);
-    const installments = installmentsFor(month);
-    const installmentsMonthly = round2(installments.reduce((a, b) => a + b.monthlyAmount, 0));
-    const installmentsOpenTotal = round2(
-      installments.reduce((a, b) => a + b.remainingAmount + b.monthlyAmount, 0),
-    );
-    const categories = await categoriesFor(getTx, month, cards);
-    const prev = addMonths(month, -1);
-    const prevRevenue = revenueFor(prev);
-    const delta = ((revenue - prevRevenue) / prevRevenue) * 100;
-    const timeline = buildTimeline(month, revenue, due);
-
-    return {
-      month,
-      label: monthLabel(month),
-      revenue,
-      revenueDelta: `${delta >= 0 ? '+' : ''}${delta.toFixed(1).replace('.', ',')}% vs ${monthLabel(prev).split(' ')[0].toLowerCase()}`,
-      revenueDeltaUp: delta >= 0,
-      totalCards,
-      totalFixed,
-      totalToPay,
-      projectedBalance,
-      balancePct: Math.round((projectedBalance / revenue) * 100),
-      installmentsOpenTotal,
-      installmentsMonthly,
-      installmentsCount: installments.length,
-      categories,
-      cards: cycleInvoices.map((inv) => ({
-        cardId: inv.card.id,
-        invoiceTotal: inv.invoiceTotal,
-        limitUsedPct: Math.min(100, Math.round((inv.invoiceTotal / inv.card.limit) * 100)),
-        cycleStart: inv.cycleStart,
-        cycleEnd: inv.cycleEnd,
-        dueDate: inv.dueDate,
-        dueMonth: inv.dueMonth,
-        dueInSelectedMonth: inv.dueMonth === month,
-      })),
-      history: await historyFor(getTx, month, cards, revenueFor, fixedBillsFor),
-      incomeDay: INCOME_DAY,
-      timeline: timeline.events,
-      paymentPeriods: timeline.periods,
-      timelineCovers: timeline.covers,
-      timelineShortfall: timeline.shortfall,
-    };
+    const ds = await this.loadDataset(month, 2);
+    return summaryFor(ds, month);
   }
 
   async getProjection(fromMonth: MonthKey, months: number): Promise<ProjectionMonth[]> {
-    const count = Math.max(1, Math.min(120, months)); // até 10 anos
-    // Janela de 60 meses (5 anos), horizonte rolante, mês zero = fromMonth:
-    // os 6 primeiros meses são histórico (com valor realizado) e o restante
-    // é futuro (realizado `null`). Julho/2027 continua começando negativo.
-    const past = Math.min(PROJECTION_PAST_MONTHS, count - 1);
-    const cards = await this.getCards();
-    const out: ProjectionMonth[] = [];
-    for (let i = -past; i < count - past; i++) {
-      const m = addMonths(fromMonth, i);
-      // Comprometido do mês: faturas POR CICLO (o gasto do ciclo que fecha
-      // nele) + contas fixas fora do cartão + custo anual de julho. O custo
-      // recorrente do cartão não soma mais aqui: ele já está dentro das
-      // faturas, via movimentações (TIM, Netflix etc.).
-      let committed = 0;
-      const getTx = (m: MonthKey) => this.getTransactions(m);
-      const invs = await Promise.all(cards.map((card) => invoiceDetailFor(getTx, card, m)));
-      for (const inv of invs) committed += inv.invoiceTotal;
-      const fixed = (await fixedBillsFor(m))
-        .filter((b) => b.paymentMethod !== 'cartao')
-        .reduce((a, b) => a + b.amount, 0);
-      // Custo anual fictício: seguro do carro + IPVA em julho (R$ 5.000).
-      // Julho também tem receita menor (férias), por isso é o mês que já
-      // começa negativo — é o caso que o alerta de mês negativo demonstra.
-      const annual = m.endsWith('-07') ? 5000 : 0;
-      committed = round2(committed + fixed + annual);
-      const expectedRevenue = revenueFor(m);
-      // Realizado só existe para meses passados: próximo do planejado, com
-      // pequena variação determinística (±4%) para parecer um mês fechado.
-      const actual =
-        i < 0
-          ? round2(committed * (1 + (monthSeed(`${m}:realizado`) - 0.5) * 0.08))
-          : null;
-      out.push({
-        month: m,
-        label: monthLabel(m, true),
-        committed,
-        actual,
-        expectedRevenue,
-        projectedBalance: round2(expectedRevenue - committed),
-        startsNegative: committed > expectedRevenue,
-      });
-    }
-    return out;
+    const ds = await this.loadDataset(fromMonth, months);
+    return projectionFor(ds, fromMonth, months);
   }
 
   async getClosingChecklist(month: MonthKey): Promise<ClosingChecklistItem[]> {
@@ -1040,6 +815,7 @@ export class MockFinanceProvider implements FinanceProvider {
     ) {
       throw new Error('A origem precisa ser cartão, Pix, boleto ou débito.');
     }
+    const instrument = await this.validateInstrument(input);
     const tx: Transaction = {
       id: `tx-manual-${Date.now().toString(36)}-${Math.floor(Math.random() * 1e6).toString(36)}`,
       description,
@@ -1049,9 +825,7 @@ export class MockFinanceProvider implements FinanceProvider {
       type: input.type,
       status: 'POSTED',
       paymentType: 'SINGLE',
-      cardId: input.channel === 'cartao' ? input.cardId : undefined,
-      channel: input.channel,
-      accountLabel: input.accountLabel?.trim() || undefined,
+      ...instrument,
       isRecurring: input.isRecurring ?? false,
       isFixed: input.isFixed ?? false,
       recurrenceSource:
@@ -1061,19 +835,68 @@ export class MockFinanceProvider implements FinanceProvider {
     return tx;
   }
 
-  /** Saldos persistidos das contas (banco). No mock, sem contas: []. */
+  /** Contas do repositório em memória; manual com saldo derivado dos
+   * lançamentos manuais (overrides) — mesma regra do provedor de banco. */
   async getAccounts(): Promise<AccountSummary[]> {
-    const rows = await getRepository().listAccounts(USER_ID);
-    return rows.map((a) => ({
-      id: a.id,
-      name: a.name,
-      type: a.type,
-      subtype: a.subtype,
-      balance: a.balance,
-      currencyCode: a.currencyCode,
-      itemId: a.itemId,
-      pluggyId: a.pluggyId,
+    const repo = getRepository();
+    const rows = await repo.listAccounts(USER_ID);
+    const accounts: AccountSummary[] = rows.map((a) => ({
+      id: a.id, name: a.name, type: a.type, subtype: a.subtype, balance: a.balance,
+      currencyCode: a.currencyCode, itemId: a.itemId, pluggyId: a.pluggyId || undefined,
     }));
+    const overrides = await repo.listTxOverrides(USER_ID);
+    const txs = mergeTransactions([], [], [], overrides);
+    const today = todayISODate();
+    return accounts.map((a) => {
+      const decorated = decorateAccount(a);
+      if (!decorated.manual) return decorated;
+      return { ...decorated, balance: manualAccountBalance(a, txs, today) };
+    });
+  }
+
+  async createAccount(input: {
+    name: string;
+    kind: ManualAccountKind;
+    initialBalance?: number;
+    dueDay: number;
+  }): Promise<AccountSummary> {
+    const name = input.name.trim();
+    if (!name) throw new Error('Dê um nome para a conta (ex.: Conta corrente).');
+    if (name.length > 60) throw new Error('O nome da conta é muito longo.');
+    if (!['corrente', 'poupanca', 'carteira'].includes(input.kind)) {
+      throw new Error('O tipo da conta precisa ser corrente, poupança ou carteira.');
+    }
+    const initialBalance = input.initialBalance ?? 0;
+    if (!Number.isFinite(initialBalance)) {
+      throw new Error('O saldo inicial precisa ser um número.');
+    }
+    if (!Number.isInteger(input.dueDay) || input.dueDay < 0 || input.dueDay > 31) {
+      throw new Error('O dia do pagamento precisa ser de 1 a 31, ou na hora.');
+    }
+    const repo = getRepository();
+    const existing = await repo.listAccounts(USER_ID);
+    if (existing.some((a) => normalizeDescription(a.name) === normalizeDescription(name))) {
+      throw new Error('Já existe uma conta com esse nome. Escolha outro nome.');
+    }
+    const row = await repo.upsertAccount(USER_ID, {
+      userId: USER_ID,
+      pluggyId: '',
+      type: 'BANK',
+      subtype: encodeManualSubtype(input.kind, input.dueDay),
+      name,
+      balance: Math.round(initialBalance * 100) / 100,
+      currencyCode: 'BRL',
+    });
+    const account: AccountSummary = {
+      id: row.id, name: row.name, type: row.type, subtype: row.subtype,
+      balance: row.balance, currencyCode: row.currencyCode,
+    };
+    const overrides = await repo.listTxOverrides(USER_ID);
+    const txs = mergeTransactions([], [], [], overrides);
+    return {
+      ...decorateAccount(account),
+      balance: manualAccountBalance(account, txs, todayISODate()),
+    };
   }
 
   async getCategoryGoals(): Promise<CategoryGoal[]> {

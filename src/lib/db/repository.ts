@@ -6,7 +6,7 @@
  * Postgres/Supabase). `getRepository()` em src/lib/db/memory.ts devolve o
  * Prisma quando `DATABASE_URL` está definida, senão o em memória.
  */
-import type { Card, FixedBill, Installment, Transaction } from '@/lib/types';
+import type { Card, FixedBill, Installment, InstallmentDef, Transaction } from '@/lib/types';
 
 export interface PluggyItemRecord {
   id: string;
@@ -158,6 +158,12 @@ export interface FinanceRepository {
   upsertCard(userId: string, card: Card): Promise<Card>;
   // Transações
   listTransactions(userId: string, month: string): Promise<Transaction[]>;
+  /** Lançamentos de um intervalo de meses (inclusive) numa consulta só —
+   * a base do bootstrap (rodada 3): nada de uma consulta por mês. */
+  listTransactionsRange(userId: string, fromMonth: string, toMonth: string): Promise<Transaction[]>;
+  /** Todos os lançamentos ligados a estes nomes de conta (accountLabel),
+   * qualquer data — só para derivar o saldo de conta manual. */
+  listTransactionsForAccountLabels(userId: string, labels: string[]): Promise<Transaction[]>;
   /** Uma transação pelo id, em qualquer mês — para edição/flag sem
    * depender do formato do id (ids da Pluggy não carregam o mês). */
   getTransactionById(userId: string, id: string): Promise<Transaction | null>;
@@ -169,6 +175,9 @@ export interface FinanceRepository {
   saveTxOverride(userId: string, tx: Transaction): Promise<Transaction>;
   // Parcelas
   listInstallments(userId: string, month: string): Promise<Installment[]>;
+  /** Definições de parcelamento que se sobrepõem ao intervalo de meses,
+   * numa consulta só (a projeção calcula os meses em memória). */
+  listInstallmentDefs(userId: string, fromMonth: string, toMonth: string): Promise<InstallmentDef[]>;
   upsertInstallment(userId: string, inst: Installment): Promise<Installment>;
   // Contas fixas
   listFixedBills(userId: string, month: string): Promise<FixedBill[]>;
@@ -218,6 +227,8 @@ export interface FinanceRepository {
   deletePhysicalAsset(userId: string, id: string): Promise<void>;
   // Receita mensal (soma das fontes do mês; 0 quando não há nenhuma)
   getRevenue(userId: string, month: string): Promise<number>;
+  /** Receita somada por mês no intervalo, numa consulta só. */
+  listRevenues(userId: string, fromMonth: string, toMonth: string): Promise<{ month: string; amount: number }[]>;
   upsertRevenue(userId: string, month: string, amount: number, source?: string): Promise<RevenueRecord>;
   // Categorias (paleta por nome; a transação guarda a categoria como texto)
   listCategories(userId: string): Promise<CategoryRecord[]>;

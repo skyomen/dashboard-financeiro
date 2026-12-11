@@ -32,26 +32,26 @@ import { currentMonthKey } from '@/lib/month';
 import type {
   AccountSummary,
   CategoryGoal,
+  DescriptionHint,
   PhysicalAsset,
   RecurrenceSuggestion,
   Transaction,
 } from '@/lib/types';
-import { fetchAccounts,
-  fetchCategoryGoals,
-  fetchDashboard,
-  fetchFixedBills,
-  fetchPhysicalAssets,
-  fetchPluggyItemCount,
+import {
+  fetchBootstrap,
   fetchProfile,
-  fetchTransactions,
   setPassword,
   updateProfile,
+  type BootstrapResponse,
   type DashboardResponse,
-  type FixedBillsResponse, friendlyError } from '@/lib/v2/api';
+  type FixedBillsResponse,
+  friendlyError,
+} from '@/lib/v2/api';
 import { loadPrefs, savePrefs, type V2Prefs } from '@/lib/v2/prefs';
 import AnalysisDeck from './AnalysisDeck';
 import AnalysisV2 from './AnalysisV2';
 import AddTransactionSheet from './AddTransactionSheet';
+import AddAccountSheet from './AddAccountSheet';
 import CardsV2 from './CardsV2';
 import CashFlowV2 from './CashFlowV2';
 import CategoriesV2 from './CategoriesV2';
@@ -90,6 +90,7 @@ export default function V2Shell() {
   const [pluggyCount, setPluggyCount] = useState<number | null>(null);
   const [bills, setBills] = useState<FixedBillsResponse>({ fixed: [], recurringOnly: [] });
   const [goals, setGoals] = useState<CategoryGoal[]>([]);
+  const [hints, setHints] = useState<DescriptionHint[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [ptrPulling, setPtrPulling] = useState(false);
@@ -123,6 +124,9 @@ export default function V2Shell() {
      (Tarefa 3, 2026-12-10). Trocar de mês fecha a sheet (o lançamento
      pertence a outro mês). ── */
   const [addOpen, setAddOpen] = useState(false);
+  const [addAccountOpen, setAddAccountOpen] = useState(false);
+  // Conta criada a partir do bloqueio do Adicionar: volta para lançar.
+  const returnToAddRef = useRef(false);
   useEffect(() => {
     setAddOpen(false);
   }, [month]);
@@ -408,65 +412,140 @@ export default function V2Shell() {
     };
   }, [anyOverlayOpen]);
 
-  /* ── Carregamento (tudo junto; erro → estados vazios + banner) ──
-     Uma segunda tentativa automática antes de mostrar o banner: as
-     falhas reais vistas em produção são transitórias do pooler do
-     banco (conexão recusada/fechada num burst de pedidos paralelos);
-     repetir uma vez resolve sem o usuário ver erro. Se falhar de novo,
-     aí sim é falha de verdade e o banner aparece. Banco conectado mas
-     sem dados NÃO é erro: as rotas devolvem zeros/isEmpty e a Home
-     mostra o estado vazio honesto, sem banner. */
-  const load = useCallback(async (m: string) => {
-    setLoading(true);
+  /* ── Carregamento: UMA chamada bootstrap (rodada 3, entrega 1) ──
+     Antes eram 7 rotas em paralelo e ~1.629 chamadas ao repositório por
+     carregamento (timeouts de 300s em produção). Agora: GET
+     /api/bootstrap, cache por mês em memória (troca de mês instantânea
+     com revalidação em background, sem apagar o que está na tela),
+     retry limitado com backoff só em falha transitória (rede/5xx) e
+     distinção honesta vazio × erro de conexão: banco conectado sem
+     dados devolve zeros/isEmpty (estado vazio, sem banner); banner só
+     quando não há dado nenhum para mostrar. Sem polling. */
+  const cacheRef = useRef(new Map<string, BootstrapResponse>());
+  const monthRef = useRef(month);
+  monthRef.current = month;
+  const loadSeqRef = useRef(0);
+
+  const applyBootstrap = useCallback((b: BootstrapResponse) => {
+    cacheRef.current.set(b.month, b);
+    if (monthRef.current !== b.month) return;
+    setData(b);
+    setTransactions(b.transactions);
+    setSuggestions(b.suggestions ?? []);
+    setAccounts(b.accounts);
+    setPhysicalAssets(b.physicalAssets);
+    setPluggyCount(b.pluggyCount);
+    setBills(b.bills);
+    setGoals(b.goals);
+    setHints(b.descriptionHints ?? []);
     setLoadError(null);
-    const attempt = async () => {
-      /* projectionMonths=66: a API devolve 6 meses de histórico antes do
-         mês de referência (com `actual`) + 60 meses à frente — o
-         horizonte de 60 meses do Fluxo de Caixa e do deck. */
-      const [dash, tx, accs, assets, pluggy, fb, gls] = await Promise.all([
-        fetchDashboard(m, 66),
-        fetchTransactions(m),
-        fetchAccounts(),
-        fetchPhysicalAssets(),
-        fetchPluggyItemCount(),
-        fetchFixedBills(m),
-        fetchCategoryGoals(),
-      ]);
-      setData(dash);
-      setTransactions(tx.transactions);
-      setSuggestions(tx.suggestions ?? []);
-      setAccounts(accs);
-      setPhysicalAssets(assets);
-      setPluggyCount(pluggy);
-      setBills(fb);
-      setGoals(gls);
-    };
-    try {
-      await attempt();
-    } catch {
-      try {
-        await new Promise((r) => setTimeout(r, 700));
-        await attempt();
-      } catch (err) {
-        setData(null);
-        setTransactions([]);
-        setSuggestions([]);
-        setAccounts([]);
-        setPhysicalAssets([]);
-        setBills({ fixed: [], recurringOnly: [] });
-        setGoals([]);
-        setLoadError(friendlyError(err, 'Falha ao carregar os dados.'));
-      }
-    } finally {
-      setLoading(false);
-    }
   }, []);
+
+  const load = useCallback(
+    async (m: string, opts?: { force?: boolean }) => {
+      const seq = ++loadSeqRef.current;
+      const cached = cacheRef.current.get(m);
+      if (cached && !opts?.force) {
+        // Instantâneo do cache; revalida em background sem apagar nada.
+        applyBootstrap(cached);
+        setLoading(false);
+      } else if (!cached) {
+        setLoading(true);
+      }
+      const attempt = async (): Promise<BootstrapResponse> => {
+        let lastErr: unknown;
+        for (let i = 0; i < 3; i++) {
+          try {
+            return await fetchBootstrap(m);
+          } catch (err) {
+            lastErr = err;
+            const status = (err as { status?: number })?.status;
+            const transient = status === undefined || status >= 500;
+            if (!transient || i === 2) throw err;
+            await new Promise((r) => setTimeout(r, i === 0 ? 700 : 1800));
+          }
+        }
+        throw lastErr;
+      };
+      try {
+        const b = await attempt();
+        cacheRef.current.set(m, b);
+        if (seq === loadSeqRef.current) {
+          applyBootstrap(b);
+          setLoading(false);
+        }
+      } catch (err) {
+        if (seq !== loadSeqRef.current || monthRef.current !== m) return;
+        setLoading(false);
+        if (cacheRef.current.has(m)) {
+          // Já há dado na tela: ele fica (nada some, nada finge que
+          // atualizou) e o usuário sabe que a atualização falhou.
+          showToast('Não consegui atualizar agora — mostrando os dados já carregados.');
+        } else {
+          setData(null);
+          setTransactions([]);
+          setSuggestions([]);
+          setAccounts([]);
+          setPhysicalAssets([]);
+          setBills({ fixed: [], recurringOnly: [] });
+          setGoals([]);
+          setHints([]);
+          setLoadError(friendlyError(err, 'Falha ao carregar os dados.'));
+        }
+      }
+    },
+    [applyBootstrap, showToast],
+  );
 
   useEffect(() => {
     load(month);
   }, [month, load]);
 
-  const refresh = useCallback(() => load(month), [load, month]);
+  const refresh = useCallback(() => load(month, { force: true }), [load, month]);
+
+  /* Lançamento salvo: entra na lista na hora (otimista) e o bootstrap
+     revalida em background. Se a revalidação falhar, o lançamento
+     continua na tela e o toast avisa que os totais não atualizaram. */
+  const handleTransactionCreated = useCallback(
+    (tx: Transaction) => {
+      const txMonth = tx.date.slice(0, 7);
+      if (txMonth !== month) {
+        cacheRef.current.delete(txMonth);
+        setMonth(txMonth);
+        return;
+      }
+      setTransactions((prev) => {
+        const next = [tx, ...prev.filter((t) => t.id !== tx.id)].sort((a, b) =>
+          b.date.localeCompare(a.date),
+        );
+        const cached = cacheRef.current.get(month);
+        if (cached) cacheRef.current.set(month, { ...cached, transactions: next });
+        return next;
+      });
+      void load(month, { force: true });
+    },
+    [load, month],
+  );
+
+  /* Conta manual criada: entra na lista na hora; bootstrap revalida. */
+  const handleAccountCreated = useCallback(
+    (account: AccountSummary) => {
+      setAccounts((prev) => {
+        const next = [...prev.filter((a) => a.id !== account.id), account].sort((a, b) =>
+          a.name.localeCompare(b.name, 'pt-BR'),
+        );
+        const cached = cacheRef.current.get(month);
+        if (cached) cacheRef.current.set(month, { ...cached, accounts: next });
+        return next;
+      });
+      void load(month, { force: true });
+      if (returnToAddRef.current) {
+        returnToAddRef.current = false;
+        setAddOpen(true);
+      }
+    },
+    [load, month],
+  );
 
   /* Parcelas, Contas fixas e Fluxo de Caixa já são v2 (Fases 4 e 5) —
      abrem como overlay. (Fase 8: a ponte v1 que ficava no fim deste
@@ -726,6 +805,7 @@ export default function V2Shell() {
             setWealthOpen(false);
             openCards();
           }}
+          onOpenAddAccount={() => setAddAccountOpen(true)}
         />
 
         {/* Sheet "Nova movimentação" (item 8 / Tarefa 3) — filha DIRETA do
@@ -739,9 +819,25 @@ export default function V2Shell() {
           cards={cards}
           accounts={accounts}
           transactions={transactions}
+          hints={hints}
           onClose={() => setAddOpen(false)}
-          onRefresh={refresh}
-          onMonthChange={setMonth}
+          onCreated={handleTransactionCreated}
+          onOpenCards={() => openCards()}
+          onOpenAddAccount={() => {
+            returnToAddRef.current = true;
+            setAddAccountOpen(true);
+          }}
+          onToast={showToast}
+        />
+
+        {/* Sheet "Nova conta" (rodada 3) — também filha direta do device. */}
+        <AddAccountSheet
+          open={addAccountOpen}
+          onClose={() => {
+            setAddAccountOpen(false);
+            returnToAddRef.current = false;
+          }}
+          onCreated={handleAccountCreated}
           onToast={showToast}
         />
 

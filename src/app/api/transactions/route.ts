@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getFinanceProvider } from '@/lib/data';
 import { currentMonthKey } from '@/lib/month';
 import { friendlyErrorMessage, logApiError } from '@/lib/friendly-error';
+import { timingHeaders, timingStart } from '@/lib/server-timing';
 
 /**
  * GET /api/transactions?month=YYYY-MM
@@ -11,6 +12,7 @@ import { friendlyErrorMessage, logApiError } from '@/lib/friendly-error';
 export const dynamic = 'force-dynamic';
 
 export async function GET(req: NextRequest) {
+  const start = timingStart();
   const month = req.nextUrl.searchParams.get('month') || currentMonthKey();
   if (!/^\d{4}-\d{2}$/.test(month)) {
     return NextResponse.json({ error: 'Mês inválido.' }, { status: 400 });
@@ -21,7 +23,7 @@ export async function GET(req: NextRequest) {
       provider.getTransactions(month),
       provider.getRecurrenceSuggestions(month),
     ]);
-    return NextResponse.json({ transactions, suggestions });
+    return NextResponse.json({ transactions, suggestions }, { headers: timingHeaders('GET /api/transactions', start) });
   } catch (err) {
     logApiError('[api/transactions] GET falhou:', err);
     return NextResponse.json(
@@ -40,6 +42,7 @@ export async function GET(req: NextRequest) {
  * uma Transaction real (não cria override).
  */
 export async function POST(req: NextRequest) {
+  const start = timingStart();
   try {
     const body = (await req.json()) as {
       description?: string;
@@ -67,7 +70,7 @@ export async function POST(req: NextRequest) {
       isRecurring: typeof body.isRecurring === 'boolean' ? body.isRecurring : undefined,
       isFixed: typeof body.isFixed === 'boolean' ? body.isFixed : undefined,
     });
-    return NextResponse.json({ transaction }, { status: 201 });
+    return NextResponse.json({ transaction }, { status: 201, headers: timingHeaders('POST /api/transactions', start) });
   } catch (err) {
     logApiError('[api/transactions] POST falhou:', err);
     return NextResponse.json(

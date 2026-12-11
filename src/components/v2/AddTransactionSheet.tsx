@@ -7,9 +7,19 @@
  * Visual copiado da prévia (dashboard-financeiro-segunda-view, #sheet-add):
  * sheet inferior translúcida com handle, segmento Despesa/Receita,
  * descrição, valor, data, categoria e cartão/conta, Cancelar + Adicionar.
- * Salva de verdade via POST /api/transactions (createTransaction) e, ao
- * salvar, recarrega os dados da tela (e muda o mês quando a data cai em
- * outro mês, para o lançamento aparecer na hora).
+ * Salva de verdade via POST /api/transactions (createTransaction).
+ *
+ * Rodada 3, entrega 1:
+ * - Sem nenhum cartão OU conta cadastrado, o Adicionar é bloqueado com
+ *   orientação e botões para cadastrar cartão/conta (lançamento sem
+ *   instrumento não tem vencimento — era o "Total a pagar R$ 0,00").
+ * - Conta tem canal Pix/Débito escolhido aqui (antes marcava 'debito'
+ *   sempre, errado para Pix).
+ * - Conta manual com dia fixo mostra em que mês/dia o débito entra no
+ *   Total a pagar, para não parecer que sumiu.
+ * - Ao salvar, a sheet fecha e o toast aparece NA HORA; o shell insere o
+ *   lançamento otimisticamente e atualiza em background (antes esperava
+ *   o refresh completo do shell — minutos em produção).
  *
  * POSICIONAMENTO OBRIGATÓRIO (Tarefa 3, 2026-12-10): esta sheet só pode
  * ser renderizada como filha DIRETA do `.v2.device` (no V2Shell, como o
@@ -31,7 +41,8 @@
  * em português, detalhe só no log.
  */
 import { useEffect, useMemo, useState } from 'react';
-import type { AccountSummary, Card, Transaction } from '@/lib/types';
+import type { AccountSummary, Card, DescriptionHint, Transaction } from '@/lib/types';
+import { addMonths, monthShort } from '@/lib/month';
 import { createTransaction } from '@/lib/v2/api';
 import { parseBRLInput } from './FixedBillSheet';
 
@@ -72,6 +83,9 @@ export function friendlySaveError(message: string): string {
   if (m.includes('O tipo precisa')) return 'Escolha se é despesa ou receita.';
   if (m.includes('A origem precisa')) return 'Escolha um cartão ou uma conta válida.';
   if (m.includes('Cartão não encontrado')) return 'Esse cartão não existe mais. Escolha outro cartão ou conta.';
+  if (m.includes('Cadastre um cartão ou uma conta')) return 'Cadastre um cartão ou uma conta antes de lançar uma movimentação.';
+  if (m.includes('Escolha um cartão')) return 'Escolha um cartão ou uma conta para este lançamento.';
+  if (m.includes('Conta não encontrada')) return 'Essa conta não existe mais. Escolha outra conta ou cartão.';
   return 'Não consegui salvar a movimentação. Verifique sua conexão e tente de novo.';
 }
 
@@ -82,11 +96,15 @@ export interface AddTransactionSheetProps {
   cards: Card[];
   accounts: AccountSummary[];
   transactions: Transaction[];
+  /** Descrições recentes (autocomplete limitado do bootstrap). */
+  hints?: DescriptionHint[];
   onClose: () => void;
-  /** Recarrega os dados do mês atual depois de salvar. */
-  onRefresh: () => Promise<void>;
-  /** Troca o mês selecionado (quando a data salva cai em outro mês). */
-  onMonthChange: (m: string) => void;
+  /** Lançamento salvo: o shell insere na hora e atualiza em background. */
+  onCreated: (tx: Transaction) => void;
+  /** Abre o fluxo de cartões existente (bloqueio sem instrumento). */
+  onOpenCards: () => void;
+  /** Abre a sheet de nova conta (bloqueio sem instrumento). */
+  onOpenAddAccount: () => void;
   onToast: (msg: string) => void;
 }
 
@@ -96,9 +114,11 @@ export default function AddTransactionSheet({
   cards,
   accounts,
   transactions,
+  hints = [],
   onClose,
-  onRefresh,
-  onMonthChange,
+  onCreated,
+  onOpenCards,
+  onOpenAddAccount,
   onToast,
 }: AddTransactionSheetProps) {
   const [type, setType] = useState<'out' | 'in'>('out');
@@ -107,6 +127,7 @@ export default function AddTransactionSheet({
   const [date, setDate] = useState('');
   const [category, setCategory] = useState<string>('Moradia');
   const [source, setSource] = useState<SourceKey>('');
+  const [accountChannel, setAccountChannel] = useState<'pix' | 'debito'>('pix');
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -121,6 +142,16 @@ export default function AddTransactionSheet({
       .forEach((a) => opts.push({ key: `account:${a.id}`, label: a.name }));
     return opts;
   }, [cards, accounts]);
+
+  const brlAccounts = useMemo(
+    () => accounts.filter((a) => (a.currencyCode || 'BRL') === 'BRL'),
+    [accounts],
+  );
+  /** Sem cartão e sem conta não há vencimento possível: bloqueia. */
+  const blocked = cards.length === 0 && brlAccounts.length === 0;
+  const selectedAccount = source.startsWith('account:')
+    ? brlAccounts.find((a) => a.id === source.slice('account:'.length))
+    : undefined;
 
   /* ── Categorias sugeridas: 6 fixas + as que já existem nos lançamentos ── */
   const categorySuggestions = useMemo(() => {
@@ -146,6 +177,7 @@ export default function AddTransactionSheet({
     setDate(today.slice(0, 7) === month ? today : `${month}-01`);
     setCategory('Moradia');
     setSource(sourceOptions[0]?.key ?? '');
+    setAccountChannel('pix');
     setError(null);
     setSaving(false);
     // sourceOptions é derivado de cards/accounts; recalcular aqui evita
@@ -184,6 +216,10 @@ export default function AddTransactionSheet({
     }
     const isCard = source.startsWith('card:');
     const isAccount = source.startsWith('account:');
+    if (!isCard && !isAccount) {
+      setError('Escolha um cartão ou uma conta para este lançamento.');
+      return;
+    }
     const cardId = isCard ? source.slice('card:'.length) : undefined;
     const account = isAccount
       ? accounts.find((a) => a.id === source.slice('account:'.length))
@@ -198,16 +234,15 @@ export default function AddTransactionSheet({
         category: trimmedCategory,
         type: type === 'in' ? 'CREDIT' : 'DEBIT',
         cardId,
-        channel: isCard ? 'cartao' : isAccount ? 'debito' : undefined,
+        channel: isCard ? 'cartao' : accountChannel,
         accountLabel: account?.name,
       });
-      // A data pode cair em outro mês: trocar o mês faz o lançamento
-      // aparecer na hora; senão, só recarregar o mês atual.
-      const txMonth = tx.date.slice(0, 7);
-      if (txMonth !== month) onMonthChange(txMonth);
-      else await onRefresh();
+      // Fecha e confirma NA HORA: o shell insere o lançamento e atualiza
+      // os totais em background. Esperar o refresh aqui era o travamento
+      // de minutos relatado em produção.
       onClose();
       onToast(type === 'in' ? 'Receita adicionada' : 'Despesa adicionada');
+      onCreated(tx);
     } catch (err) {
       setError(friendlySaveError(err instanceof Error ? err.message : ''));
     } finally {
@@ -217,6 +252,13 @@ export default function AddTransactionSheet({
 
   if (!open) return null;
 
+  // Conta manual com dia fixo: o débito só entra no Total a pagar do mês
+  // seguinte — avisar aqui para não parecer que o lançamento sumiu.
+  const dueHint =
+    type === 'out' && selectedAccount?.manual && (selectedAccount.dueDay ?? 0) > 0 && date
+      ? `Entra no Total a pagar de ${monthShort(addMonths(date.slice(0, 7), 1)).toLowerCase()}, vence dia ${selectedAccount.dueDay}`
+      : null;
+
   return (
     <>
       <div className="scrim on" onClick={onClose} aria-hidden />
@@ -224,6 +266,41 @@ export default function AddTransactionSheet({
         <div className="grab" />
         <h3>Nova movimentação</h3>
         <p className="sub">Escolha o tipo e preencha os dados — ela entra na lista de movimentações.</p>
+
+        {blocked ? (
+          <>
+            <p style={{ fontSize: '15px', lineHeight: 1.55, margin: '4px 0 16px' }}>
+              Antes do primeiro lançamento, cadastre um cartão ou uma conta. É o cartão/conta
+              que define o vencimento — sem isso, o valor não entra no Total a pagar.
+            </p>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <button
+                type="button"
+                className="cta"
+                onClick={() => {
+                  onClose();
+                  onOpenCards();
+                }}
+              >
+                Adicionar cartão
+              </button>
+              <button
+                type="button"
+                className="cta ghosty"
+                onClick={() => {
+                  onClose();
+                  onOpenAddAccount();
+                }}
+              >
+                Adicionar conta
+              </button>
+              <button type="button" className="cta ghosty" onClick={onClose}>
+                Cancelar
+              </button>
+            </div>
+          </>
+        ) : (
+          <>
 
         {error && (
           <p role="alert" style={{ fontSize: '13.5px', color: '#ff8a80', margin: '0 0 12px' }}>
@@ -244,10 +321,22 @@ export default function AddTransactionSheet({
           <label htmlFor="add-desc">Descrição</label>
           <input
             id="add-desc"
+            list="add-desc-list"
             value={desc}
-            onChange={(e) => setDesc(e.target.value)}
+            onChange={(e) => {
+              setDesc(e.target.value);
+              const hint = hints.find(
+                (h) => h.description.toLowerCase() === e.target.value.trim().toLowerCase(),
+              );
+              if (hint) setCategory(hint.category);
+            }}
             placeholder="Ex.: Supermercado, Pix recebido…"
           />
+          <datalist id="add-desc-list">
+            {hints.map((h) => (
+              <option key={h.description} value={h.description} />
+            ))}
+          </datalist>
         </div>
         <div className="frow">
           <div className="field">
@@ -288,10 +377,34 @@ export default function AddTransactionSheet({
                   {o.label}
                 </option>
               ))}
-              <option value="">Sem cartão ou conta</option>
             </select>
           </div>
         </div>
+
+        {selectedAccount && (
+          <div className="field">
+            <label>Como sai da conta</label>
+            <div className="seg" role="group" aria-label="Canal da conta">
+              <button
+                type="button"
+                className={accountChannel === 'pix' ? 'on' : ''}
+                onClick={() => setAccountChannel('pix')}
+              >
+                Pix
+              </button>
+              <button
+                type="button"
+                className={accountChannel === 'debito' ? 'on' : ''}
+                onClick={() => setAccountChannel('debito')}
+              >
+                Débito
+              </button>
+            </div>
+            {dueHint && (
+              <p style={{ fontSize: '13px', color: 'var(--ink-55)', lineHeight: 1.5 }}>{dueHint}</p>
+            )}
+          </div>
+        )}
 
         <div style={{ display: 'flex', gap: 10 }}>
           <button type="button" className="cta ghosty" style={{ flex: 1 }} onClick={onClose}>
@@ -301,6 +414,8 @@ export default function AddTransactionSheet({
             {saving ? 'Salvando…' : 'Adicionar'}
           </button>
         </div>
+          </>
+        )}
       </div>
     </>
   );

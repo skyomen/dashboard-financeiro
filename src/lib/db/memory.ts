@@ -24,7 +24,7 @@ import type {
 } from '@/lib/db/repository';
 import { installmentInMonth } from '@/lib/db/repository';
 import { fullName, normalizeEmail, normalizeName } from '@/lib/auth/password';
-import type { Card, FixedBill, Installment, Transaction } from '@/lib/types';
+import type { Card, FixedBill, Installment, InstallmentDef, Transaction } from '@/lib/types';
 import { PrismaFinanceRepository } from '@/lib/db/prisma';
 
 export class MemoryRepository implements FinanceRepository {
@@ -58,6 +58,16 @@ export class MemoryRepository implements FinanceRepository {
   async listTransactions(_userId: string, month: string): Promise<Transaction[]> {
     return [...this.transactions.values()].filter((t) => t.date.startsWith(month));
   }
+  async listTransactionsRange(_userId: string, fromMonth: string, toMonth: string): Promise<Transaction[]> {
+    return [...this.transactions.values()].filter((t) => {
+      const m = t.date.slice(0, 7);
+      return m >= fromMonth && m <= toMonth;
+    });
+  }
+  async listTransactionsForAccountLabels(_userId: string, labels: string[]): Promise<Transaction[]> {
+    const set = new Set(labels);
+    return [...this.transactions.values()].filter((t) => t.accountLabel && set.has(t.accountLabel));
+  }
   async getTransactionById(_userId: string, id: string): Promise<Transaction | null> {
     return this.transactions.get(id) ?? null;
   }
@@ -80,6 +90,11 @@ export class MemoryRepository implements FinanceRepository {
       if (view) out.push(view);
     }
     return out;
+  }
+  async listInstallmentDefs(_userId: string, fromMonth: string, toMonth: string): Promise<InstallmentDef[]> {
+    return [...this.installments.values()]
+      .filter((i) => i.startMonth <= toMonth && i.endMonth >= fromMonth)
+      .map(({ current: _c, remainingAmount: _r, ...def }) => def);
   }
   async upsertInstallment(_userId: string, inst: Installment): Promise<Installment> {
     this.installments.set(inst.id, inst);
@@ -189,6 +204,14 @@ export class MemoryRepository implements FinanceRepository {
     return this.revenues
       .filter((r) => r.userId === userId && r.month === month)
       .reduce((a, r) => a + r.amount, 0);
+  }
+  async listRevenues(userId: string, fromMonth: string, toMonth: string): Promise<{ month: string; amount: number }[]> {
+    const byMonth = new Map<string, number>();
+    for (const r of this.revenues) {
+      if (r.userId !== userId || r.month < fromMonth || r.month > toMonth) continue;
+      byMonth.set(r.month, (byMonth.get(r.month) ?? 0) + r.amount);
+    }
+    return [...byMonth.entries()].map(([month, amount]) => ({ month, amount }));
   }
   async upsertRevenue(
     userId: string,

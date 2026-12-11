@@ -38,6 +38,8 @@ export interface WealthV2Props {
   onToast: (msg: string) => void;
   /** Abre a tela de Cartões v2 (onde fica o Pluggy Connect). */
   onOpenCards: () => void;
+  /** Abre a sheet de nova conta manual (rodada 3). */
+  onOpenAddAccount: () => void;
 }
 
 const ASSET_TYPE_LABEL: Record<PhysicalAsset['type'], string> = {
@@ -85,7 +87,7 @@ function AssetTypeIcon({ type }: { type: PhysicalAsset['type'] }) {
 }
 
 export default function WealthV2(props: WealthV2Props) {
-  const { open, onClose, accounts, physicalAssets, onRefresh, onToast, onOpenCards } = props;
+  const { open, onClose, accounts, physicalAssets, onRefresh, onToast, onOpenCards, onOpenAddAccount } = props;
 
   /* ── Overlay: montagem + zoom de entrada / reverso ao fechar ── */
   const [visible, setVisible] = useState(false);
@@ -107,6 +109,11 @@ export default function WealthV2(props: WealthV2Props) {
   // em nenhuma lista ou total (decisão do usuário, 2026-12-10, item 4).
   const investments = useMemo(
     () => accounts.filter((a) => a.type === 'INVESTMENT' && (a.currencyCode || 'BRL') === 'BRL'),
+    [accounts],
+  );
+  // Contas bancárias/carteira em BRL (manuais e conectadas).
+  const bankAccounts = useMemo(
+    () => accounts.filter((a) => a.type !== 'INVESTMENT' && (a.currencyCode || 'BRL') === 'BRL'),
     [accounts],
   );
 
@@ -220,6 +227,38 @@ export default function WealthV2(props: WealthV2Props) {
             </div>
             <p style={{ fontWeight: 700 }}>{formatBRL(wealth.physicalTotal)}</p>
           </div>
+        </div>
+
+        {/* ── Contas (manuais e conectadas) ── */}
+        <div className="sec-head">
+          <h3>Contas</h3>
+        </div>
+        <div className="card">
+          {bankAccounts.length === 0 ? (
+            <p style={{ fontSize: '14.5px', color: 'var(--ink-55)', lineHeight: 1.5 }}>
+              Nenhuma conta cadastrada. Cadastre uma conta manual para lançar Pix e débitos,
+              ou conecte pelo Open Finance.
+            </p>
+          ) : (
+            bankAccounts.map((a) => (
+              <div className="minirow" key={a.id}>
+                <div className="grow">
+                  <p className="t1">{a.name}</p>
+                  <p className="t2">
+                    {a.manual
+                      ? `Manual · ${a.accountKind === 'poupanca' ? 'poupança' : a.accountKind === 'carteira' ? 'carteira' : 'corrente'} · ${
+                          (a.dueDay ?? 0) > 0 ? `vence dia ${a.dueDay} do mês seguinte` : 'na hora (Pix)'
+                        }`
+                      : 'Conectada'}
+                  </p>
+                </div>
+                <p style={{ fontWeight: 700 }}>{formatBRL(a.balance)}</p>
+              </div>
+            ))
+          )}
+          <button type="button" className="cta ghosty" style={{ marginTop: 12 }} onClick={onOpenAddAccount}>
+            Adicionar conta
+          </button>
         </div>
 
         {/* ── Investimentos financeiros ── */}

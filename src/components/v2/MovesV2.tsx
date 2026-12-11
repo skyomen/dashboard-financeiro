@@ -99,7 +99,9 @@ function sourceLabelOf(
 ): string {
   if (tx.cardId) return cardsById.get(tx.cardId)?.name ?? 'Cartão';
   if (tx.accountLabel) return tx.accountLabel;
-  return tx.channel === 'pix' ? 'Pix' : tx.channel === 'boleto' ? 'Boleto' : 'Conta';
+  // Órfão legado: identificado como tal (conta nos totais vencendo na
+  // data; ao editar, exige escolher cartão/conta).
+  return 'Sem cartão ou conta';
 }
 
 export default function MovesV2(props: MovesV2Props) {
@@ -286,7 +288,8 @@ export default function MovesV2(props: MovesV2Props) {
     setEdDate(tx.date.slice(0, 10));
     setEdType(tx.type === 'CREDIT' ? 'in' : 'out');
     setEdCategory(tx.category);
-    setEdSource(sourceKeyOf(tx, accountsByName));
+    const key = sourceKeyOf(tx, accountsByName);
+    setEdSource(key.startsWith('label:') ? '' : key);
   }
 
   async function saveEdit() {
@@ -320,14 +323,17 @@ export default function MovesV2(props: MovesV2Props) {
       patch.cardId = opt.cardId;
       patch.channel = 'cartao';
     } else if (opt?.kind === 'account' && opt.accountLabel) {
-      patch.channel = editing.channel && editing.channel !== 'cartao' ? editing.channel : 'debito';
+      const acc = accounts.find((a) => a.id === opt.accountId);
+      patch.channel =
+        editing.channel && editing.channel !== 'cartao'
+          ? editing.channel
+          : acc?.manual
+            ? 'pix'
+            : 'debito';
       patch.accountLabel = opt.accountLabel;
-    } else if (opt?.kind === 'label' && opt.accountLabel) {
-      patch.channel = editing.channel && editing.channel !== 'cartao' ? editing.channel : 'debito';
-      patch.accountLabel = opt.accountLabel;
-    } else if (edSource === '') {
-      patch.channel = editing.channel && editing.channel !== 'cartao' ? editing.channel : 'debito';
-      patch.accountLabel = '';
+    } else {
+      onToast('Escolha um cartão ou uma conta para este lançamento');
+      return;
     }
     setSaving(true);
     try {
@@ -527,18 +533,14 @@ export default function MovesV2(props: MovesV2Props) {
                 value={edSource}
                 onChange={(e) => setEdSource(e.target.value)}
               >
-                <option value="">Sem cartão ou conta</option>
+                <option value="">Escolha cartão ou conta</option>
                 {sourceOptions
-                  .filter((o) => o.key !== '')
+                  .filter((o) => o.kind === 'card' || o.kind === 'account')
                   .map((o) => (
                     <option key={o.key} value={o.key}>
                       {o.label}
                     </option>
                   ))}
-                {editing.accountLabel &&
-                  !sourceOptions.some((o) => o.key === sourceKeyOf(editing, accountsByName)) && (
-                    <option value={sourceKeyOf(editing, accountsByName)}>{editing.accountLabel}</option>
-                  )}
               </select>
             </div>
 

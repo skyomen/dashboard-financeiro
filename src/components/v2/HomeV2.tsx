@@ -200,17 +200,12 @@ export default function HomeV2(props: HomeV2Props) {
     [transactions],
   );
   const recentTx = sortedTx.slice(0, 4);
-  const totalDebit = useMemo(
-    () => transactions.filter((t) => t.type === 'DEBIT').reduce((s, t) => s + t.amount, 0),
-    [transactions],
-  );
-  const oneOff = useMemo(
-    () =>
-      transactions
-        .filter((t) => t.type === 'DEBIT' && !t.isRecurring && !t.isFixed && t.paymentType !== 'INSTALLMENT')
-        .reduce((s, t) => s + t.amount, 0),
-    [transactions],
-  );
+  // Gasto do mês na MESMA base das categorias (servidor): ciclo dos
+  // cartões + débitos de conta/órfão do mês + fixas fora do cartão.
+  // Antes era só a soma dos lançamentos do mês-calendário, que não
+  // conversava com categorias nem com o Total a pagar.
+  const totalDebit = summary?.spendTotal ?? 0;
+  const oneOff = summary?.spendOneOff ?? 0;
   const revenue = summary?.revenue ?? 0;
   const totalToPay = summary?.totalToPay ?? 0;
   /** Saldo previsto = saldo em contas (BRL) − total a pagar do mês. Sem
@@ -745,7 +740,7 @@ export default function HomeV2(props: HomeV2Props) {
                       tx.installmentNumber && tx.totalInstallments
                         ? `${tx.installmentNumber}/${tx.totalInstallments}`
                         : null,
-                      card ? card.name : tx.accountLabel,
+                      card ? card.name : tx.accountLabel ?? 'Sem cartão ou conta',
                     ]
                       .filter(Boolean)
                       .join(' · ');

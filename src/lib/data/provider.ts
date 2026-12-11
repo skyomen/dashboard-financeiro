@@ -3,6 +3,8 @@ import type {
   Card,
   CategoryGoal,
   ClosingChecklistItem,
+  DashboardData,
+  DescriptionHint,
   FixedBill,
   Installment,
   MonthKey,
@@ -15,12 +17,33 @@ import type {
   UserProfile,
 } from '@/lib/types';
 
+/** Tudo que o shell precisa num carregamento só (rodada 3, entrega 1):
+ * uma chamada, um dataset, números derivados da mesma definição. */
+export interface BootstrapData extends DashboardData {
+  month: MonthKey;
+  transactions: Transaction[];
+  suggestions: RecurrenceSuggestion[];
+  accounts: AccountSummary[];
+  physicalAssets: PhysicalAsset[];
+  pluggyCount: number;
+  bills: { fixed: FixedBill[]; recurringOnly: FixedBill[] };
+  goals: CategoryGoal[];
+  descriptionHints: DescriptionHint[];
+  isEmpty: boolean;
+}
+
 /**
  * Contrato de dados do dashboard. A UI e as rotas de API só conhecem esta
  * interface — trocar a fonte de dados (mock → Pluggy → banco) não muda nada
  * na tela.
  */
 export interface FinanceProvider {
+  /** Carregamento único do shell: dashboard + movimentações + contas +
+   * metas + patrimônio + conexões, de um dataset só. */
+  getBootstrap(month: MonthKey): Promise<BootstrapData>;
+  /** Dashboard (summary/cards/installments/fixed/projection/checklist)
+   * de um dataset só, com o horizonte de projeção pedido. */
+  getDashboard(month: MonthKey, projectionMonths: number): Promise<DashboardData & { isEmpty: boolean }>;
   getMonthSummary(month: MonthKey): Promise<MonthSummary>;
   getCards(): Promise<Card[]>;
   /** Edita o ciclo do cartão: dia de fechamento e/ou de vencimento. */
@@ -112,6 +135,15 @@ export interface FinanceProvider {
   /** Saldos persistidos das contas (lidos do banco, nunca da Pluggy ao
    * vivo). Sem contas, devolve [] — nunca saldo inventado. */
   getAccounts(): Promise<AccountSummary[]>;
+  /** Cria conta manual (corrente/poupança/carteira, saldo inicial e
+   * pagamento na hora ou dia fixo no mês seguinte). Nome duplicado é
+   * rejeitado: o lançamento liga na conta pelo nome (accountLabel). */
+  createAccount(input: {
+    name: string;
+    kind: 'corrente' | 'poupanca' | 'carteira';
+    initialBalance?: number;
+    dueDay: number;
+  }): Promise<AccountSummary>;
   /** Metas de gasto por categoria (tabela category_goals). */
   getCategoryGoals(): Promise<CategoryGoal[]>;
   /** Cria ou atualiza a meta da categoria. */

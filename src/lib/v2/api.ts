@@ -11,6 +11,7 @@ import type {
   Card,
   CategoryGoal,
   DashboardData,
+  DescriptionHint,
   FixedBill,
   PaymentMethod,
   PhysicalAsset,
@@ -37,6 +38,19 @@ export interface DashboardResponse extends DashboardData {
   isEmpty: boolean;
 }
 
+/** Resposta do carregamento único do shell (GET /api/bootstrap). */
+export interface BootstrapResponse extends DashboardResponse {
+  month: string;
+  transactions: Transaction[];
+  suggestions: RecurrenceSuggestion[];
+  accounts: AccountSummary[];
+  physicalAssets: PhysicalAsset[];
+  pluggyCount: number;
+  bills: FixedBillsResponse;
+  goals: CategoryGoal[];
+  descriptionHints: DescriptionHint[];
+}
+
 export interface TransactionsResponse {
   transactions: Transaction[];
   suggestions: RecurrenceSuggestion[];
@@ -61,10 +75,14 @@ async function apiFetch<T>(input: string, init?: RequestInit): Promise<T> {
         ? String((data as { error: unknown }).error)
         : '';
     // Só a mensagem amigável do servidor passa; qualquer outro texto
-    // (ex.: detalhe de infra que escapou) vira o genérico.
-    throw new Error(
+    // (ex.: detalhe de infra que escapou) vira o genérico. O status vai
+    // junto (propriedade, não texto) para o shell decidir retry: só
+    // falha transitória (rede/5xx) repete; 4xx não.
+    const err = new Error(
       friendlyErrorMessage(new Error(serverMessage), 'Não foi possível completar essa ação. Tente de novo.'),
-    );
+    ) as Error & { status?: number };
+    err.status = res.status;
+    throw err;
   }
   return data as T;
 }
@@ -78,6 +96,10 @@ export async function fetchDashboard(
   return apiFetch<DashboardResponse>(
     `/api/dashboard?month=${encodeURIComponent(month)}&projectionMonths=${projectionMonths}`,
   );
+}
+
+export async function fetchBootstrap(month: string): Promise<BootstrapResponse> {
+  return apiFetch<BootstrapResponse>(`/api/bootstrap?month=${encodeURIComponent(month)}`);
 }
 
 export async function fetchTransactions(month: string): Promise<TransactionsResponse> {
@@ -158,6 +180,20 @@ export async function resolveSuggestion(
 export async function fetchAccounts(): Promise<AccountSummary[]> {
   const { accounts } = await apiFetch<{ accounts: AccountSummary[] }>('/api/accounts');
   return accounts;
+}
+
+/** Cria conta manual (POST /api/accounts). dueDay 0 = na hora (Pix). */
+export async function createAccount(input: {
+  name: string;
+  kind: 'corrente' | 'poupanca' | 'carteira';
+  initialBalance?: number;
+  dueDay: number;
+}): Promise<AccountSummary> {
+  const { account } = await apiFetch<{ account: AccountSummary }>('/api/accounts', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+  return account;
 }
 
 // ── Pluggy (contagem de conexões — só o número, para o aviso da Home) ──

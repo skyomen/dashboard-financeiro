@@ -8,10 +8,12 @@
  * (a data da transação é gravada como meia-noite UTC, para o dia não
  * mudar com o fuso horário do servidor).
  *
- * O app é de usuário único: `ensureDefaultUser()` cria (upsert) o usuário
- * `id = 'default'`, `email = 'local@dashboard'` na primeira operação do
- * processo, para as chaves estrangeiras existirem. Nenhum outro usuário
- * é criado aqui.
+ * O app é de usuário único: `ensureDefaultUser()` cria (upsert, só o id
+ * no retorno) o usuário `id = 'default'` antes de ESCRITAS com chave
+ * estrangeira. Leituras NÃO chamam ensure (rodada 3: era uma escrita
+ * disfarçada em quase toda leitura, devolvendo a linha inteira do
+ * usuário — inclusive a foto — a cada instância fria) e selecionam só
+ * as colunas usadas (`select` enxuto em tudo).
  */
 import { Prisma, PrismaClient } from '@prisma/client';
 import type {
@@ -19,7 +21,6 @@ import type {
   Card as PrismaCard,
   Category as PrismaCategory,
   FixedBill as PrismaFixedBill,
-  Installment as PrismaInstallment,
   PluggyItem as PrismaPluggyItem,
   Revenue as PrismaRevenue,
   TxOverride as PrismaTxOverride,
@@ -41,7 +42,7 @@ import type {
 } from '@/lib/db/repository';
 import { installmentInMonth } from '@/lib/db/repository';
 import { fullName, normalizeEmail, normalizeName } from '@/lib/auth/password';
-import type { Card, FixedBill, Installment, Transaction } from '@/lib/types';
+import type { Card, FixedBill, Installment, InstallmentDef, Transaction } from '@/lib/types';
 
 /** Usuário único do app (ver docs/data-model.md). */
 export const DEFAULT_USER_ID = 'default';
@@ -144,6 +145,54 @@ const globalForPrisma = globalThis as unknown as { prisma?: DbClient };
 export const prisma: DbClient = globalForPrisma.prisma ?? buildClient();
 if (process.env.NODE_ENV !== 'production') globalForPrisma.prisma = prisma;
 
+// ── Selects enxutos (rodada 3): só as colunas que os conversores usam.
+// Nada de photoUrl/userId/createdAt passeando em leitura que não precisa.
+const CARD_SELECT = {
+  id: true, name: true, variant: true, last4: true, gradient: true,
+  limit: true, closeDay: true, dueDay: true, recurringCost: true,
+} as const;
+const TX_SELECT = {
+  id: true, cardId: true, description: true, category: true, amount: true,
+  date: true, type: true, status: true, installmentNumber: true,
+  totalInstallments: true, billForecast: true, paymentType: true,
+  channel: true, accountLabel: true, isRecurring: true, isFixed: true,
+  recurrenceSource: true,
+} as const;
+const TX_OVERRIDE_SELECT = {
+  txId: true, cardId: true, description: true, category: true, amount: true,
+  date: true, type: true, status: true, installmentNumber: true,
+  totalInstallments: true, billForecast: true, paymentType: true,
+  channel: true, accountLabel: true, isRecurring: true, isFixed: true,
+} as const;
+const FIXED_BILL_SELECT = {
+  id: true, cardId: true, name: true, detail: true, day: true, amount: true,
+  paymentMethod: true, isFixed: true, isRecurring: true,
+} as const;
+const ACCOUNT_SELECT = {
+  id: true, userId: true, pluggyId: true, itemId: true, type: true,
+  subtype: true, name: true, balance: true, currencyCode: true,
+  createdAt: true, updatedAt: true,
+} as const;
+const PLUGGY_ITEM_SELECT = {
+  id: true, userId: true, itemId: true, connectorName: true, status: true,
+  lastSyncAt: true, createdAt: true, updatedAt: true,
+} as const;
+const INSTALLMENT_SELECT = {
+  id: true, cardId: true, name: true, total: true, monthlyAmount: true,
+  startMonth: true, endMonth: true, chargeDay: true,
+  card: { select: { name: true } },
+} as const;
+const PROFILE_SELECT = {
+  firstName: true, lastName: true, email: true, photoUrl: true, passwordHash: true,
+} as const;
+
+type CardRow = Pick<PrismaCard, keyof typeof CARD_SELECT>;
+type TxRow = Pick<PrismaTransaction, keyof typeof TX_SELECT>;
+type TxOverrideRow = Pick<PrismaTxOverride, keyof typeof TX_OVERRIDE_SELECT>;
+type FixedBillRow = Pick<PrismaFixedBill, keyof typeof FIXED_BILL_SELECT>;
+type AccountRow = Pick<PrismaAccount, keyof typeof ACCOUNT_SELECT>;
+type PluggyItemRow = Pick<PrismaPluggyItem, keyof typeof PLUGGY_ITEM_SELECT>;
+
 // ── Conversões ───────────────────────────────────────────────────────────
 
 const dec = (n: number): Prisma.Decimal => new Prisma.Decimal(n);
@@ -168,7 +217,7 @@ function monthRange(month: string): { gte: Date; lt: Date } {
   };
 }
 
-function toCard(row: PrismaCard): Card {
+function toCard(row: CardRow): Card {
   return {
     id: row.id,
     name: row.name,
@@ -182,7 +231,7 @@ function toCard(row: PrismaCard): Card {
   };
 }
 
-function toTransaction(row: PrismaTransaction): Transaction {
+function toTransaction(row: TxRow): Transaction {
   return {
     id: row.id,
     cardId: row.cardId ?? undefined,
@@ -205,7 +254,7 @@ function toTransaction(row: PrismaTransaction): Transaction {
 }
 
 /** Override (TxOverride) é a versão editada completa de uma transação. */
-function toTransactionOverride(row: PrismaTxOverride): Transaction {
+function toTransactionOverride(row: TxOverrideRow): Transaction {
   return {
     id: row.txId,
     cardId: row.cardId ?? undefined,
@@ -226,7 +275,7 @@ function toTransactionOverride(row: PrismaTxOverride): Transaction {
   };
 }
 
-function toFixedBill(row: PrismaFixedBill, paid: boolean): FixedBill {
+function toFixedBill(row: FixedBillRow, paid: boolean): FixedBill {
   return {
     id: row.id,
     name: row.name,
@@ -242,7 +291,7 @@ function toFixedBill(row: PrismaFixedBill, paid: boolean): FixedBill {
   };
 }
 
-function toAccount(row: PrismaAccount): AccountRecord {
+function toAccount(row: AccountRow): AccountRecord {
   return {
     id: row.id,
     userId: row.userId,
@@ -258,7 +307,7 @@ function toAccount(row: PrismaAccount): AccountRecord {
   };
 }
 
-function toPluggyItem(row: PrismaPluggyItem): PluggyItemRecord {
+function toPluggyItem(row: PluggyItemRow): PluggyItemRecord {
   return {
     id: row.id,
     userId: row.userId,
@@ -271,7 +320,7 @@ function toPluggyItem(row: PrismaPluggyItem): PluggyItemRecord {
   };
 }
 
-function toRevenue(row: PrismaRevenue): RevenueRecord {
+function toRevenue(row: Pick<PrismaRevenue, 'id' | 'userId' | 'month' | 'amount' | 'source'>): RevenueRecord {
   return {
     id: row.id,
     userId: row.userId,
@@ -281,7 +330,7 @@ function toRevenue(row: PrismaRevenue): RevenueRecord {
   };
 }
 
-function toCategory(row: PrismaCategory): CategoryRecord {
+function toCategory(row: Pick<PrismaCategory, 'id' | 'userId' | 'name' | 'color'>): CategoryRecord {
   return { id: row.id, userId: row.userId, name: row.name, color: row.color };
 }
 
@@ -324,7 +373,7 @@ export class PrismaFinanceRepository implements FinanceRepository {
     this.db = client;
   }
 
-  /** Garante o usuário único antes de qualquer operação com FK. */
+  /** Garante o usuário único antes de ESCRITA com FK (leitura nunca chama). */
   async ensureDefaultUser(): Promise<void> {
     if (!this.userPromise) {
       this.userPromise = this.db.user
@@ -332,6 +381,7 @@ export class PrismaFinanceRepository implements FinanceRepository {
           where: { id: DEFAULT_USER_ID },
           update: {},
           create: { id: DEFAULT_USER_ID, email: DEFAULT_USER_EMAIL },
+          select: { id: true },
         })
         .then(() => undefined)
         .catch((err: unknown) => {
@@ -345,10 +395,10 @@ export class PrismaFinanceRepository implements FinanceRepository {
   // ── Cartões ────────────────────────────────────────────────────────────
 
   async listCards(userId: string): Promise<Card[]> {
-    await this.ensureDefaultUser();
     const rows = await this.db.card.findMany({
       where: { userId },
       orderBy: { name: 'asc' },
+      select: CARD_SELECT,
     });
     return rows.map(toCard);
   }
@@ -370,6 +420,7 @@ export class PrismaFinanceRepository implements FinanceRepository {
       where: { id: card.id },
       update: data,
       create: { id: card.id, ...data },
+      select: CARD_SELECT,
     });
     return toCard(row);
   }
@@ -377,18 +428,45 @@ export class PrismaFinanceRepository implements FinanceRepository {
   // ── Transações ─────────────────────────────────────────────────────────
 
   async listTransactions(userId: string, month: string): Promise<Transaction[]> {
-    await this.ensureDefaultUser();
     const { gte, lt } = monthRange(month);
     const rows = await this.db.transaction.findMany({
       where: { userId, date: { gte, lt } },
       orderBy: { date: 'desc' },
+      select: TX_SELECT,
+    });
+    return rows.map(toTransaction);
+  }
+
+  async listTransactionsRange(
+    userId: string,
+    fromMonth: string,
+    toMonth: string,
+  ): Promise<Transaction[]> {
+    const { gte } = monthRange(fromMonth);
+    const { lt } = monthRange(toMonth);
+    const rows = await this.db.transaction.findMany({
+      where: { userId, date: { gte, lt } },
+      orderBy: { date: 'desc' },
+      select: TX_SELECT,
+    });
+    return rows.map(toTransaction);
+  }
+
+  async listTransactionsForAccountLabels(
+    userId: string,
+    labels: string[],
+  ): Promise<Transaction[]> {
+    if (labels.length === 0) return [];
+    const rows = await this.db.transaction.findMany({
+      where: { userId, accountLabel: { in: labels } },
+      orderBy: { date: 'desc' },
+      select: TX_SELECT,
     });
     return rows.map(toTransaction);
   }
 
   async getTransactionById(userId: string, id: string): Promise<Transaction | null> {
-    await this.ensureDefaultUser();
-    const row = await this.db.transaction.findFirst({ where: { userId, id } });
+    const row = await this.db.transaction.findFirst({ where: { userId, id }, select: TX_SELECT });
     return row ? toTransaction(row) : null;
   }
 
@@ -420,6 +498,7 @@ export class PrismaFinanceRepository implements FinanceRepository {
           where: { id: tx.id },
           update: data,
           create: { id: tx.id, ...data },
+          select: { id: true },
         });
       }),
     );
@@ -427,10 +506,10 @@ export class PrismaFinanceRepository implements FinanceRepository {
   }
 
   async listTxOverrides(userId: string): Promise<Transaction[]> {
-    await this.ensureDefaultUser();
     const rows = await this.db.txOverride.findMany({
       where: { userId },
       orderBy: { updatedAt: 'desc' },
+      select: TX_OVERRIDE_SELECT,
     });
     return rows.map(toTransactionOverride);
   }
@@ -459,6 +538,7 @@ export class PrismaFinanceRepository implements FinanceRepository {
       where: { txId: tx.id },
       update: data,
       create: { txId: tx.id, ...data },
+      select: TX_OVERRIDE_SELECT,
     });
     return toTransactionOverride(row);
   }
@@ -466,10 +546,9 @@ export class PrismaFinanceRepository implements FinanceRepository {
   // ── Parcelas ───────────────────────────────────────────────────────────
 
   async listInstallments(userId: string, month: string): Promise<Installment[]> {
-    await this.ensureDefaultUser();
     const rows = await this.db.installment.findMany({
       where: { userId, startMonth: { lte: month }, endMonth: { gte: month } },
-      include: { card: { select: { name: true } } },
+      select: INSTALLMENT_SELECT,
       orderBy: { name: 'asc' },
     });
     const out: Installment[] = [];
@@ -493,6 +572,29 @@ export class PrismaFinanceRepository implements FinanceRepository {
     return out;
   }
 
+  async listInstallmentDefs(
+    userId: string,
+    fromMonth: string,
+    toMonth: string,
+  ): Promise<InstallmentDef[]> {
+    const rows = await this.db.installment.findMany({
+      where: { userId, startMonth: { lte: toMonth }, endMonth: { gte: fromMonth } },
+      select: INSTALLMENT_SELECT,
+      orderBy: { name: 'asc' },
+    });
+    return rows.map((row) => ({
+      id: row.id,
+      name: row.name,
+      cardId: row.cardId,
+      cardName: row.card.name,
+      total: row.total,
+      monthlyAmount: num(row.monthlyAmount),
+      startMonth: row.startMonth,
+      endMonth: row.endMonth,
+      chargeDay: row.chargeDay,
+    }));
+  }
+
   async upsertInstallment(userId: string, inst: Installment): Promise<Installment> {
     await this.ensureDefaultUser();
     const data = {
@@ -509,7 +611,7 @@ export class PrismaFinanceRepository implements FinanceRepository {
       where: { id: inst.id },
       update: data,
       create: { id: inst.id, ...data },
-      include: { card: { select: { name: true } } },
+      select: INSTALLMENT_SELECT,
     });
     const view = installmentInMonth(
       {
@@ -534,9 +636,8 @@ export class PrismaFinanceRepository implements FinanceRepository {
   // ── Contas fixas ───────────────────────────────────────────────────────
 
   async listFixedBills(userId: string, month: string): Promise<FixedBill[]> {
-    await this.ensureDefaultUser();
     const [rows, paid] = await Promise.all([
-      this.db.fixedBill.findMany({ where: { userId }, orderBy: { day: 'asc' } }),
+      this.db.fixedBill.findMany({ where: { userId }, orderBy: { day: 'asc' }, select: FIXED_BILL_SELECT }),
       this.db.fixedBillPayment.findMany({
         where: { userId, month },
         select: { fixedBillId: true },
@@ -563,17 +664,16 @@ export class PrismaFinanceRepository implements FinanceRepository {
       where: { id: bill.id },
       update: data,
       create: { id: bill.id, ...data },
+      select: FIXED_BILL_SELECT,
     });
     return toFixedBill(row, bill.paid ?? false);
   }
 
   async deleteFixedBill(userId: string, id: string): Promise<void> {
-    await this.ensureDefaultUser();
     await this.db.fixedBill.deleteMany({ where: { userId, id } });
   }
 
   async listDeletedFixedBillIds(userId: string): Promise<string[]> {
-    await this.ensureDefaultUser();
     const rows = await this.db.deletedFixedBill.findMany({
       where: { userId },
       select: { billId: true },
@@ -587,16 +687,17 @@ export class PrismaFinanceRepository implements FinanceRepository {
       where: { userId_billId: { userId, billId: id } },
       update: {},
       create: { userId, billId: id },
+      select: { id: true },
     });
     // Se a conta existir no banco (manual), apaga de fato também.
     await this.db.fixedBill.deleteMany({ where: { userId, id } });
   }
 
   async listFixedBillOverrides(userId: string): Promise<FixedBill[]> {
-    await this.ensureDefaultUser();
     const rows = await this.db.fixedBill.findMany({
       where: { userId },
       orderBy: { day: 'asc' },
+      select: FIXED_BILL_SELECT,
     });
     // No banco não há contas do "modelo": tudo aqui é criação/edição do
     // usuário (ou gerado ao confirmar uma sugestão).
@@ -606,8 +707,10 @@ export class PrismaFinanceRepository implements FinanceRepository {
   // ── Recorrência: regras aprendidas e flags manuais ────────────────────
 
   async listRecurrenceRules(userId: string): Promise<RecurrenceRule[]> {
-    await this.ensureDefaultUser();
-    const rows = await this.db.recurrenceRule.findMany({ where: { userId } });
+    const rows = await this.db.recurrenceRule.findMany({
+      where: { userId },
+      select: { descriptionKey: true, isRecurring: true, isFixed: true },
+    });
     return rows.map((r) => ({
       descriptionKey: r.descriptionKey,
       isRecurring: r.isRecurring,
@@ -621,13 +724,16 @@ export class PrismaFinanceRepository implements FinanceRepository {
       where: { userId_descriptionKey: { userId, descriptionKey: rule.descriptionKey } },
       update: { isRecurring: rule.isRecurring, isFixed: rule.isFixed },
       create: { userId, ...rule },
+      select: { id: true },
     });
     return rule;
   }
 
   async listTxFlags(userId: string): Promise<TxFlag[]> {
-    await this.ensureDefaultUser();
-    const rows = await this.db.txFlag.findMany({ where: { userId } });
+    const rows = await this.db.txFlag.findMany({
+      where: { userId },
+      select: { txId: true, isRecurring: true, isFixed: true },
+    });
     return rows.map((r) => ({
       txId: r.txId,
       isRecurring: r.isRecurring ?? undefined,
@@ -639,6 +745,7 @@ export class PrismaFinanceRepository implements FinanceRepository {
     await this.ensureDefaultUser();
     const prev = await this.db.txFlag.findUnique({
       where: { userId_txId: { userId, txId: flag.txId } },
+      select: { isRecurring: true, isFixed: true },
     });
     const merged: TxFlag = {
       txId: flag.txId,
@@ -647,6 +754,7 @@ export class PrismaFinanceRepository implements FinanceRepository {
     };
     await this.db.txFlag.upsert({
       where: { userId_txId: { userId, txId: flag.txId } },
+      select: { id: true },
       update: { isRecurring: merged.isRecurring ?? null, isFixed: merged.isFixed ?? null },
       create: {
         userId,
@@ -661,7 +769,6 @@ export class PrismaFinanceRepository implements FinanceRepository {
   // ── Sugestões de recorrência resolvidas ───────────────────────────────
 
   private async listSuggestionIds(userId: string, action: string): Promise<string[]> {
-    await this.ensureDefaultUser();
     const rows = await this.db.suggestionResolution.findMany({
       where: { userId, action },
       select: { suggestionId: true },
@@ -679,6 +786,7 @@ export class PrismaFinanceRepository implements FinanceRepository {
       where: { userId_suggestionId: { userId, suggestionId: id } },
       update: { action: 'dismiss' },
       create: { userId, suggestionId: id, action: 'dismiss' },
+      select: { id: true },
     });
   }
 
@@ -692,16 +800,17 @@ export class PrismaFinanceRepository implements FinanceRepository {
       where: { userId_suggestionId: { userId, suggestionId: id } },
       update: { action: 'confirm' },
       create: { userId, suggestionId: id, action: 'confirm' },
+      select: { id: true },
     });
   }
 
   // ── Conexões Pluggy ────────────────────────────────────────────────────
 
   async listPluggyItems(userId: string): Promise<PluggyItemRecord[]> {
-    await this.ensureDefaultUser();
     const rows = await this.db.pluggyItem.findMany({
       where: { userId },
       orderBy: { createdAt: 'asc' },
+      select: PLUGGY_ITEM_SELECT,
     });
     return rows.map(toPluggyItem);
   }
@@ -721,22 +830,22 @@ export class PrismaFinanceRepository implements FinanceRepository {
       where: { id: item.id },
       update: data,
       create: { id: item.id, ...data },
+      select: PLUGGY_ITEM_SELECT,
     });
     return toPluggyItem(row);
   }
 
   async deletePluggyItem(id: string): Promise<void> {
-    await this.ensureDefaultUser();
     await this.db.pluggyItem.deleteMany({ where: { id } });
   }
 
   // ── Contas bancárias / de investimento ─────────────────────────────────
 
   async listAccounts(userId: string): Promise<AccountRecord[]> {
-    await this.ensureDefaultUser();
     const rows = await this.db.account.findMany({
       where: { userId },
       orderBy: { name: 'asc' },
+      select: ACCOUNT_SELECT,
     });
     return rows.map(toAccount);
   }
@@ -762,22 +871,35 @@ export class PrismaFinanceRepository implements FinanceRepository {
         where: { pluggyId: account.pluggyId },
         update: data,
         create: { pluggyId: account.pluggyId, ...data },
+        select: ACCOUNT_SELECT,
       });
       return toAccount(row);
     }
-    const row = await this.db.account.create({ data });
+    const row = await this.db.account.create({ data, select: ACCOUNT_SELECT });
     return toAccount(row);
   }
 
   // ── Receita mensal ─────────────────────────────────────────────────────
 
   async getRevenue(userId: string, month: string): Promise<number> {
-    await this.ensureDefaultUser();
     const agg = await this.db.revenue.aggregate({
       where: { userId, month },
       _sum: { amount: true },
     });
     return agg._sum.amount ? num(agg._sum.amount) : 0;
+  }
+
+  async listRevenues(
+    userId: string,
+    fromMonth: string,
+    toMonth: string,
+  ): Promise<{ month: string; amount: number }[]> {
+    const rows = await this.db.revenue.groupBy({
+      by: ['month'],
+      where: { userId, month: { gte: fromMonth, lte: toMonth } },
+      _sum: { amount: true },
+    });
+    return rows.map((r) => ({ month: r.month, amount: r._sum.amount ? num(r._sum.amount) : 0 }));
   }
 
   async upsertRevenue(
@@ -791,16 +913,19 @@ export class PrismaFinanceRepository implements FinanceRepository {
     // então a busca é por findFirst, não por upsert na chave única.
     const existing = await this.db.revenue.findFirst({
       where: { userId, month, source: source ?? null },
+      select: { id: true, userId: true, month: true, amount: true, source: true },
     });
     if (existing) {
       const row = await this.db.revenue.update({
         where: { id: existing.id },
         data: { amount: dec(amount) },
+        select: { id: true, userId: true, month: true, amount: true, source: true },
       });
       return toRevenue(row);
     }
     const row = await this.db.revenue.create({
       data: { userId, month, amount: dec(amount), source: source ?? null },
+      select: { id: true, userId: true, month: true, amount: true, source: true },
     });
     return toRevenue(row);
   }
@@ -808,10 +933,10 @@ export class PrismaFinanceRepository implements FinanceRepository {
   // ── Categorias ─────────────────────────────────────────────────────────
 
   async listCategories(userId: string): Promise<CategoryRecord[]> {
-    await this.ensureDefaultUser();
     const rows = await this.db.category.findMany({
       where: { userId },
       orderBy: { name: 'asc' },
+      select: { id: true, userId: true, name: true, color: true },
     });
     return rows.map(toCategory);
   }
@@ -822,6 +947,7 @@ export class PrismaFinanceRepository implements FinanceRepository {
       where: { userId_name: { userId, name } },
       update: { color },
       create: { userId, name, color },
+      select: { id: true, userId: true, name: true, color: true },
     });
     return toCategory(row);
   }
@@ -829,10 +955,10 @@ export class PrismaFinanceRepository implements FinanceRepository {
   // ── Metas por categoria ────────────────────────────────────────────────
 
   async listCategoryGoals(userId: string): Promise<CategoryGoalRecord[]> {
-    await this.ensureDefaultUser();
     const rows = await this.db.categoryGoal.findMany({
       where: { userId },
       orderBy: { category: 'asc' },
+      select: { id: true, userId: true, category: true, targetAmount: true },
     });
     return rows.map(toCategoryGoal);
   }
@@ -846,6 +972,7 @@ export class PrismaFinanceRepository implements FinanceRepository {
       where: { userId_category: { userId, category: goal.category } },
       update: { targetAmount: dec(goal.targetAmount) },
       create: { userId, category: goal.category, targetAmount: dec(goal.targetAmount) },
+      select: { id: true, userId: true, category: true, targetAmount: true },
     });
     return toCategoryGoal(row);
   }
@@ -853,10 +980,10 @@ export class PrismaFinanceRepository implements FinanceRepository {
   // ── Patrimônio físico ──────────────────────────────────────────────────
 
   async listPhysicalAssets(userId: string): Promise<PhysicalAssetRecord[]> {
-    await this.ensureDefaultUser();
     const rows = await this.db.physicalAsset.findMany({
       where: { userId },
       orderBy: { name: 'asc' },
+      select: { id: true, userId: true, name: true, type: true, value: true },
     });
     return rows.map(toPhysicalAsset);
   }
@@ -868,12 +995,12 @@ export class PrismaFinanceRepository implements FinanceRepository {
     await this.ensureDefaultUser();
     const row = await this.db.physicalAsset.create({
       data: { userId, name: asset.name, type: asset.type, value: dec(asset.value) },
+      select: { id: true, userId: true, name: true, type: true, value: true },
     });
     return toPhysicalAsset(row);
   }
 
   async deletePhysicalAsset(userId: string, id: string): Promise<void> {
-    await this.ensureDefaultUser();
     await this.db.physicalAsset.deleteMany({ where: { userId, id } });
   }
 
@@ -912,7 +1039,7 @@ export class PrismaFinanceRepository implements FinanceRepository {
   }
 
   async getProfile(userId: string): Promise<ProfileRecord> {
-    const row = await this.db.user.findUnique({ where: { id: userId } });
+    const row = await this.db.user.findUnique({ where: { id: userId }, select: PROFILE_SELECT });
     if (!row) {
       return { firstName: null, lastName: null, email: null, photoUrl: null, hasPassword: false };
     }
@@ -942,6 +1069,7 @@ export class PrismaFinanceRepository implements FinanceRepository {
         lastName: data.lastName ?? null,
         photoUrl: data.photoUrl ?? null,
       },
+      select: PROFILE_SELECT,
     });
     return PrismaFinanceRepository.toProfile(row);
   }
@@ -994,7 +1122,6 @@ export class PrismaFinanceRepository implements FinanceRepository {
   // ── Pagamento de contas fixas no mês ───────────────────────────────────
 
   async listPaidFixedBills(userId: string, month: string): Promise<string[]> {
-    await this.ensureDefaultUser();
     const rows = await this.db.fixedBillPayment.findMany({
       where: { userId, month },
       select: { fixedBillId: true },
@@ -1008,6 +1135,7 @@ export class PrismaFinanceRepository implements FinanceRepository {
       where: { fixedBillId_month: { fixedBillId: billId, month } },
       update: {},
       create: { userId, fixedBillId: billId, month },
+      select: { id: true },
     });
   }
 }

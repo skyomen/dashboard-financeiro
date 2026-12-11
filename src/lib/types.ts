@@ -74,6 +74,31 @@ export interface AccountSummary {
   /** Id da conta na Pluggy (chave que liga a conta ao cartão gerado pelo
    * sync: o cartão de crédito tem id = pluggyId da conta de origem). */
   pluggyId?: string;
+  /** true = conta manual (cadastrada pelo usuário, sem Pluggy). O saldo
+   * exibido é DERIVADO: saldo inicial + créditos até hoje − débitos com
+   * vencimento até hoje (ver src/lib/data/engine.ts). Conta conectada
+   * mantém o saldo armazenado pelo sync. */
+  manual?: boolean;
+  /** Tipo da conta manual: corrente, poupança ou carteira. */
+  accountKind?: 'corrente' | 'poupanca' | 'carteira';
+  /** Conta manual: 0 = pagamento na hora (Pix/débito vencem na data do
+   * lançamento); 1–31 = débitos vencem nesse dia do MÊS SEGUINTE ao
+   * lançamento (modelo do usuário: gasto do mês pago no mês seguinte). */
+  dueDay?: number;
+  /** Saldo inicial da conta manual (o `balance` já vem derivado). */
+  initialBalance?: number;
+}
+
+/** Definição de parcelamento (sem a visão de um mês específico). */
+export type InstallmentDef = Omit<Installment, 'current' | 'remainingAmount'>;
+
+/** Sugestão de descrição/categoria para o Adicionar (payload limitado). */
+export interface DescriptionHint {
+  description: string;
+  category: string;
+  channel?: PaymentMethod;
+  cardId?: string;
+  accountLabel?: string;
 }
 
 /** Meta de gasto mensal por categoria (tabela category_goals). */
@@ -215,7 +240,22 @@ export interface MonthSummary {
   /** Contas fixas com vencimento no mês, fora do cartão (as pagas no cartão
    * já estão dentro da fatura e não somam aqui, para não contar duas vezes). */
   totalFixed: number;
+  /** Débitos de conta (manual/conectada) e órfãos legados (sem cartão nem
+   * conta) com vencimento no mês. Conta manual com dia fixo vence no mês
+   * seguinte ao lançamento; na hora/conectada/órfão vencem na data do
+   * lançamento. Sem isso, um lançamento sem cartão sumia do total. */
+  totalAccount: number;
+  /** totalCards + totalFixed + totalAccount — a ÚNICA definição de
+   * "a pagar no mês", reusada pela projeção (committed) e por
+   * "Comprometido 6 meses" de Parcelas. */
   totalToPay: number;
+  /** Gasto do mês na mesma base das categorias (ciclo dos cartões +
+   * débitos de conta/órfão do mês + fixas fora do cartão + parcelas sem
+   * transação correspondente). */
+  spendTotal: number;
+  /** Só os pontuais dessa base (fora parcelas, recorrentes e fixas) —
+   * o "Gasto este mês" da Home. */
+  spendOneOff: number;
   projectedBalance: number;
   /** Sobra em % da receita. */
   balancePct: number;
@@ -243,7 +283,7 @@ export interface MonthTimelineEvent {
   day: number;
   /** ISO 'YYYY-MM-DD'. */
   date: string;
-  kind: 'income' | 'invoice' | 'bill';
+  kind: 'income' | 'invoice' | 'bill' | 'account';
   label: string;
   detail?: string;
   /** Valor com sinal: positivo para receita, negativo para vencimento. */

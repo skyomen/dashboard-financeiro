@@ -1,0 +1,45 @@
+import { NextRequest, NextResponse } from 'next/server';
+import { getFinanceProvider, getFinanceProviderKind } from '@/lib/data';
+import { currentMonthKey } from '@/lib/month';
+import { friendlyErrorMessage, logApiError } from '@/lib/friendly-error';
+import { timingHeaders, timingStart } from '@/lib/server-timing';
+
+/**
+ * GET /api/bootstrap?month=YYYY-MM — carregamento único do shell
+ * (rodada 3, entrega 1).
+ *
+ * Antes a Home disparava 7 rotas em paralelo e cada método do provedor
+ * recarregava o banco (~1.629 chamadas ao repositório por carregamento,
+ * timeouts de 300s em produção). Agora é uma chamada só: o provedor
+ * carrega o dataset base uma vez (uma consulta por tabela) e calcula
+ * dashboard + movimentações + contas + metas + patrimônio + conexões
+ * em memória, com a mesma definição de Total a pagar em tudo.
+ *
+ * As rotas individuais continuam existindo para as outras telas/refresh.
+ * Protegida pelo middleware (exige sessão). Erro amigável pt-BR, detalhe
+ * só no log; duração no Server-Timing (sem dado sensível).
+ */
+export const dynamic = 'force-dynamic';
+
+export async function GET(req: NextRequest) {
+  const start = timingStart();
+  const month = req.nextUrl.searchParams.get('month') || currentMonthKey();
+  if (!/^\d{4}-\d{2}$/.test(month)) {
+    return NextResponse.json({ error: 'Mês inválido.' }, { status: 400 });
+  }
+  try {
+    const data = await getFinanceProvider().getBootstrap(month);
+    // Contas em USD nunca aparecem (decisão do usuário, item 4).
+    const accounts = data.accounts.filter((a) => (a.currencyCode || 'BRL') === 'BRL');
+    return NextResponse.json(
+      { ...data, accounts, provider: getFinanceProviderKind() },
+      { headers: timingHeaders('GET /api/bootstrap', start) },
+    );
+  } catch (err) {
+    logApiError('[api/bootstrap] GET falhou:', err);
+    return NextResponse.json(
+      { error: friendlyErrorMessage(err, 'Não foi possível carregar seus dados.') },
+      { status: 500, headers: timingHeaders('GET /api/bootstrap', start) },
+    );
+  }
+}

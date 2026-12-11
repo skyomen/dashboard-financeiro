@@ -1,7 +1,7 @@
 import { DbFinanceProvider } from '@/lib/data/db';
 import { syncAllItems, syncItem } from '@/lib/pluggy/sync';
 import type { SyncAllResult, SyncItemResult } from '@/lib/pluggy/sync';
-import type { FinanceProvider } from '@/lib/data/provider';
+import type { BootstrapData, FinanceProvider } from '@/lib/data/provider';
 import type {
   AccountSummary,
   Card,
@@ -11,6 +11,7 @@ import type {
   Installment,
   MonthKey,
   MonthSummary,
+  DashboardData,
   PaymentMethod,
   PhysicalAsset,
   ProjectionMonth,
@@ -51,6 +52,15 @@ export class PluggyFinanceProvider implements FinanceProvider {
     return syncAllItems('default');
   }
 
+  getBootstrap(month: MonthKey): Promise<BootstrapData> {
+    return this.delegate.getBootstrap(month);
+  }
+  getDashboard(
+    month: MonthKey,
+    projectionMonths: number,
+  ): Promise<DashboardData & { isEmpty: boolean }> {
+    return this.delegate.getDashboard(month, projectionMonths);
+  }
   getMonthSummary(month: MonthKey): Promise<MonthSummary> {
     return this.delegate.getMonthSummary(month);
   }
@@ -159,6 +169,14 @@ export class PluggyFinanceProvider implements FinanceProvider {
   }
   getAccounts(): Promise<AccountSummary[]> {
     return this.delegate.getAccounts();
+  }
+  createAccount(input: {
+    name: string;
+    kind: 'corrente' | 'poupanca' | 'carteira';
+    initialBalance?: number;
+    dueDay: number;
+  }): Promise<AccountSummary> {
+    return this.delegate.createAccount(input);
   }
   getCategoryGoals(): Promise<CategoryGoal[]> {
     return this.delegate.getCategoryGoals();

@@ -133,7 +133,7 @@ export function topSpending(transactions: Transaction[], n: number): Transaction
 /** Rótulo da origem de um lançamento: cartão ou conta. */
 export function txOriginLabel(t: Transaction, cardNameById: Map<string, string>): string {
   if (t.cardId) return cardNameById.get(t.cardId) ?? t.accountLabel ?? 'Cartão';
-  return t.accountLabel ?? 'Conta';
+  return t.accountLabel ?? 'Sem cartão ou conta';
 }
 
 // ── O que ainda vem ──────────────────────────────────────────────────────
@@ -148,7 +148,7 @@ export interface UpcomingItem {
 
 /**
  * Vencimentos que ainda vêm no mês, da linha do tempo do summary
- * (faturas + contas fixas, já ordenadas). No mês vigente, só os eventos
+ * (faturas + contas fixas + débitos de conta, já ordenadas). No mês vigente, só os eventos
  * depois de hoje; no mês futuro, todos; no mês passado, nenhum (o mês
  * já fechou).
  */
@@ -158,7 +158,7 @@ export function upcomingFromTimeline(
 ): { items: UpcomingItem[]; total: number; relation: MonthRelation } {
   const relation = monthRelation(month);
   const today = todayISO();
-  const events = (summary?.timeline ?? []).filter((e) => e.kind === 'invoice' || e.kind === 'bill');
+  const events = (summary?.timeline ?? []).filter((e) => e.kind !== 'income');
   const upcoming =
     relation === 'past'
       ? []
