@@ -767,7 +767,6 @@ export default function V2Shell() {
           onProfileChange={saveProfile}
           prefs={prefs}
           onPrefsChange={updatePrefs}
-          pluggyCount={pluggyCount}
           onToast={showToast}
         />
 

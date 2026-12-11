@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getFinanceProvider } from '@/lib/data';
 import { friendlyErrorMessage, logApiError } from '@/lib/friendly-error';
 import type { UserProfile } from '@/lib/types';
+import { requireSession } from '@/lib/auth/sessions';
 
 /**
  * GET /api/profile — perfil do usuário (nome + sobrenome + e-mail + foto
@@ -23,7 +24,9 @@ import type { UserProfile } from '@/lib/types';
  */
 export const dynamic = 'force-dynamic';
 
-export async function GET() {
+export async function GET(req: NextRequest) {
+  const auth = await requireSession(req);
+  if (!auth.ok) return auth.response;
   try {
     const profile = await getFinanceProvider().getProfile();
     return NextResponse.json({ profile });
@@ -37,6 +40,8 @@ export async function GET() {
 }
 
 export async function PATCH(req: NextRequest) {
+  const auth = await requireSession(req);
+  if (!auth.ok) return auth.response;
   try {
     const body = (await req.json()) as Partial<UserProfile>;
     const profile = await getFinanceProvider().updateProfile({

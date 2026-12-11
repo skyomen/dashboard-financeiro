@@ -253,4 +253,10 @@ export interface FinanceRepository {
    * — a troca de senha de quem já tem uma não existe neste fluxo.
    */
   setPasswordIfUnset(userId: string, passwordHash: string): Promise<boolean>;
+  /**
+   * Troca o hash da senha de quem JÁ tem uma (tela Segurança, rodada 3
+   * entrega 4). A rota confere a senha atual antes; aqui só grava.
+   * Devolve false quando o usuário não existe.
+   */
+  updatePasswordHash(userId: string, passwordHash: string): Promise<boolean>;
 }

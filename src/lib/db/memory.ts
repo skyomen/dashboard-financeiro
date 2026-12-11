@@ -389,6 +389,14 @@ export class MemoryRepository implements FinanceRepository {
     if (current) this.profiles.set(userId, { ...current, hasPassword: true });
     return true;
   }
+
+  async updatePasswordHash(userId: string, passwordHash: string): Promise<boolean> {
+    if (!this.profiles.has(userId)) return false;
+    this.passwordHashes.set(userId, passwordHash);
+    const current = this.profiles.get(userId);
+    if (current) this.profiles.set(userId, { ...current, hasPassword: true });
+    return true;
+  }
 }
 
 // Singleton em memória (só dev, sem DATABASE_URL) ou Prisma (com banco).

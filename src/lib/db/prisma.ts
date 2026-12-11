@@ -1119,6 +1119,16 @@ export class PrismaFinanceRepository implements FinanceRepository {
     return res.count === 1;
   }
 
+  async updatePasswordHash(userId: string, passwordHash: string): Promise<boolean> {
+    // Troca de senha (Segurança): a rota já conferiu a senha atual com
+    // bcrypt; aqui só o hash novo é gravado (nunca a senha em texto).
+    const res = await this.db.user.updateMany({
+      where: { id: userId },
+      data: { passwordHash },
+    });
+    return res.count === 1;
+  }
+
   // ── Pagamento de contas fixas no mês ───────────────────────────────────
 
   async listPaidFixedBills(userId: string, month: string): Promise<string[]> {

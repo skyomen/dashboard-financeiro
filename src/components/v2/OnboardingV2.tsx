@@ -265,17 +265,6 @@ export default function OnboardingV2({
               >
                 {saving ? 'Salvando…' : hasPassword ? 'Salvar e entrar' : 'Continuar'}
               </button>
-              <p
-                style={{
-                  fontSize: 13,
-                  color: 'var(--ink-55)',
-                  lineHeight: 1.55,
-                  marginTop: 12,
-                  textAlign: 'center',
-                }}
-              >
-                A foto, o nome e o e-mail ficam salvos na sua conta.
-              </p>
             </>
           )}
 

@@ -53,7 +53,7 @@ $$;
 -- 2) Acesso ao schema public (só para enxergar as tabelas; sem CREATE).
 GRANT USAGE ON SCHEMA public TO dashboard_app;
 
--- 3) DML nas 17 tabelas do app — e NADA além disso.
+-- 3) DML nas 18 tabelas do app — e NADA além disso.
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE
   public."users",
   public."cards",
@@ -71,7 +71,8 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE
   public."physical_assets",
   public."accounts",
   public."deleted_fixed_bills",
-  public."suggestion_resolutions"
+  public."suggestion_resolutions",
+  public."sessions"
 TO dashboard_app;
 
 -- 4) Sequences (caso alguma tabela use serial/identity no futuro).

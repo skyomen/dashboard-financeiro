@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getFinanceProvider } from '@/lib/data';
 import { friendlyErrorMessage, logApiError } from '@/lib/friendly-error';
 import type { Card } from '@/lib/types';
+import { requireSession } from '@/lib/auth/sessions';
 
 /**
  * POST /api/cards — cria um cartão manual. Body: { name, last4, limit,
@@ -16,7 +17,9 @@ export const dynamic = 'force-dynamic';
  * A tela de Cartões v2 lê daqui; faturas/consumo do mês vêm de
  * GET /api/dashboard (summary.cards).
  */
-export async function GET() {
+export async function GET(req: NextRequest) {
+  const auth = await requireSession(req);
+  if (!auth.ok) return auth.response;
   try {
     const cards = await getFinanceProvider().getCards();
     return NextResponse.json({ cards });
@@ -30,6 +33,8 @@ export async function GET() {
 }
 
 export async function POST(req: NextRequest) {
+  const auth = await requireSession(req);
+  if (!auth.ok) return auth.response;
   try {
     const body = (await req.json()) as {
       name?: string;

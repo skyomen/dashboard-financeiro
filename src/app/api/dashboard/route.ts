@@ -3,6 +3,7 @@ import { getFinanceProvider, getFinanceProviderKind } from '@/lib/data';
 import { currentMonthKey } from '@/lib/month';
 import { friendlyErrorMessage, logApiError } from '@/lib/friendly-error';
 import { timingHeaders, timingStart } from '@/lib/server-timing';
+import { requireSession } from '@/lib/auth/sessions';
 
 /**
  * GET /api/dashboard?month=YYYY-MM&projectionMonths=60
@@ -18,6 +19,8 @@ import { timingHeaders, timingStart } from '@/lib/server-timing';
  * para quem só precisa do dashboard.
  */
 export async function GET(req: NextRequest) {
+  const auth = await requireSession(req);
+  if (!auth.ok) return auth.response;
   const start = timingStart();
   const month = req.nextUrl.searchParams.get('month') || currentMonthKey();
   const projectionMonths = Math.max(1, Math.min(120, Number(req.nextUrl.searchParams.get('projectionMonths') || 12)));

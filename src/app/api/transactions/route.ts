@@ -3,6 +3,7 @@ import { getFinanceProvider } from '@/lib/data';
 import { currentMonthKey } from '@/lib/month';
 import { friendlyErrorMessage, logApiError } from '@/lib/friendly-error';
 import { timingHeaders, timingStart } from '@/lib/server-timing';
+import { requireSession } from '@/lib/auth/sessions';
 
 /**
  * GET /api/transactions?month=YYYY-MM
@@ -12,6 +13,8 @@ import { timingHeaders, timingStart } from '@/lib/server-timing';
 export const dynamic = 'force-dynamic';
 
 export async function GET(req: NextRequest) {
+  const auth = await requireSession(req);
+  if (!auth.ok) return auth.response;
   const start = timingStart();
   const month = req.nextUrl.searchParams.get('month') || currentMonthKey();
   if (!/^\d{4}-\d{2}$/.test(month)) {
@@ -42,6 +45,8 @@ export async function GET(req: NextRequest) {
  * uma Transaction real (não cria override).
  */
 export async function POST(req: NextRequest) {
+  const auth = await requireSession(req);
+  if (!auth.ok) return auth.response;
   const start = timingStart();
   try {
     const body = (await req.json()) as {

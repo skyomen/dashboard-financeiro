@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getFinanceProvider } from '@/lib/data';
 import { friendlyErrorMessage, logApiError } from '@/lib/friendly-error';
 import type { PaymentMethod } from '@/lib/types';
+import { requireSession } from '@/lib/auth/sessions';
 
 /**
  * PUT /api/fixed-bills/[id] — edita uma conta fixa (nome, valor, dia, forma
@@ -9,6 +10,8 @@ import type { PaymentMethod } from '@/lib/types';
  * marcadas como excluídas e não voltam a aparecer).
  */
 export async function PUT(req: NextRequest, { params }: { params: { id: string } }) {
+  const auth = await requireSession(req);
+  if (!auth.ok) return auth.response;
   try {
     const body = (await req.json()) as Record<string, unknown>;
     const patch: Partial<{
@@ -39,7 +42,9 @@ export async function PUT(req: NextRequest, { params }: { params: { id: string }
   }
 }
 
-export async function DELETE(_req: NextRequest, { params }: { params: { id: string } }) {
+export async function DELETE(req: NextRequest, { params }: { params: { id: string } }) {
+  const auth = await requireSession(req);
+  if (!auth.ok) return auth.response;
   try {
     await getFinanceProvider().deleteFixedBill(params.id);
     return NextResponse.json({ ok: true });

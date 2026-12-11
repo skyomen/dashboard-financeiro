@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getRepository } from '@/lib/db/memory';
 import { friendlyErrorMessage, logApiError } from '@/lib/friendly-error';
+import { requireSession } from '@/lib/auth/sessions';
 
 /**
  * GET /api/pluggy/items — conexões Pluggy já salvas (itemIds).
@@ -12,7 +13,9 @@ import { friendlyErrorMessage, logApiError } from '@/lib/friendly-error';
  */
 export const dynamic = 'force-dynamic';
 
-export async function GET() {
+export async function GET(req: NextRequest) {
+  const auth = await requireSession(req);
+  if (!auth.ok) return auth.response;
   try {
     const items = await getRepository().listPluggyItems('default');
     return NextResponse.json({ items });
@@ -34,6 +37,8 @@ export async function GET() {
  * seguida, para o usuário ver o progresso/erro do sync na tela.
  */
 export async function POST(req: NextRequest) {
+  const auth = await requireSession(req);
+  if (!auth.ok) return auth.response;
   const body = (await req.json().catch(() => null)) as {
     itemId?: string;
     connectorName?: string;

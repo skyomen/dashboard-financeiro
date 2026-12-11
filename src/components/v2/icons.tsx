@@ -457,3 +457,42 @@ export function categoryIcon(name: string): { Icon: (p: P) => JSX.Element; cls: 
       return { Icon: IconCatGeneric, cls: '' };
   }
 }
+
+/* ── Segurança (rodada 3, entrega 4): aparelhos + excluir conta ── */
+
+export function IconPhone(p: P): JSX.Element {
+  return (
+    <svg {...base(p, 1.9)}>
+      <rect x="7" y="2.5" width="10" height="19" rx="2.5" />
+      <path d="M10.5 18.5h3" />
+    </svg>
+  );
+}
+
+export function IconTablet(p: P): JSX.Element {
+  return (
+    <svg {...base(p, 1.9)}>
+      <rect x="5" y="3" width="14" height="18" rx="2" />
+      <path d="M11 17.8h2" />
+    </svg>
+  );
+}
+
+export function IconComputer(p: P): JSX.Element {
+  return (
+    <svg {...base(p, 1.9)}>
+      <rect x="3" y="4.5" width="18" height="12" rx="2" />
+      <path d="M12 16.5v4M8.5 20.5h7" />
+    </svg>
+  );
+}
+
+/** Coração quebrado — "Excluir conta" na tela Segurança. */
+export function IconBrokenHeart(p: P): JSX.Element {
+  return (
+    <svg {...base(p, 1.9)}>
+      <path d="M12 20.5C7 16.5 3.5 13.2 3.5 9.3 3.5 6.4 5.7 4.5 8.2 4.5c1.5 0 3 .8 3.8 2 .8-1.2 2.3-2 3.8-2 2.5 0 4.7 1.9 4.7 4.8 0 3.9-3.5 7.2-8.5 11.2Z" />
+      <path d="m12.2 6.8-1.4 2.4 2.3 1.9-1.9 2.5 1.2 2.2" />
+    </svg>
+  );
+}

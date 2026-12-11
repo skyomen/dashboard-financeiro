@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getFinanceProvider } from '@/lib/data';
 import { friendlyErrorMessage, logApiError } from '@/lib/friendly-error';
+import { requireSession } from '@/lib/auth/sessions';
 
 /**
  * PATCH /api/cards/[id] — edita o ciclo do cartão: dia de fechamento
@@ -9,6 +10,8 @@ import { friendlyErrorMessage, logApiError } from '@/lib/friendly-error';
  * e persiste no repositório em memória.
  */
 export async function PATCH(req: NextRequest, { params }: { params: { id: string } }) {
+  const auth = await requireSession(req);
+  if (!auth.ok) return auth.response;
   try {
     const body = (await req.json()) as Record<string, unknown>;
     const patch: Partial<{ closeDay: number; dueDay: number }> = {};

@@ -418,3 +418,61 @@
 .v2.reduce-motion .atm-mini-msg .atm-spin {
   animation: none !important;
 }
+
+/* ── Rodapé de marca (entrega 4): logo pequena + versão + slogan ── */
+.v2 .settle-footer {
+  text-align: center;
+  margin-top: 26px;
+  padding-bottom: 6px;
+}
+.v2 .settle-footer-logo {
+  display: block;
+  width: 72px;
+  margin: 0 auto;
+  opacity: 0.85;
+}
+.v2 .settle-footer-logo svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.v2 .settle-footer-version {
+  color: var(--ink-38);
+  font-size: 12.5px;
+  margin-top: 8px;
+}
+.v2 .settle-footer-slogan {
+  color: var(--ink-38);
+  font-size: 12.5px;
+  margin-top: 2px;
+}
+
+/* ── Segurança (entrega 4): sessões + excluir conta ── */
+.v2 .session-current {
+  color: #7ee2b8;
+  font-weight: 600;
+}
+.v2 .disconnect-btn {
+  flex: none;
+  border: 1px solid rgba(255, 138, 128, 0.45);
+  color: #ffab9e;
+  background: rgba(255, 90, 80, 0.08);
+  border-radius: 999px;
+  padding: 7px 12px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.v2 .disconnect-btn:disabled {
+  opacity: 0.5;
+}
+.v2 .overlay.ov-profile .menu-card.danger {
+  background: linear-gradient(180deg, rgba(120, 52, 52, 0.42), rgba(92, 40, 44, 0.42));
+  border-color: rgba(255, 138, 128, 0.28);
+}
+.v2 .menu-card.danger .ic {
+  color: #ffab9e;
+}
+.v2 .cta.danger {
+  background: linear-gradient(180deg, #e0524d, #b93430);
+  color: #fff;
+}

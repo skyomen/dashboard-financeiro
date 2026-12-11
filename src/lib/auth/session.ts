@@ -1,23 +1,33 @@
 /**
- * Sessão por cookie assinado (HMAC-SHA256) — sem banco, sem JWT externo.
+ * Sessão por cookie assinado (HMAC-SHA256).
  *
- * Formato do cookie `df_session`: base64url(JSON {exp, uid}) + '.' + base64url(HMAC)
+ * Formato do cookie `df_session`:
+ * base64url(JSON {exp, uid, sid}) + '.' + base64url(HMAC)
  * Usa WebCrypto (globalThis.crypto.subtle), que funciona no Edge Runtime
  * (middleware) e no Node.js — por isso NÃO usamos node:crypto aqui.
+ *
+ * - `uid` é o id do usuário logado (linha `users`).
+ * - `sid` é o id aleatório forte da sessão DESTE aparelho (rodada 3,
+ *   entrega 4). O banco guarda só o hash SHA-256 do sid (tabela
+ *   `sessions`, ver src/lib/auth/sessions.ts) — é isso que permite
+ *   listar os aparelhos e desconectar um deles de verdade. A validação
+ *   contra o banco acontece no servidor (requireSession), nunca no
+ *   middleware edge (sem Prisma no edge): aqui só assinatura/expiração.
+ * - Tokens legados sem `sid` (emitidos antes da entrega 4) continuam
+ *   válidos até expirar; no primeiro bootstrap autenticado com a tabela
+ *   `sessions` presente eles ganham registro + cookie rotacionado
+ *   (upgrade transparente, ver sessions.ts). Tokens ainda mais antigos,
+ *   sem `uid` (época da passphrase), resolvem para 'default'.
  *
  * Segurança:
  * - O segredo vem de SESSION_SECRET (nunca cai no código).
  * - O cookie é httpOnly + Secure (em produção) + SameSite=Lax.
  * - Validade: 7 dias. Sem segredo configurado, ninguém consegue entrar.
- * - `uid` é o id do usuário logado (linha `users`); as rotas validam a
- *   sessão desse usuário. Tokens antigos (emitidos antes da Tarefa 2, sem
- *   `uid`) continuam válidos até expirar e resolvem para o usuário único
- *   'default' — é a ponte da migração do login por passphrase para o
- *   login por usuário; expira sozinha em no máximo 7 dias.
  */
 
 const COOKIE_NAME = 'df_session';
-const SESSION_DAYS = 7;
+export const SESSION_DAYS = 7;
+export const SESSION_MS = SESSION_DAYS * 24 * 60 * 60 * 1000;
 
 const enc = new TextEncoder();
 
@@ -46,10 +56,18 @@ function getSecret(): string {
   return s;
 }
 
-export async function createSessionToken(userId: string): Promise<string> {
+/** Novo id de sessão: 32 bytes aleatórios (256 bits), base64url. */
+export function generateSid(): string {
+  const bytes = new Uint8Array(32);
+  crypto.getRandomValues(bytes);
+  return b64urlEncode(bytes);
+}
+
+export async function createSessionToken(userId: string, sid?: string): Promise<string> {
   const payload = JSON.stringify({
-    exp: Date.now() + SESSION_DAYS * 24 * 60 * 60 * 1000,
+    exp: Date.now() + SESSION_MS,
     uid: userId,
+    ...(sid ? { sid } : {}),
   });
   const payloadB64 = b64urlEncode(enc.encode(payload));
   const key = await hmacKey(getSecret());
@@ -57,12 +75,22 @@ export async function createSessionToken(userId: string): Promise<string> {
   return `${payloadB64}.${b64urlEncode(sig)}`;
 }
 
+/** Conteúdo validado do token (assinatura + expiração já conferidas). */
+export interface SessionTokenPayload {
+  userId: string;
+  /** Id da sessão deste aparelho; null = token legado (sem sid). */
+  sid: string | null;
+  exp: number;
+}
+
 /**
- * Devolve o id do usuário da sessão (`uid`), ou null quando o token é
- * inválido/expirado. Tokens antigos sem `uid` resolvem para 'default'
- * (ponte da migração — ver o comentário no topo do arquivo).
+ * Valida assinatura e expiração e devolve o conteúdo, ou null quando o
+ * token é inválido/expirado. NÃO consulta o banco — revogação por
+ * aparelho é conferida no servidor (requireSession em sessions.ts).
  */
-export async function getSessionUserId(token: string | undefined | null): Promise<string | null> {
+export async function parseSessionToken(
+  token: string | undefined | null,
+): Promise<SessionTokenPayload | null> {
   if (!token) return null;
   try {
     const [payloadB64, sigB64] = token.split('.');
@@ -73,27 +101,30 @@ export async function getSessionUserId(token: string | undefined | null): Promis
     const payload = JSON.parse(new TextDecoder().decode(b64urlDecode(payloadB64))) as {
       exp?: number;
       uid?: string;
+      sid?: string;
     };
     if (typeof payload.exp !== 'number' || payload.exp <= Date.now()) return null;
-    return typeof payload.uid === 'string' && payload.uid ? payload.uid : 'default';
+    return {
+      userId: typeof payload.uid === 'string' && payload.uid ? payload.uid : 'default',
+      sid: typeof payload.sid === 'string' && payload.sid ? payload.sid : null,
+      exp: payload.exp,
+    };
   } catch {
     return null;
   }
 }
 
+/**
+ * Devolve o id do usuário da sessão (`uid`), ou null quando o token é
+ * inválido/expirado. Tokens antigos sem `uid` resolvem para 'default'.
+ */
+export async function getSessionUserId(token: string | undefined | null): Promise<string | null> {
+  const payload = await parseSessionToken(token);
+  return payload?.userId ?? null;
+}
+
 export async function verifySessionToken(token: string | undefined | null): Promise<boolean> {
-  if (!token) return false;
-  try {
-    const [payloadB64, sigB64] = token.split('.');
-    if (!payloadB64 || !sigB64) return false;
-    const key = await hmacKey(getSecret());
-    const valid = await crypto.subtle.verify('HMAC', key, b64urlDecode(sigB64), enc.encode(payloadB64));
-    if (!valid) return false;
-    const payload = JSON.parse(new TextDecoder().decode(b64urlDecode(payloadB64))) as { exp?: number };
-    return typeof payload.exp === 'number' && payload.exp > Date.now();
-  } catch {
-    return false;
-  }
+  return (await parseSessionToken(token)) !== null;
 }
 
 export function sessionCookie(token: string): string {

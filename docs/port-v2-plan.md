@@ -1382,3 +1382,67 @@ Escopo: tarefas 6, 7, 9 e 15 da rodada 3 (11–14, Perfil/Segurança/textos/roda
 - **Regressões:** test-r3-e1 38/38, test-r3-e2 54/54, verify-r3-e1 17/17, verify-r3-e2 20/20. Typecheck + build: 0 erros.
 - **Deploy:** push por snapshot + deploy READY + alias manual + md5 nos 3 domínios + smoke via `deliver.mjs` — commit/deploy/md5 no relatório da entrega.
 - **Pendências exatas para o teste no celular:** estado vazio de Cartões com um botão só; bandeja com Open Finance em destaque; conectar de verdade via Open Finance (modal centralizado, autorização no banco, sucesso/sync e cartões aparecendo) e cancelar no meio (toast branco, volta para Cartões); permissão de localização no Safari e mapa carregando com caixas reais perto dele (rede do celular para o Overpass); cores do cadastro manual sem bancos.
+
+## 8.6 Rodada 3, entrega 4 (final) — banner do plano, Segurança real, Excluir conta (UI), textos e rodapé (2026-12-11)
+
+Escopo: tarefas 11, 12, 13 e 14 da rodada 3 + o "Pluggy" visível que restava no Perfil (tarefa 7). Fundos sólido/vidro seguem em espera.
+
+### Tarefa 11 — Dados pessoais sem banner do plano
+- Removido o card "Plano / Contas em BRL · até 5 conexões · N em uso" de Perfil → Dados pessoais (e a prop `pluggyCount` do ProfileV2, que só servia a ele). O cartão "Super Premium" da tela principal do Perfil ficou (não era o banner pedido). Nada mais mudou nessa tela além do texto final (tarefa 14).
+
+### Tarefa 12 — Segurança: troca de senha + sessões reais por aparelho
+- **Desenho:** o cookie assinado passa a carregar `sid` aleatório forte (256 bits) além de `uid`/`exp`. Nova tabela `sessions` (id = hash SHA-256 do sid, nunca o sid puro; userId FK cascade; deviceLabel do user-agent — "iPhone · Safari", "Computador Windows · Chrome", "Tablet Android · Chrome"; userAgent truncado em 300; createdAt/lastSeenAt/expiresAt/revokedAt; índice por userId; GRANT explícito para `dashboard_app`). Arquivos: `supabase/migrations/20261211_sessions.sql`, `prisma/schema.prisma` (model Session), `supabase/schema.sql` (18 tabelas), `supabase/least-privilege-role.sql` (sessions na lista). Núcleo puro/testável em `src/lib/auth/session-store.ts` + `device-label.ts`; cola Prisma/Next em `src/lib/auth/sessions.ts`; token em `session.ts` (edge-safe, middleware continua só assinatura).
+- **Validação:** `requireSession(req)` no início de TODAS as rotas /api de dados/ação — accounts, bootstrap, cards, cards/[id], category-goals, dashboard, fixed-bills, fixed-bills/[id], physical-assets, pluggy/accounts, pluggy/auth, pluggy/connect-token, pluggy/items, pluggy/sync, pluggy/transactions, profile, recurrence/suggestions, transactions, transactions/[id], transactions/flag + as novas account/sessions e account/change-password. Exceções (sem requireSession): auth/login, auth/setup, auth/setup-status (públicas por desenho), pluggy/webhook (segredo próprio) e auth/logout (revoga a própria sessão e limpa o cookie; tem que funcionar mesmo revogado). auth/set-password verifica via requireSession dentro da rota. Revogado/expirado → 401 amigável ("Sua sessão foi encerrada neste aparelho. Entre novamente.") e o cliente (`src/lib/v2/api.ts`) volta para /login ao receber 401. Uma consulta indexada por pedido; `lastSeenAt` regrava no máximo 1×/hora por sessão (update condicional).
+- **Emissão/rotação:** login, setup, set-password e troca de senha geram sid novo + registro + cookie novo. Token legado sem sid (ou com sid sem registro, emitido antes da migração) é aceito e ganha registro no primeiro bootstrap (upgrade transparente, cookie rotacionado quando o sid é novo; resposta do bootstrap anexa o Set-Cookie inclusive no caminho de erro de dados). Caveat de transição: um aparelho só aparece na lista depois do primeiro uso pós-migração; "desconectar outros" antes desse primeiro uso não o alcança (depois, alcança sempre — revogação é por `revokedAt`, nunca delete).
+- **Antes da migração ser aplicada (estado atual em produção):** a tabela não existe → o erro (P2021/42P01/42501) é capturado, o app cai para o cookie stateless de antes (login e tudo o mais funcionam, nenhum 500; estado "tabela ausente" em cache de 60s por instância, log uma vez por instância) e a tela de sessões mostra o estado honesto "Registro por aparelho a caminho" — nenhuma lista fingida. Erro de banco de outra natureza na conferência de sessão → 503 amigável (bootstrap do cliente repete 5xx). Sem `DATABASE_URL` (dev local), registros em memória do processo.
+- **Troca de senha** (`POST /api/account/change-password` + folha em Segurança): senha atual + nova + confirmação, checklist ao vivo com as mesmas regras do onboarding, bcrypt no banco (`updatePasswordHash` no repositório memória/Prisma), erros amigáveis (atual errada, nova fraca com as regras, confirmação diferente, nova igual à atual), rate limiting no padrão do login com contador próprio (`change-password`, 5 falhas/IP/15min — não bloqueia o login e vice-versa). Sucesso: revoga as outras sessões (inclusive o registro antigo deste aparelho), rotaciona a atual e mostra toast; antes da migração a senha troca igual e o toast não promete desconexão (`sessionsEnabled: false`).
+- **Lista/desconectar** (`GET/POST /api/account/sessions`): limite 20, só ativas, recentes primeiro, aparelho atual marcado ("Este aparelho"), último acesso dos outros, desconectar por aparelho e "Desconectar outros aparelhos", ambos com folha de confirmação e toast. O próprio aparelho não se desconecta pela lista (400 amigável; sair é pelo "Sair" do Perfil). O id exposto à tela é o hash — não forja cookie.
+
+#### Migração de sessões — AÇÃO PENDENTE (aplicar com o Meykson)
+A VM não aplica migração (sem navegador/token; banco direto inacessível). **Onde:** Supabase, projeto **DB_SETTLE** → **SQL Editor** → New query → colar o conteúdo de `supabase/migrations/20261211_sessions.sql` → Run. É idempotente. SQL pronto para colar:
+
+```sql
+CREATE TABLE IF NOT EXISTS "sessions" (
+    "id" TEXT NOT NULL,
+    "userId" TEXT NOT NULL,
+    "deviceLabel" TEXT NOT NULL,
+    "userAgent" TEXT,
+    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "lastSeenAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "expiresAt" TIMESTAMP(3) NOT NULL,
+    "revokedAt" TIMESTAMP(3),
+    CONSTRAINT "sessions_pkey" PRIMARY KEY ("id")
+);
+CREATE INDEX IF NOT EXISTS "sessions_userId_idx" ON "sessions"("userId");
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conname = 'sessions_userId_fkey'
+    ) THEN
+        ALTER TABLE "sessions"
+            ADD CONSTRAINT "sessions_userId_fkey"
+            FOREIGN KEY ("userId") REFERENCES "users"("id")
+            ON DELETE CASCADE ON UPDATE CASCADE;
+    END IF;
+END $$;
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE "sessions" TO dashboard_app;
+```
+
+**Depois de aplicada** (ativa sozinha em até ~1 minuto, sem novo deploy): cada login cria registro; quem já estava logado ganha o registro no próximo carregamento, sem entrar de novo; Perfil → Segurança passa a listar os aparelhos de verdade. **Teste:** entrar em 2 aparelhos, abrir Segurança nos dois, desconectar um pelo outro — o desconectado volta para o login ao recarregar; trocar a senha num aparelho e conferir que o outro foi desconectado.
+
+### Tarefa 13 — Excluir conta (só UI; destruição NÃO ligada)
+- Na tela Segurança, "Sair da conta" foi substituído por "Excluir conta": ícone de coração quebrado (SVG novo em icons.tsx), card levemente vermelho, fluxo em folha — passo 1 pergunta/confirma (com saída "Manter minha conta" e orientação de usar "Sair" do Perfil), passo 2 exige digitar **EXCLUIR** (botão desabilitado até digitar), passo 3 é a mensagem honesta: a exclusão ainda não foi ativada nesta versão e **nada foi apagado**. Nenhuma chamada de exclusão existe; o ponto de ligação futuro está documentado em `confirmDeleteAccount` no ProfileV2. O "Sair" da tela principal do Perfil foi mantido (não foi removido). **Decisões pendentes do Meykson:** manter também um "Sair" dentro de Segurança? E quando a exclusão real for ativada, apaga os dados financeiros ou só o login?
+
+### Tarefa 14 — Textos e rodapé
+- Segurança: "Suas credenciais bancárias não ficam aqui" virou **"A senha do seu banco nunca passa pelo Settle"** + explicação direta (autorização no Open Finance direto com o banco; o app recebe só os dados sincronizados; a senha do banco não é pedida, não passa e não fica guardada).
+- "Pluggy" removido de todos os textos visíveis do Perfil (banner do plano, card de credenciais e 3 respostas do FAQ reescritas com naturalidade). Grep final em todo o app: em telas (components/app) só resta comentário interno; o nome sobrevive apenas em código interno/identificadores (fetchPluggyItems, pluggyCount, rotas /api/pluggy/*, lib/pluggy/* com erros internos filtrados pela barreira de mensagens amigáveis), na fonte de receita gravada pelo sync (`source: 'Pluggy'`, dado interno) e dentro do fluxo de conexão (widget), como decidido na entrega 3.
+- Rodapés auditados por grep ("Settle · versão 2" existia em 2 lugares: Perfil principal e Configurações): ambos viraram o rodapé de marca `SettleFooter` — logo pequena (logo.ts, creme) + **"Settle · version 1.0.0.2"** + **"Suas contas, resolvidas."** logo abaixo; o mesmo rodapé fecha a tela Segurança. Login/splash já tinham logo+slogan (sem versão) e não foram mexidos.
+- "Foto e nome ficam salvos na sua conta" removido do rodapé do Perfil; equivalentes removidos em Dados pessoais ("A foto e os dados ficam salvos na sua conta") e no onboarding ("A foto, o nome e o e-mail ficam salvos na sua conta").
+
+### Verificação
+- **Testes puros:** `~/workspace/settle-verify/test-r3-e4.cjs` — **71/71** (regras de senha; deviceLabel iPhone/iPad/Android celular+tablet/Mac/Windows Chrome+Edge/Linux Firefox/sem UA; token com sid/legado/adulterado; hash SHA-256 ≠ sid; vereditos ok/revogado/expirado/outro usuário; throttle de lastSeen; store em memória listar/desconectar/troca revoga outras/limite/touch; detecção de tabela ausente P2021/42P01/42501 × erro de pool; rate-limit com escopo separado; mensagens amigáveis novas × interno barrado).
+- **Rotas reais locais** (`api-r3-e4.mjs`, build de produção local, mock + memória, conta de teste descartável): **28/28** — setup emite sid+registro, lista 1→2 aparelhos, desconectar → 401 amigável no bootstrap e em rota de dados, não desconecta a si mesmo, troca de senha (errada/fraca/confirmação/sucesso com rotação e revogação dos outros + cookie antigo), senha antiga recusada/nova entra, logout revoga, sem cookie 401, setup-status pública.
+- **Chromium real 390×844** (`verify-r3-e4.mjs`, mock só no harness): **32/32 PASS** — Perfil/Dados pessoais sem banner e sem "Pluggy", rodapé novo com logo nos 3 lugares, Segurança sem "Sair da conta" e com coração quebrado, estado honesto sem tabela, lista real com atual/último acesso, desconectar com confirmação+toast, troca de senha com checklist/erro/sucesso, Excluir conta até a mensagem honesta, FAQ sem "Pluggy", botões críticos sem oclusão (`elementFromPoint`). Screenshots `~/workspace/settle-verify/shots/r3e4-*.png`.
+- **Regressões:** test-r3-e1 38/38, test-r3-e2 54/54, verify-r3-e1 17/17, verify-r3-e2 20/20, verify-r3-e3 22/22. Typecheck + build: 0 erros; rotas novas `/api/account/sessions` e `/api/account/change-password` na lista do build.
+- **Deploy:** push por snapshot + deploy Vercel READY + alias manual + md5 nos 3 domínios + smoke via `deliver.mjs` — commit/deploy/md5 no relatório da entrega. Produção sobe ANTES da migração de sessões por desenho (fallback stateless + estado honesto); nenhuma rota autenticada real foi provada contra o banco de produção da VM (sem a senha do Meykson).
+- **Pendências exatas:** (1) aplicar a migração de sessões no Supabase DB_SETTLE (SQL acima) e testar login em 2 aparelhos + desconectar + troca de senha revogando o outro; (2) no celular, antes da migração: Dados pessoais sem banner, Segurança com estado honesto, trocar a senha de verdade (vale já, mesmo sem a tabela), fluxo Excluir conta até a mensagem honesta, rodapé novo, FAQ; (3) decisão do Meykson sobre Excluir conta (manter "Sair" também em Segurança? apagar dados financeiros ou só login?) antes de ligar a destruição real.

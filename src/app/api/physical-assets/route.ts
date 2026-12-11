@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getFinanceProvider } from '@/lib/data';
 import { friendlyErrorMessage, logApiError } from '@/lib/friendly-error';
 import type { PhysicalAsset } from '@/lib/types';
+import { requireSession } from '@/lib/auth/sessions';
 
 /**
  * GET /api/physical-assets — patrimônio físico (imóveis, veículos, outros).
@@ -11,7 +12,9 @@ import type { PhysicalAsset } from '@/lib/types';
  */
 export const dynamic = 'force-dynamic';
 
-export async function GET() {
+export async function GET(req: NextRequest) {
+  const auth = await requireSession(req);
+  if (!auth.ok) return auth.response;
   try {
     const assets = await getFinanceProvider().listPhysicalAssets();
     return NextResponse.json({ assets });
@@ -25,6 +28,8 @@ export async function GET() {
 }
 
 export async function POST(req: NextRequest) {
+  const auth = await requireSession(req);
+  if (!auth.ok) return auth.response;
   try {
     const body = (await req.json()) as { name?: string; type?: string; value?: number };
     const asset = await getFinanceProvider().createPhysicalAsset({
@@ -43,6 +48,8 @@ export async function POST(req: NextRequest) {
 }
 
 export async function DELETE(req: NextRequest) {
+  const auth = await requireSession(req);
+  if (!auth.ok) return auth.response;
   try {
     const body = (await req.json()) as { id?: string };
     if (typeof body.id !== 'string' || !body.id) {

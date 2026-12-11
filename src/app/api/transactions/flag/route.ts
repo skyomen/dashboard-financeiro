@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getFinanceProvider } from '@/lib/data';
 import { friendlyErrorMessage, logApiError } from '@/lib/friendly-error';
+import { requireSession } from '@/lib/auth/sessions';
 
 /**
  * POST /api/transactions/flag — marca/desmarca recorrente e/ou fixa numa
@@ -9,6 +10,8 @@ import { friendlyErrorMessage, logApiError } from '@/lib/friendly-error';
  * Body: { id, isRecurring?: boolean, isFixed?: boolean }
  */
 export async function POST(req: NextRequest) {
+  const auth = await requireSession(req);
+  if (!auth.ok) return auth.response;
   try {
     const body = (await req.json()) as {
       id?: string;

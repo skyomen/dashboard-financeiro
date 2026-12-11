@@ -12,8 +12,13 @@
  *
  * O que NÃO veio da prévia:
  * - PIN de 4 dígitos / Face ID / bloqueio automático / tela de bloqueio:
- *   não existem no app real (o acesso é a passphrase do login). Segurança
- *   mostra só o que existe: a senha de acesso e a sessão, com Sair.
+ *   não existem no app real. Segurança (rodada 3, entrega 4) mostra o
+ *   que existe de verdade: troca de senha, sessões reais por aparelho
+ *   (lista + desconectar, com estado honesto enquanto a migração de
+ *   sessões não é aplicada) e Excluir conta — este último só a
+ *   interface por enquanto: confirmar NÃO apaga nada e a tela diz isso
+ *   (decisão pendente do usuário: manter também o "Sair" e se a
+ *   exclusão apaga os dados financeiros ou só o login).
  * - "Recomeçar a prévia" e a data de "Último login" da prévia: mock.
  * - "3 de 5 conexões (Nubank, XP e Inter)" do FAQ: mock — virou o número
  *   real de conexões ativas.
@@ -32,8 +37,10 @@ import { fileToProfilePhoto } from '@/lib/v2/photo';
 import {
   IconBell,
   IconBolt,
+  IconBrokenHeart,
   IconCamera,
   IconClose,
+  IconComputer,
   IconDiamond,
   IconEyeOff,
   IconGear,
@@ -41,9 +48,22 @@ import {
   IconLock,
   IconLogout,
   IconPerson,
+  IconPhone,
   IconShieldCheck,
+  IconTablet,
 } from './icons';
 import { Scrim, Sheet } from './Sheet';
+import PasswordChecklist from './PasswordChecklist';
+import { SETTLE_LOGO_CREME_SVG } from './logo';
+import { passwordIssues } from '@/lib/auth/password-rules';
+import {
+  changePassword,
+  fetchDeviceSessions,
+  friendlyError,
+  revokeDeviceSession,
+  revokeOtherDeviceSessions,
+  type DeviceSession,
+} from '@/lib/v2/api';
 
 export type ProfileView = 'profile' | 'personal' | 'security' | 'faq' | 'settings';
 
@@ -69,8 +89,6 @@ export interface ProfileV2Props {
   onProfileChange: (p: ProfileData) => Promise<void>;
   prefs: V2Prefs;
   onPrefsChange: (p: V2Prefs) => void;
-  /** Conexões Pluggy; null = ainda não carregado. */
-  pluggyCount: number | null;
   onToast: (msg: string) => void;
 }
 
@@ -84,11 +102,11 @@ const THEME_STATUS: Record<V2Theme, string> = {
 const FAQ: { q: string; a: string }[] = [
   {
     q: 'Como conecto um cartão ou conta?',
-    a: 'Em Cartões, toque em “Adicionar cartão”. Você pode cadastrar manualmente (nome, limite, dia de fechamento e vencimento) ou usar “Add via OpenFinance”: o Pluggy Connect abre, você escolhe a instituição e autoriza no Open Finance. O plano permite até 5 conexões — quantas estão em uso aparece na tela de Cartões.',
+    a: 'Em Cartões, toque em “Adicionar cartão”. Você pode cadastrar manualmente (nome, limite, dia de fechamento e vencimento) ou conectar pelo Open Finance: você escolhe o banco, autoriza lá mesmo e os dados chegam sincronizados. Quantas conexões estão em uso aparece na tela de Cartões.',
   },
   {
     q: 'Como os cartões são sincronizados?',
-    a: 'Depois da autorização, cada conexão vira um Item Pluggy e a sincronização traz saldo, limite, fatura e lançamentos. Na tela do cartão, o botão Sincronizar busca as novidades na hora; o horário da última sincronização aparece no detalhe de cada cartão.',
+    a: 'Depois que você autoriza no banco, a conexão traz saldo, limite, fatura e lançamentos para o app. Na tela do cartão, o botão Sincronizar busca as novidades na hora; o horário da última sincronização aparece no detalhe de cada cartão.',
   },
   {
     q: 'Como funciona o ciclo de fatura?',
@@ -120,7 +138,7 @@ const FAQ: { q: string; a: string }[] = [
   },
   {
     q: 'Como o app é protegido?',
-    a: 'Cada pessoa entra com o próprio nome completo ou e-mail e a senha que definiu no primeiro acesso — a mesma senha protege o app neste aparelho, e sair da conta encerra a sessão. As credenciais do banco nunca passam pelo app: a autorização acontece no widget do Pluggy, dentro do Open Finance.',
+    a: 'Cada pessoa entra com o próprio nome completo ou e-mail e a senha que definiu no primeiro acesso. Em Perfil → Segurança você troca a senha e vê em quais aparelhos a conta está aberta, podendo desconectar os outros. A senha do seu banco nunca passa pelo Settle: você autoriza a conexão pelo Open Finance, direto no banco, e o app recebe só os dados sincronizados.',
   },
 ];
 
@@ -132,6 +150,45 @@ function initialOf(firstName: string): string {
 /** Nome completo para exibição (nome + sobrenome). */
 function displayName(p: ProfileData): string {
   return `${p.firstName} ${p.lastName}`.trim();
+}
+
+/** Rodapé de marca (entrega 4): logo pequena + versão + slogan. */
+function SettleFooter() {
+  return (
+    <div className="settle-footer">
+      <span
+        className="settle-footer-logo"
+        role="img"
+        aria-label="Settle"
+        dangerouslySetInnerHTML={{ __html: SETTLE_LOGO_CREME_SVG }}
+      />
+      <p className="settle-footer-version">Settle · version 1.0.0.2</p>
+      <p className="settle-footer-slogan">Suas contas, resolvidas.</p>
+    </div>
+  );
+}
+
+/** Ícone pelo rótulo do aparelho ("iPhone · Safari" etc.). */
+function DeviceIcon({ label }: { label: string }) {
+  if (/iPad|Tablet/.test(label)) return <IconTablet />;
+  if (/iPhone|iPod|Celular/.test(label)) return <IconPhone />;
+  return <IconComputer />;
+}
+
+/** "agora há pouco" / "hoje às 14:32" / "ontem às …" / "10/12 às …". */
+function formatLastSeen(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const now = new Date();
+  const time = d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+  const sameDay = d.toDateString() === now.toDateString();
+  const yesterday = new Date(now);
+  yesterday.setDate(now.getDate() - 1);
+  if (Date.now() - d.getTime() < 5 * 60 * 1000) return 'agora há pouco';
+  if (sameDay) return `hoje às ${time}`;
+  if (d.toDateString() === yesterday.toDateString()) return `ontem às ${time}`;
+  const day = d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' });
+  return `${day} às ${time}`;
 }
 
 export default function ProfileV2(props: ProfileV2Props) {
@@ -146,7 +203,6 @@ export default function ProfileV2(props: ProfileV2Props) {
     onProfileChange,
     prefs,
     onPrefsChange,
-    pluggyCount,
     onToast,
   } = props;
 
@@ -205,6 +261,121 @@ export default function ProfileV2(props: ProfileV2Props) {
     } catch {
       onToast('Não foi possível salvar a foto. Tente de novo.');
     }
+  };
+
+  /* ── Segurança (entrega 4): troca de senha, sessões, excluir conta ── */
+  const [pwSheet, setPwSheet] = useState(false);
+  const [pwCurrent, setPwCurrent] = useState('');
+  const [pwNew, setPwNew] = useState('');
+  const [pwConfirm, setPwConfirm] = useState('');
+  const [pwError, setPwError] = useState<string | null>(null);
+  const [pwSaving, setPwSaving] = useState(false);
+
+  const openPwSheet = () => {
+    setPwCurrent('');
+    setPwNew('');
+    setPwConfirm('');
+    setPwError(null);
+    setPwSheet(true);
+  };
+
+  const submitChangePassword = async () => {
+    if (!pwCurrent) {
+      setPwError('Informe a senha atual.');
+      return;
+    }
+    if (passwordIssues(pwNew).length > 0) {
+      setPwError('A nova senha ainda não cumpre todas as regras abaixo.');
+      return;
+    }
+    if (pwNew !== pwConfirm) {
+      setPwError('As senhas não coincidem.');
+      return;
+    }
+    if (pwNew === pwCurrent) {
+      setPwError('A nova senha precisa ser diferente da senha atual.');
+      return;
+    }
+    setPwSaving(true);
+    setPwError(null);
+    try {
+      const { sessionsEnabled } = await changePassword({
+        currentPassword: pwCurrent,
+        newPassword: pwNew,
+        newPasswordConfirm: pwConfirm,
+      });
+      setPwSheet(false);
+      onToast(
+        sessionsEnabled
+          ? 'Senha alterada. Os outros aparelhos foram desconectados.'
+          : 'Senha alterada.',
+      );
+      void loadSessions();
+    } catch (err) {
+      setPwError(friendlyError(err, 'Não foi possível trocar a senha. Tente de novo.'));
+    } finally {
+      setPwSaving(false);
+    }
+  };
+
+  type SessionsState =
+    | { status: 'loading' }
+    | { status: 'error' }
+    | { status: 'ready'; enabled: boolean; sessions: DeviceSession[] };
+  const [sessionsState, setSessionsState] = useState<SessionsState>({ status: 'loading' });
+  const [disconnectTarget, setDisconnectTarget] = useState<DeviceSession | 'others' | null>(
+    null,
+  );
+  const [disconnecting, setDisconnecting] = useState(false);
+
+  const loadSessions = async () => {
+    setSessionsState({ status: 'loading' });
+    try {
+      const data = await fetchDeviceSessions();
+      setSessionsState({ status: 'ready', enabled: data.enabled, sessions: data.sessions });
+    } catch {
+      setSessionsState({ status: 'error' });
+    }
+  };
+
+  // Lista real ao abrir a Segurança (sem polling; recarrega ao voltar).
+  useEffect(() => {
+    if (open && view === 'security') void loadSessions();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, view]);
+
+  const confirmDisconnect = async () => {
+    if (!disconnectTarget) return;
+    setDisconnecting(true);
+    try {
+      if (disconnectTarget === 'others') {
+        await revokeOtherDeviceSessions();
+        onToast('Outros aparelhos desconectados.');
+      } else {
+        await revokeDeviceSession(disconnectTarget.id);
+        onToast(`${disconnectTarget.deviceLabel} desconectado.`);
+      }
+      setDisconnectTarget(null);
+      void loadSessions();
+    } catch (err) {
+      onToast(friendlyError(err, 'Não foi possível desconectar. Tente de novo.'));
+    } finally {
+      setDisconnecting(false);
+    }
+  };
+
+  /* Excluir conta — SÓ interface nesta versão (entrega 4). Nenhuma
+     chamada de exclusão é feita: ao confirmar, a tela diz com todas as
+     letras que a exclusão ainda não foi ativada e nada foi apagado.
+     PONTO DE LIGAÇÃO FUTURO: quando a exclusão real existir, é aqui
+     (confirmDeleteAccount) que entra a chamada ao servidor — depois
+     da decisão do usuário sobre manter também o "Sair" e sobre apagar
+     os dados financeiros ou só o login. Não fingir sucesso antes. */
+  const [deleteStep, setDeleteStep] = useState<0 | 1 | 2 | 3>(0);
+  const [deleteWord, setDeleteWord] = useState('');
+  const confirmDeleteAccount = () => {
+    // Sem exclusão real nesta versão: só avança para a mensagem honesta.
+    setDeleteStep(3);
   };
 
   const logout = async () => {
@@ -358,19 +529,7 @@ export default function ProfileV2(props: ProfileV2Props) {
                 </button>
               </div>
 
-              <p
-                style={{
-                  textAlign: 'center',
-                  color: 'var(--ink-38)',
-                  fontSize: 12.5,
-                  marginTop: 26,
-                  lineHeight: 1.7,
-                }}
-              >
-                Settle · versão 2
-                <br />
-                Foto e nome ficam salvos na sua conta
-              </p>
+              <SettleFooter />
             </>
           )}
 
@@ -439,20 +598,6 @@ export default function ProfileV2(props: ProfileV2Props) {
                 </div>
               </div>
 
-              <div className="menu-card" style={{ marginTop: 14 }}>
-                <div className="menu-row">
-                  <span className="ic">
-                    <IconDiamond />
-                  </span>
-                  <span className="grow">
-                    <span className="t1">Plano</span>
-                    <span className="t2">
-                      Contas em BRL · até 5 conexões Pluggy · {pluggyCount ?? '—'} em uso
-                    </span>
-                  </span>
-                </div>
-              </div>
-
               <button
                 type="button"
                 className="cta"
@@ -493,9 +638,8 @@ export default function ProfileV2(props: ProfileV2Props) {
                   textAlign: 'center',
                 }}
               >
-                Ao salvar, o nome e o e-mail mudam na hora no cabeçalho do Perfil. A foto e
-                os dados ficam salvos na sua conta. O nome completo e o e-mail são como
-                você entra no app.
+                Ao salvar, o nome e o e-mail mudam na hora no cabeçalho do Perfil. O nome
+                completo e o e-mail são como você entra no app.
               </p>
             </>
           )}
@@ -506,42 +650,130 @@ export default function ProfileV2(props: ProfileV2Props) {
                 Acesso e proteção
               </h2>
               <p style={{ color: 'var(--ink-72)', fontSize: 14.5, lineHeight: 1.5, marginTop: 2 }}>
-                Como você entra no app e como ele se protege neste aparelho.
+                Sua senha, os aparelhos onde a conta está aberta e a exclusão da conta.
               </p>
 
               <div className="menu-card" style={{ marginTop: 16 }}>
-                <div className="menu-row">
+                <button type="button" className="menu-row" onClick={openPwSheet}>
                   <span className="ic">
                     <IconLock />
                   </span>
                   <span className="grow">
                     <span className="t1">Senha de acesso</span>
                     <span className="t2">
-                      A mesma senha da tela de login · não há troca de senha dentro do app
+                      Toque para trocar. Ao trocar, os outros aparelhos são desconectados
                     </span>
                   </span>
-                </div>
-                <div className="menu-row">
-                  <span className="ic">
-                    <IconShieldCheck />
-                  </span>
-                  <span className="grow">
-                    <span className="t1">Sessão neste aparelho</span>
-                    <span className="t2">
-                      A sessão vale até você sair; entrar de novo sempre pede a senha
-                    </span>
-                  </span>
-                </div>
+                  <span className="chev">›</span>
+                </button>
               </div>
 
-              <div className="menu-card" style={{ marginTop: 14 }}>
-                <button type="button" className="menu-row" onClick={logout}>
+              <p className="kicker" style={{ margin: '22px 2px 10px' }}>
+                APARELHOS CONECTADOS
+              </p>
+              <div className="menu-card">
+                {sessionsState.status === 'loading' && (
+                  <div className="menu-row">
+                    <span className="grow">
+                      <span className="t2">Carregando os aparelhos…</span>
+                    </span>
+                  </div>
+                )}
+                {sessionsState.status === 'error' && (
+                  <div className="menu-row">
+                    <span className="grow">
+                      <span className="t1">Não foi possível carregar os aparelhos</span>
+                      <span className="t2">Verifique sua conexão e tente de novo.</span>
+                    </span>
+                    <button
+                      type="button"
+                      className="disconnect-btn"
+                      onClick={() => void loadSessions()}
+                    >
+                      Tentar de novo
+                    </button>
+                  </div>
+                )}
+                {sessionsState.status === 'ready' && !sessionsState.enabled && (
+                  <div className="menu-row">
+                    <span className="ic">
+                      <IconShieldCheck />
+                    </span>
+                    <span className="grow">
+                      <span className="t1">Registro por aparelho a caminho</span>
+                      <span className="t2">
+                        A lista de aparelhos e o desconectar outros ainda serão ativados.
+                        Por enquanto, sua sessão vale até você sair neste aparelho.
+                      </span>
+                    </span>
+                  </div>
+                )}
+                {sessionsState.status === 'ready' &&
+                  sessionsState.enabled &&
+                  sessionsState.sessions.length === 0 && (
+                    <div className="menu-row">
+                      <span className="grow">
+                        <span className="t2">Nenhum aparelho conectado agora.</span>
+                      </span>
+                    </div>
+                  )}
+                {sessionsState.status === 'ready' &&
+                  sessionsState.enabled &&
+                  sessionsState.sessions.map((session) => (
+                    <div className="menu-row" key={session.id}>
+                      <span className="ic">
+                        <DeviceIcon label={session.deviceLabel} />
+                      </span>
+                      <span className="grow">
+                        <span className="t1">{session.deviceLabel}</span>
+                        <span className="t2">
+                          {session.current ? (
+                            <span className="session-current">Este aparelho</span>
+                          ) : (
+                            <>Último acesso {formatLastSeen(session.lastSeenAt)}</>
+                          )}
+                        </span>
+                      </span>
+                      {!session.current && (
+                        <button
+                          type="button"
+                          className="disconnect-btn"
+                          onClick={() => setDisconnectTarget(session)}
+                        >
+                          Desconectar
+                        </button>
+                      )}
+                    </div>
+                  ))}
+              </div>
+              {sessionsState.status === 'ready' &&
+                sessionsState.enabled &&
+                sessionsState.sessions.some((session) => !session.current) && (
+                  <button
+                    type="button"
+                    className="cta ghosty"
+                    style={{ marginTop: 12 }}
+                    onClick={() => setDisconnectTarget('others')}
+                  >
+                    Desconectar outros aparelhos
+                  </button>
+                )}
+
+              <div className="menu-card danger" style={{ marginTop: 22 }}>
+                <button
+                  type="button"
+                  className="menu-row"
+                  onClick={() => {
+                    setDeleteWord('');
+                    setDeleteStep(1);
+                  }}
+                >
                   <span className="ic">
-                    <IconLogout />
+                    <IconBrokenHeart />
                   </span>
                   <span className="grow">
-                    <span className="t1">Sair da conta</span>
-                    <span className="t2">Encerra a sessão e volta para o login</span>
+                    <span className="t1">Excluir conta</span>
+                    <span className="t2">Apagar sua conta do Settle</span>
                   </span>
                   <span className="chev">›</span>
                 </button>
@@ -549,14 +781,17 @@ export default function ProfileV2(props: ProfileV2Props) {
 
               <div className="card" style={{ marginTop: 14 }}>
                 <p style={{ fontWeight: 700, fontSize: 15.5 }}>
-                  Suas credenciais bancárias não ficam aqui
+                  A senha do seu banco nunca passa pelo Settle
                 </p>
                 <p style={{ fontSize: 13.5, color: 'var(--ink-72)', lineHeight: 1.55, marginTop: 5 }}>
-                  A conexão com os bancos acontece dentro do widget do Pluggy Connect, no Open
-                  Finance: você autoriza na instituição e o app recebe só os dados
-                  sincronizados — a senha do banco nunca passa por esta tela.
+                  Quando você conecta um banco, a autorização acontece no Open Finance,
+                  direto com o banco — é você quem libera o acesso por lá. O Settle recebe
+                  só os dados sincronizados (saldos, faturas e lançamentos). Sua senha do
+                  banco não é pedida, não passa por aqui e não fica guardada no app.
                 </p>
               </div>
+
+              <SettleFooter />
             </>
           )}
 
@@ -747,21 +982,204 @@ export default function ProfileV2(props: ProfileV2Props) {
                 </div>
               </div>
 
-              <p
-                style={{
-                  textAlign: 'center',
-                  color: 'var(--ink-38)',
-                  fontSize: 12.5,
-                  marginTop: 24,
-                  lineHeight: 1.7,
-                }}
-              >
-                Settle · versão 2
-              </p>
+              <SettleFooter />
             </>
           )}
         </div>
       </div>
+
+      {/* ── Folha: trocar senha (Segurança, entrega 4) ── */}
+      <Scrim open={pwSheet} onClick={() => setPwSheet(false)} />
+      <Sheet open={pwSheet} keepMounted ariaLabel="Trocar senha de acesso">
+        <div className="grab" />
+        <h3>Trocar senha de acesso</h3>
+        <p className="sub">
+          Informe a senha atual e escolha a nova. Ao trocar, os outros aparelhos são
+          desconectados e precisam entrar de novo.
+        </p>
+        <div className="field">
+          <label htmlFor="pw-current">Senha atual</label>
+          <input
+            id="pw-current"
+            type="password"
+            autoComplete="current-password"
+            value={pwCurrent}
+            onChange={(e) => setPwCurrent(e.target.value)}
+          />
+        </div>
+        <div className="field">
+          <label htmlFor="pw-new">Nova senha</label>
+          <input
+            id="pw-new"
+            type="password"
+            autoComplete="new-password"
+            value={pwNew}
+            onChange={(e) => setPwNew(e.target.value)}
+          />
+          <PasswordChecklist password={pwNew} />
+        </div>
+        <div className="field">
+          <label htmlFor="pw-confirm">Confirmar nova senha</label>
+          <input
+            id="pw-confirm"
+            type="password"
+            autoComplete="new-password"
+            value={pwConfirm}
+            onChange={(e) => setPwConfirm(e.target.value)}
+          />
+        </div>
+        {pwError && (
+          <p role="alert" style={{ color: '#ffab9e', fontSize: 14, lineHeight: 1.5, marginTop: 4 }}>
+            {pwError}
+          </p>
+        )}
+        <button
+          type="button"
+          className="cta"
+          style={{ marginTop: 14 }}
+          disabled={pwSaving}
+          onClick={() => void submitChangePassword()}
+        >
+          {pwSaving ? 'Trocando…' : 'Trocar senha'}
+        </button>
+        <button
+          type="button"
+          className="cta ghosty"
+          style={{ marginTop: 10 }}
+          onClick={() => setPwSheet(false)}
+        >
+          Cancelar
+        </button>
+      </Sheet>
+
+      {/* ── Folha: confirmar desconectar aparelho(s) ── */}
+      <Scrim open={disconnectTarget !== null} onClick={() => setDisconnectTarget(null)} />
+      <Sheet open={disconnectTarget !== null} keepMounted ariaLabel="Desconectar aparelho">
+        <div className="grab" />
+        <h3>
+          {disconnectTarget === 'others'
+            ? 'Desconectar outros aparelhos?'
+            : 'Desconectar este aparelho?'}
+        </h3>
+        <p className="sub">
+          {disconnectTarget === 'others'
+            ? 'Todos os outros aparelhos onde sua conta está aberta serão desconectados e vão precisar entrar de novo com nome ou e-mail e senha. Este aparelho continua conectado.'
+            : disconnectTarget
+              ? `${disconnectTarget.deviceLabel} será desconectado e vai precisar entrar de novo com nome ou e-mail e senha.`
+              : ''}
+        </p>
+        <button
+          type="button"
+          className="cta danger"
+          style={{ marginTop: 14 }}
+          disabled={disconnecting}
+          onClick={() => void confirmDisconnect()}
+        >
+          {disconnecting ? 'Desconectando…' : 'Desconectar'}
+        </button>
+        <button
+          type="button"
+          className="cta ghosty"
+          style={{ marginTop: 10 }}
+          onClick={() => setDisconnectTarget(null)}
+        >
+          Cancelar
+        </button>
+      </Sheet>
+
+      {/* ── Folha: excluir conta (só interface nesta versão) ── */}
+      <Scrim open={deleteStep !== 0} onClick={() => setDeleteStep(0)} />
+      <Sheet open={deleteStep !== 0} keepMounted ariaLabel="Excluir conta">
+        <div className="grab" />
+        {deleteStep === 1 && (
+          <>
+            <h3>Excluir sua conta?</h3>
+            <p className="sub">
+              Tem certeza? Excluir a conta é uma decisão séria: você perderia o acesso ao
+              Settle neste e nos outros aparelhos.
+            </p>
+            <p className="sub" style={{ marginTop: 8 }}>
+              Se a ideia é só sair neste aparelho, use “Sair” na tela do Perfil — sua conta
+              e seus dados continuam guardados para quando você voltar.
+            </p>
+            <button
+              type="button"
+              className="cta danger"
+              style={{ marginTop: 14 }}
+              onClick={() => setDeleteStep(2)}
+            >
+              Quero excluir mesmo assim
+            </button>
+            <button
+              type="button"
+              className="cta ghosty"
+              style={{ marginTop: 10 }}
+              onClick={() => setDeleteStep(0)}
+            >
+              Manter minha conta
+            </button>
+          </>
+        )}
+        {deleteStep === 2 && (
+          <>
+            <h3>Confirme para excluir</h3>
+            <p className="sub">
+              Para confirmar que é isso mesmo que você quer, digite{' '}
+              <strong>EXCLUIR</strong> no campo abaixo.
+            </p>
+            <div className="field" style={{ marginTop: 12 }}>
+              <label htmlFor="delete-word">Digite EXCLUIR</label>
+              <input
+                id="delete-word"
+                autoComplete="off"
+                autoCapitalize="characters"
+                value={deleteWord}
+                onChange={(e) => setDeleteWord(e.target.value)}
+                placeholder="EXCLUIR"
+              />
+            </div>
+            <button
+              type="button"
+              className="cta danger"
+              style={{ marginTop: 14 }}
+              disabled={deleteWord.trim().toUpperCase() !== 'EXCLUIR'}
+              onClick={confirmDeleteAccount}
+            >
+              Excluir conta
+            </button>
+            <button
+              type="button"
+              className="cta ghosty"
+              style={{ marginTop: 10 }}
+              onClick={() => setDeleteStep(0)}
+            >
+              Cancelar
+            </button>
+          </>
+        )}
+        {deleteStep === 3 && (
+          <>
+            <h3>A exclusão ainda não foi ativada</h3>
+            <p className="sub">
+              Nesta versão do Settle, excluir a conta pelo app ainda não está disponível —
+              então <strong>nada foi apagado</strong>: sua conta, seus dados e seu acesso
+              continuam exatamente como estavam.
+            </p>
+            <p className="sub" style={{ marginTop: 8 }}>
+              Quando a exclusão for ativada, você vai poder concluir por aqui, neste mesmo
+              caminho.
+            </p>
+            <button
+              type="button"
+              className="cta"
+              style={{ marginTop: 14 }}
+              onClick={() => setDeleteStep(0)}
+            >
+              Entendi
+            </button>
+          </>
+        )}
+      </Sheet>
 
       {/* ── Folha da foto ── */}
       <Scrim open={photoSheet} onClick={() => setPhotoSheet(false)} />

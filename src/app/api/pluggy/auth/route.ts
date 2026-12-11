@@ -1,6 +1,7 @@
-import { NextResponse } from 'next/server';
+import { NextRequest, NextResponse } from 'next/server';
 import { getApiKey } from '@/lib/pluggy/client';
 import { friendlyErrorMessage, logApiError } from '@/lib/friendly-error';
+import { requireSession } from '@/lib/auth/sessions';
 
 /**
  * POST /api/pluggy/auth
@@ -8,7 +9,9 @@ import { friendlyErrorMessage, logApiError } from '@/lib/friendly-error';
  * A apiKey fica SOMENTE no servidor (cache em memória) — esta rota devolve
  * apenas { ok: true } e nunca expõe a chave na resposta.
  */
-export async function POST() {
+export async function POST(req: NextRequest) {
+  const auth = await requireSession(req);
+  if (!auth.ok) return auth.response;
   try {
     await getApiKey();
     return NextResponse.json({ ok: true });

@@ -70,6 +70,16 @@ async function apiFetch<T>(input: string, init?: RequestInit): Promise<T> {
   }
   const data: unknown = await res.json().catch(() => ({}));
   if (!res.ok) {
+    // Sessão encerrada/expirada (ex.: este aparelho foi desconectado em
+    // Segurança de outro aparelho): volta para o login em vez de
+    // mostrar erro em cima de dados velhos (entrega 4).
+    if (
+      res.status === 401 &&
+      typeof window !== 'undefined' &&
+      !window.location.pathname.startsWith('/login')
+    ) {
+      window.location.href = '/login';
+    }
     const serverMessage =
       typeof data === 'object' && data !== null && 'error' in data
         ? String((data as { error: unknown }).error)
@@ -391,6 +401,59 @@ export async function setPassword(password: string, passwordConfirm: string): Pr
   await apiFetch<{ ok: boolean }>('/api/auth/set-password', {
     method: 'POST',
     body: JSON.stringify({ password, passwordConfirm }),
+  });
+}
+
+// ── Segurança: troca de senha + sessões por aparelho (entrega 4) ───────
+
+/** Troca a senha de acesso; revoga as outras sessões no servidor. */
+export async function changePassword(input: {
+  currentPassword: string;
+  newPassword: string;
+  newPasswordConfirm: string;
+}): Promise<{ sessionsEnabled: boolean }> {
+  return apiFetch<{ ok: boolean; sessionsEnabled: boolean }>(
+    '/api/account/change-password',
+    { method: 'POST', body: JSON.stringify(input) },
+  );
+}
+
+/** Um aparelho com sessão ativa, como devolve GET /api/account/sessions. */
+export interface DeviceSession {
+  id: string;
+  deviceLabel: string;
+  createdAt: string;
+  lastSeenAt: string;
+  current: boolean;
+}
+
+/**
+ * Lista real de aparelhos conectados. `enabled: false` = o registro
+ * por aparelho ainda não foi ativado no servidor (migração pendente);
+ * a tela mostra esse estado honesto, sem lista fingida.
+ */
+export async function fetchDeviceSessions(): Promise<{
+  enabled: boolean;
+  sessions: DeviceSession[];
+}> {
+  return apiFetch<{ enabled: boolean; sessions: DeviceSession[] }>(
+    '/api/account/sessions',
+  );
+}
+
+/** Desconecta um aparelho específico (ele volta para o login). */
+export async function revokeDeviceSession(sessionId: string): Promise<void> {
+  await apiFetch<{ ok: boolean }>('/api/account/sessions', {
+    method: 'POST',
+    body: JSON.stringify({ sessionId }),
+  });
+}
+
+/** Desconecta todos os outros aparelhos, mantendo este. */
+export async function revokeOtherDeviceSessions(): Promise<{ revoked: number }> {
+  return apiFetch<{ ok: boolean; revoked: number }>('/api/account/sessions', {
+    method: 'POST',
+    body: JSON.stringify({ others: true }),
   });
 }
 

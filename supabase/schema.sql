@@ -6,7 +6,7 @@
 --      New project -> escolha nome, senha do banco e região.
 --   2. No projeto, abra o SQL Editor (menu lateral) -> New query.
 --   3. Cole TODO o conteúdo deste arquivo e clique em Run.
---   4. Confira em Table Editor que as 17 tabelas foram criadas.
+--   4. Confira em Table Editor que as 18 tabelas foram criadas.
 --   5. Copie a connection string do projeto (Settings -> Database ->
 --      Connection string, modo "URI") e defina como DATABASE_URL no
 --      .env.local do projeto e nas variáveis da Vercel.
@@ -18,7 +18,7 @@
 --     categories, transactions, installments, fixed_bills,
 --     fixed_bill_payments, revenues, pluggy_items, recurrence_rules,
 --     tx_flags, tx_overrides, category_goals, physical_assets, accounts,
---     deleted_fixed_bills, suggestion_resolutions.
+--     deleted_fixed_bills, suggestion_resolutions, sessions.
 --   - É um script para banco NOVO (ou vazio): rode uma única vez. Para
 --     evoluir o schema depois, use `npx prisma migrate dev` com
 --     DATABASE_URL apontando para este projeto — não edite as tabelas à mão.
@@ -282,6 +282,20 @@ CREATE TABLE "suggestion_resolutions" (
     CONSTRAINT "suggestion_resolutions_pkey" PRIMARY KEY ("id")
 );
 
+-- CreateTable
+CREATE TABLE "sessions" (
+    "id" TEXT NOT NULL,
+    "userId" TEXT NOT NULL,
+    "deviceLabel" TEXT NOT NULL,
+    "userAgent" TEXT,
+    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "lastSeenAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "expiresAt" TIMESTAMP(3) NOT NULL,
+    "revokedAt" TIMESTAMP(3),
+
+    CONSTRAINT "sessions_pkey" PRIMARY KEY ("id")
+);
+
 -- CreateIndex
 CREATE UNIQUE INDEX "users_email_key" ON "users"("email");
 
@@ -326,6 +340,12 @@ CREATE UNIQUE INDEX "deleted_fixed_bills_userId_billId_key" ON "deleted_fixed_bi
 
 -- CreateIndex
 CREATE UNIQUE INDEX "suggestion_resolutions_userId_suggestionId_key" ON "suggestion_resolutions"("userId", "suggestionId");
+
+-- CreateIndex
+CREATE INDEX "sessions_userId_idx" ON "sessions"("userId");
+
+-- AddForeignKey
+ALTER TABLE "sessions" ADD CONSTRAINT "sessions_userId_fkey" FOREIGN KEY ("userId") REFERENCES "users"("id") ON DELETE CASCADE ON UPDATE CASCADE;
 
 -- AddForeignKey
 ALTER TABLE "cards" ADD CONSTRAINT "cards_userId_fkey" FOREIGN KEY ("userId") REFERENCES "users"("id") ON DELETE CASCADE ON UPDATE CASCADE;

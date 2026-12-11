@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { listTransactions } from '@/lib/pluggy/client';
 import { mapPluggyTransaction } from '@/lib/pluggy/mapper';
 import { friendlyErrorMessage, logApiError } from '@/lib/friendly-error';
+import { requireSession } from '@/lib/auth/sessions';
 
 /**
  * GET /api/pluggy/transactions?itemId=&accountId=&from=YYYY-MM-DD&to=YYYY-MM-DD
@@ -9,6 +10,8 @@ import { friendlyErrorMessage, logApiError } from '@/lib/friendly-error';
  * (com installmentNumber/totalInstallments/billForecastDate quando houver).
  */
 export async function GET(req: NextRequest) {
+  const auth = await requireSession(req);
+  if (!auth.ok) return auth.response;
   const p = req.nextUrl.searchParams;
   try {
     const raw = await listTransactions({

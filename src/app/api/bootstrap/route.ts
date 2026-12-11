@@ -3,6 +3,7 @@ import { getFinanceProvider, getFinanceProviderKind } from '@/lib/data';
 import { currentMonthKey } from '@/lib/month';
 import { friendlyErrorMessage, logApiError } from '@/lib/friendly-error';
 import { timingHeaders, timingStart } from '@/lib/server-timing';
+import { requireSession } from '@/lib/auth/sessions';
 
 /**
  * GET /api/bootstrap?month=YYYY-MM — carregamento único do shell
@@ -16,12 +17,18 @@ import { timingHeaders, timingStart } from '@/lib/server-timing';
  * em memória, com a mesma definição de Total a pagar em tudo.
  *
  * As rotas individuais continuam existindo para as outras telas/refresh.
- * Protegida pelo middleware (exige sessão). Erro amigável pt-BR, detalhe
- * só no log; duração no Server-Timing (sem dado sensível).
+ * Protegida pelo middleware (assinatura) + requireSession (registro por
+ * aparelho, entrega 4): sessão revogada recebe 401 e o shell volta para
+ * o login. É aqui o upgrade transparente do token legado (sem sid ou
+ * sem registro): ganha registro em `sessions` e cookie rotacionado,
+ * sem precisar entrar de novo. Erro amigável pt-BR, detalhe só no log;
+ * duração no Server-Timing (sem dado sensível).
  */
 export const dynamic = 'force-dynamic';
 
 export async function GET(req: NextRequest) {
+  const auth = await requireSession(req, { upgrade: true });
+  if (!auth.ok) return auth.response;
   const start = timingStart();
   const month = req.nextUrl.searchParams.get('month') || currentMonthKey();
   if (!/^\d{4}-\d{2}$/.test(month)) {
@@ -31,15 +38,20 @@ export async function GET(req: NextRequest) {
     const data = await getFinanceProvider().getBootstrap(month);
     // Contas em USD nunca aparecem (decisão do usuário, item 4).
     const accounts = data.accounts.filter((a) => (a.currencyCode || 'BRL') === 'BRL');
-    return NextResponse.json(
+    const res = NextResponse.json(
       { ...data, accounts, provider: getFinanceProviderKind() },
       { headers: timingHeaders('GET /api/bootstrap', start) },
     );
+    if (auth.rotatedCookie) res.headers.set('Set-Cookie', auth.rotatedCookie);
+    return res;
   } catch (err) {
     logApiError('[api/bootstrap] GET falhou:', err);
-    return NextResponse.json(
+    const res = NextResponse.json(
       { error: friendlyErrorMessage(err, 'Não foi possível carregar seus dados.') },
       { status: 500, headers: timingHeaders('GET /api/bootstrap', start) },
     );
+    // Mesmo com erro de dados, o cookie rotacionado do upgrade vale.
+    if (auth.rotatedCookie) res.headers.set('Set-Cookie', auth.rotatedCookie);
+    return res;
   }
 }

@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { createSessionToken, sessionCookie } from '@/lib/auth/session';
+import { issueSession } from '@/lib/auth/sessions';
 import {
   checkLoginAllowed,
   clientIpFromRequest,
@@ -103,8 +103,8 @@ export async function POST(req: NextRequest) {
   }
 
   await resetLoginFailures(ip);
-  const token = await createSessionToken(DEFAULT_USER_ID);
+  const issued = await issueSession(DEFAULT_USER_ID, req);
   const res = NextResponse.json({ ok: true });
-  res.headers.set('Set-Cookie', sessionCookie(token));
+  res.headers.set('Set-Cookie', issued.cookie);
   return res;
 }

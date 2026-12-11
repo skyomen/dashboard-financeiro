@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getFinanceProvider } from '@/lib/data';
 import { friendlyErrorMessage, logApiError } from '@/lib/friendly-error';
 import type { PaymentMethod } from '@/lib/types';
+import { requireSession } from '@/lib/auth/sessions';
 
 /**
  * PATCH /api/transactions/[id] — edita um lançamento (descrição, valor,
@@ -18,6 +19,8 @@ type TxPatch = Parameters<
 >[1];
 
 export async function PATCH(req: NextRequest, { params }: { params: { id: string } }) {
+  const auth = await requireSession(req);
+  if (!auth.ok) return auth.response;
   const id = decodeURIComponent(params.id);
   if (!id) return NextResponse.json({ error: 'Movimentação não identificada.' }, { status: 400 });
   try {

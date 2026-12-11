@@ -45,6 +45,7 @@ model User {
   fixedBillPayments     FixedBillPayment[]
   deletedFixedBills     DeletedFixedBill[]
   suggestionResolutions SuggestionResolution[]
+  sessions              Session[]
 
   @@map("users")
 }
@@ -333,4 +334,25 @@ model SuggestionResolution {
 
   @@unique([userId, suggestionId])
   @@map("suggestion_resolutions")
+}
+
+// Sessão de login por aparelho (rodada 3, entrega 4): um registro por
+// login. O id é o hash SHA-256 do sid que vai no cookie assinado —
+// nunca o sid puro. Revogar (desconectar aparelho / trocar senha) =
+// marcar revokedAt; a API responde 401 para aquele aparelho.
+// Migração: supabase/migrations/20261211_sessions.sql (com GRANT para
+// o role dashboard_app). Antes dela, o app usa só o cookie assinado.
+model Session {
+  id          String    @id // hash SHA-256 (hex) do sid do cookie
+  userId      String
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  deviceLabel String // ex.: "iPhone · Safari" (do user-agent)
+  userAgent   String? // truncado em 300 caracteres
+  createdAt   DateTime  @default(now())
+  lastSeenAt  DateTime  @default(now()) // atualizado no máximo 1x/hora
+  expiresAt   DateTime
+  revokedAt   DateTime?
+
+  @@index([userId])
+  @@map("sessions")
 }

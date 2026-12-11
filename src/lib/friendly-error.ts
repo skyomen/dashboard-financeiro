@@ -60,6 +60,13 @@ const FRIENDLY_PATTERNS: RegExp[] = [
   /^O tipo da conta precisa/,
   /^O nome da conta é muito longo\./,
   /^Conta não encontrada\. Escolha/,
+  // Rodada 3 entrega 4: sessões por aparelho + troca de senha.
+  /^Sua sessão (expirou|foi encerrada)/,
+  /^Não foi possível confirmar sua sessão/,
+  /^A senha atual está incorreta\./,
+  /^A nova senha /,
+  /^Informe a senha (atual|nova)/,
+  /^Este é o aparelho atual/,
   /^O nome é muito longo/,
   /^O sobrenome é muito longo/,
   /^O e-mail é muito longo/,

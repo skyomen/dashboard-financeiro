@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { createSessionToken, sessionCookie } from '@/lib/auth/session';
+import { issueSession } from '@/lib/auth/sessions';
 import {
   checkLoginAllowed,
   clientIpFromRequest,
@@ -86,8 +86,11 @@ export async function POST(req: NextRequest) {
   // Login certo zera as falhas desse IP.
   await resetLoginFailures(ip);
 
-  const token = await createSessionToken(user.id);
+  // Sessão por aparelho (entrega 4): sid novo + registro em `sessions`
+  // quando a tabela existe; antes da migração, cookie stateless como
+  // antes e o registro nasce no primeiro bootstrap depois dela.
+  const issued = await issueSession(user.id, req);
   const res = NextResponse.json({ ok: true });
-  res.headers.set('Set-Cookie', sessionCookie(token));
+  res.headers.set('Set-Cookie', issued.cookie);
   return res;
 }

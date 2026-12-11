@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getFinanceProvider } from '@/lib/data';
 import { friendlyErrorMessage, logApiError } from '@/lib/friendly-error';
 import { timingHeaders, timingStart } from '@/lib/server-timing';
+import { requireSession } from '@/lib/auth/sessions';
 
 /**
  * GET /api/accounts — saldos persistidos das contas (banco), em BRL.
@@ -15,7 +16,9 @@ import { timingHeaders, timingStart } from '@/lib/server-timing';
  */
 export const dynamic = 'force-dynamic';
 
-export async function GET() {
+export async function GET(req: NextRequest) {
+  const auth = await requireSession(req);
+  if (!auth.ok) return auth.response;
   const start = timingStart();
   try {
     const accounts = await getFinanceProvider().getAccounts();
@@ -40,6 +43,8 @@ export async function GET() {
  * kind/dueDay vivem codificados no subtype (ver engine.ts).
  */
 export async function POST(req: NextRequest) {
+  const auth = await requireSession(req);
+  if (!auth.ok) return auth.response;
   const start = timingStart();
   try {
     const body = (await req.json()) as {

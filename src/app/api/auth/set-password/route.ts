@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { COOKIE_NAME, getSessionUserId } from '@/lib/auth/session';
+import { issueSession, requireSession } from '@/lib/auth/sessions';
 import { getRepository } from '@/lib/db/memory';
 import { hashPassword, validatePassword } from '@/lib/auth/password';
 import { friendlyErrorMessage, logApiError } from '@/lib/friendly-error';
@@ -12,16 +12,18 @@ import { friendlyErrorMessage, logApiError } from '@/lib/friendly-error';
  * sem `uid`, da época da passphrase) ou o usuário entrou sem senha, o
  * onboarding exige a etapa da senha antes de entrar — e é esta rota que
  * a grava. Só funciona para quem AINDA NÃO tem senha; quem já tem uma
- * recebe 409 (não há troca de senha dentro do app).
+ * recebe 409 (a troca de quem já tem uma é em Segurança:
+ * POST /api/account/change-password).
  *
  * A rota fica fora do matcher do middleware (tudo em /api/auth/* fica),
- * por isso verifica a sessão aqui mesmo, dentro da rota.
+ * por isso verifica a sessão aqui mesmo, dentro da rota — inclusive a
+ * revogação por aparelho (requireSession, entrega 4). Ao definir a
+ * senha, a sessão é rotacionada (sid novo + registro) como no login.
  */
 export async function POST(req: NextRequest) {
-  const userId = await getSessionUserId(req.cookies.get(COOKIE_NAME)?.value);
-  if (!userId) {
-    return NextResponse.json({ error: 'Não autenticado.' }, { status: 401 });
-  }
+  const auth = await requireSession(req);
+  if (!auth.ok) return auth.response;
+  const userId = auth.userId;
 
   const body = (await req.json().catch(() => null)) as {
     password?: string;
@@ -57,7 +59,10 @@ export async function POST(req: NextRequest) {
         { status: 409 },
       );
     }
-    return NextResponse.json({ ok: true });
+    const issued = await issueSession(userId, req);
+    const res = NextResponse.json({ ok: true });
+    res.headers.set('Set-Cookie', issued.cookie);
+    return res;
   } catch (err) {
     const message = friendlyErrorMessage(
       err,

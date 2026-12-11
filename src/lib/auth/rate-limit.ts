@@ -71,8 +71,8 @@ async function upstashCommand(
 
 // ── Backend Upstash Redis ──────────────────────────────────────────────
 
-async function upstashCheck(ip: string): Promise<RateLimitResult> {
-  const key = `login:fail:${ip}`;
+async function upstashCheck(ip: string, scope: string): Promise<RateLimitResult> {
+  const key = `${scope}:fail:${ip}`;
   const [countRaw, ttlRaw] = await Promise.all([
     upstashCommand(`get/${encodeURIComponent(key)}`, 'GET'),
     upstashCommand(`ttl/${encodeURIComponent(key)}`, 'GET'),
@@ -85,8 +85,8 @@ async function upstashCheck(ip: string): Promise<RateLimitResult> {
   return { allowed: true, retryAfterSeconds: 0 };
 }
 
-async function upstashRecordFailure(ip: string): Promise<void> {
-  const key = `login:fail:${ip}`;
+async function upstashRecordFailure(ip: string, scope: string): Promise<void> {
+  const key = `${scope}:fail:${ip}`;
   const count = await upstashCommand(`incr/${encodeURIComponent(key)}`);
   // Primeira falha da janela: define a expiração (janela fixa de 15 min).
   if (count === 1 || count === '1') {
@@ -94,24 +94,29 @@ async function upstashRecordFailure(ip: string): Promise<void> {
   }
 }
 
-async function upstashReset(ip: string): Promise<void> {
-  await upstashCommand(`del/${encodeURIComponent(`login:fail:${ip}`)}`);
+async function upstashReset(ip: string, scope: string): Promise<void> {
+  await upstashCommand(`del/${encodeURIComponent(`${scope}:fail:${ip}`)}`);
 }
 
 // ── Backend em memória (PALIATIVO — ver comentário no topo) ───────────
 
 const memoryFails = new Map<string, number[]>();
 
-function memoryPrune(ip: string, now: number): number[] {
+function memoryKey(ip: string, scope: string): string {
+  return `${scope}:${ip}`;
+}
+
+function memoryPrune(ip: string, scope: string, now: number): number[] {
+  const key = memoryKey(ip, scope);
   const cutoff = now - WINDOW_SECONDS * 1000;
-  const kept = (memoryFails.get(ip) ?? []).filter((t) => t > cutoff);
-  if (kept.length === 0) memoryFails.delete(ip);
-  else memoryFails.set(ip, kept);
+  const kept = (memoryFails.get(key) ?? []).filter((t) => t > cutoff);
+  if (kept.length === 0) memoryFails.delete(key);
+  else memoryFails.set(key, kept);
   return kept;
 }
 
-function memoryCheck(ip: string): RateLimitResult {
-  const fails = memoryPrune(ip, Date.now());
+function memoryCheck(ip: string, scope: string): RateLimitResult {
+  const fails = memoryPrune(ip, scope, Date.now());
   if (fails.length >= MAX_FAILS) {
     const retryAfter = Math.ceil(
       (fails[0] + WINDOW_SECONDS * 1000 - Date.now()) / 1000,
@@ -121,35 +126,50 @@ function memoryCheck(ip: string): RateLimitResult {
   return { allowed: true, retryAfterSeconds: 0 };
 }
 
-function memoryRecordFailure(ip: string): void {
-  const fails = memoryPrune(ip, Date.now());
+function memoryRecordFailure(ip: string, scope: string): void {
+  const fails = memoryPrune(ip, scope, Date.now());
   fails.push(Date.now());
-  memoryFails.set(ip, fails);
+  memoryFails.set(memoryKey(ip, scope), fails);
 }
 
-function memoryReset(ip: string): void {
-  memoryFails.delete(ip);
+function memoryReset(ip: string, scope: string): void {
+  memoryFails.delete(memoryKey(ip, scope));
 }
 
 // ── API pública ───────────────────────────────────────────────────────
 
-export async function checkLoginAllowed(ip: string): Promise<RateLimitResult> {
-  if (upstashConfigured()) return upstashCheck(ip);
-  return memoryCheck(ip);
+/**
+ * `scope` separa os contadores: 'login' (padrão, comportamento de
+ * sempre) e 'change-password' (troca de senha na tela Segurança,
+ * rodada 3 entrega 4 — mesmo padrão: 5 falhas/IP/15min). Errar a
+ * senha atual na troca não bloqueia o login, e vice-versa.
+ */
+export async function checkLoginAllowed(
+  ip: string,
+  scope: string = 'login',
+): Promise<RateLimitResult> {
+  if (upstashConfigured()) return upstashCheck(ip, scope);
+  return memoryCheck(ip, scope);
 }
 
-export async function recordLoginFailure(ip: string): Promise<void> {
+export async function recordLoginFailure(
+  ip: string,
+  scope: string = 'login',
+): Promise<void> {
   if (upstashConfigured()) {
-    await upstashRecordFailure(ip);
+    await upstashRecordFailure(ip, scope);
     return;
   }
-  memoryRecordFailure(ip);
+  memoryRecordFailure(ip, scope);
 }
 
-export async function resetLoginFailures(ip: string): Promise<void> {
+export async function resetLoginFailures(
+  ip: string,
+  scope: string = 'login',
+): Promise<void> {
   if (upstashConfigured()) {
-    await upstashReset(ip);
+    await upstashReset(ip, scope);
     return;
   }
-  memoryReset(ip);
+  memoryReset(ip, scope);
 }

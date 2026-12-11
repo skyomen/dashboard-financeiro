@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getFinanceProvider } from '@/lib/data';
 import { currentMonthKey } from '@/lib/month';
 import { friendlyErrorMessage, logApiError } from '@/lib/friendly-error';
+import { requireSession } from '@/lib/auth/sessions';
 
 /**
  * GET /api/fixed-bills?month=YYYY-MM — contas fixas + recorrentes sem valor
@@ -11,6 +12,8 @@ import { friendlyErrorMessage, logApiError } from '@/lib/friendly-error';
 export const dynamic = 'force-dynamic';
 
 export async function GET(req: NextRequest) {
+  const auth = await requireSession(req);
+  if (!auth.ok) return auth.response;
   const month = req.nextUrl.searchParams.get('month') || currentMonthKey();
   if (!/^\d{4}-\d{2}$/.test(month)) {
     return NextResponse.json({ error: 'Mês inválido.' }, { status: 400 });
@@ -28,6 +31,8 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
+  const auth = await requireSession(req);
+  if (!auth.ok) return auth.response;
   try {
     const body = (await req.json()) as {
       name?: string;

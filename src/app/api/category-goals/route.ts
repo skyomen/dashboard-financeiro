@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getFinanceProvider } from '@/lib/data';
 import { friendlyErrorMessage, logApiError } from '@/lib/friendly-error';
+import { requireSession } from '@/lib/auth/sessions';
 
 /**
  * GET /api/category-goals — metas de gasto por categoria.
@@ -10,7 +11,9 @@ import { friendlyErrorMessage, logApiError } from '@/lib/friendly-error';
  */
 export const dynamic = 'force-dynamic';
 
-export async function GET() {
+export async function GET(req: NextRequest) {
+  const auth = await requireSession(req);
+  if (!auth.ok) return auth.response;
   try {
     const goals = await getFinanceProvider().getCategoryGoals();
     return NextResponse.json({ goals });
@@ -24,6 +27,8 @@ export async function GET() {
 }
 
 export async function POST(req: NextRequest) {
+  const auth = await requireSession(req);
+  if (!auth.ok) return auth.response;
   try {
     const body = (await req.json()) as { category?: string; targetAmount?: number };
     const goal = await getFinanceProvider().setCategoryGoal(
@@ -41,6 +46,8 @@ export async function POST(req: NextRequest) {
 }
 
 export async function PUT(req: NextRequest) {
+  const auth = await requireSession(req);
+  if (!auth.ok) return auth.response;
   try {
     const body = (await req.json()) as { id?: string; targetAmount?: number };
     if (typeof body.id !== 'string' || !body.id) {

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { syncAllItems, syncItem } from '@/lib/pluggy/sync';
 import { friendlyErrorMessage, logApiError } from '@/lib/friendly-error';
+import { requireSession } from '@/lib/auth/sessions';
 
 /**
  * POST /api/pluggy/sync { itemId? }
@@ -15,6 +16,8 @@ export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
 
 export async function POST(req: NextRequest) {
+  const auth = await requireSession(req);
+  if (!auth.ok) return auth.response;
   const body = (await req.json().catch(() => null)) as { itemId?: string } | null;
   const itemId = typeof body?.itemId === 'string' ? body.itemId.trim() : '';
   try {
