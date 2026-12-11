@@ -62,6 +62,18 @@
  * lançar do ciclo), bases rotuladas como compromisso — nunca no
  * hero, nas categorias nem no Saldo previsto.
  *
+ * §8.14 (dados reais dez/2026): (1) a fatura de um lançamento de
+ * cartão conectado é o mês que o BANCO informou (billForecast) —
+ * parcela datada 03/dez já era da fatura de janeiro (R$ 4.745,10) e
+ * a janela por data errava na borda do fechamento; sem forecast
+ * (manual) vale a janela por closeDay (invoiceMonthForTransaction).
+ * (2) Não-despesa de conta (transferência para si mesmo, aplicação,
+ * transferência interna; resgate no crédito) sai de total/
+ * categorias/timeline/receita e fica listada como "não soma"
+ * (critério conservador em categories.ts). (3) Fixa 'cartao' sem
+ * cartão não conta em hero nem compromisso. Todas as páginas leem
+ * estes totais do summary — nenhuma recalcula da lista crua.
+ *
  * A timeline "Próximos vencimentos" mantém, por desenho, a base de
  * CAIXA (o que vence em M: fatura vencida em M = despesas de M−1 no
  * cartão) e é rotulada assim na Home/Análise para não parecer
@@ -112,6 +124,7 @@ import {
   dueMonthForInvoice,
   invoiceMonthDueIn,
   invoiceMonthForDate,
+  invoiceMonthForTransaction,
   isoDate,
 } from '@/lib/billing';
 import { installmentInMonth } from '@/lib/db/repository';
@@ -122,6 +135,8 @@ import {
   canonicalCategory,
   isCardPaymentCredit,
   isInvoicePaymentDebit,
+  isNonExpenseAccountDebit,
+  isNonRevenueAccountCredit,
   isLearnableDescriptionKey,
   PENDING_CATEGORY,
   resolveCategory,
@@ -375,6 +390,8 @@ export function accountDebitsDueIn(
   const out: { tx: Transaction; dueDate: string }[] = [];
   for (const tx of ds.transactions) {
     if (isCountedInvoicePayment(ds, tx)) continue;
+    // Não-despesa (§8.14) não é vencimento: dinheiro que mudou de lugar.
+    if (isNonExpenseAccountDebit(tx)) continue;
     const dueDate = accountDebitDueDate(tx, byName);
     if (dueDate && dueDate.startsWith(month)) out.push({ tx, dueDate });
   }
@@ -390,7 +407,12 @@ export function accountDebitsDueIn(
 export function accountDebitsLaunchedIn(ds: FinanceDataset, month: MonthKey): Transaction[] {
   return ds.transactions.filter(
     (tx) =>
-      isAccountDebit(tx) && tx.date.startsWith(month) && !isCountedInvoicePayment(ds, tx),
+      isAccountDebit(tx) &&
+      tx.date.startsWith(month) &&
+      !isCountedInvoicePayment(ds, tx) &&
+      // Não-despesa (§8.14): transferência p/ si mesmo/aplicação fora
+      // do total — continua listada em Movimentações como "não soma".
+      !isNonExpenseAccountDebit(tx),
   );
 }
 
@@ -542,12 +564,11 @@ export function fixedOccurrencesForMonth(
     let posted: Transaction | undefined;
     if (bill.paymentMethod === 'cartao' && card) {
       const invoiceMonth = invoiceMonthDueIn(card, addMonths(month, 1));
-      const { start, end } = cycleRange(card, invoiceMonth);
       posted = ds.transactions.find(
         (tx) =>
           tx.cardId === card.id &&
-          tx.date >= start &&
-          tx.date <= end &&
+          // Cobrança lançada pertence à fatura do forecast (§8.14).
+          invoiceMonthForTransaction(card, tx) === invoiceMonth &&
           !usedTxIds.has(tx.id) &&
           isFixedBillTx(bill, tx),
       );
@@ -559,11 +580,17 @@ export function fixedOccurrencesForMonth(
     if (posted) usedTxIds.add(posted.id);
     const heroAmount =
       bill.paymentMethod !== 'cartao' && bill.isFixed && !posted ? bill.amount : 0;
-    const toPostAmount = posted
-      ? 0
-      : bill.paymentMethod === 'cartao' || !bill.isFixed
-        ? bill.amount
-        : 0;
+    // Fixa 'cartao' SEM cartão (§8.14): registro inválido (ex.:
+    // sugestão aceita sem cardId) não infla hero nem compromisso —
+    // sem fatura onde cair, não há compromisso provado. Ele confere/
+    // corrige o cadastro; o motor só não conta.
+    const cardlessCardBill = bill.paymentMethod === 'cartao' && !card;
+    const toPostAmount =
+      posted || cardlessCardBill
+        ? 0
+        : bill.paymentMethod === 'cartao' || !bill.isFixed
+          ? bill.amount
+          : 0;
     out.push({
       bill,
       chargeDate: fixedChargeDate(bill, card, month),
@@ -661,15 +688,13 @@ function isInstallmentTxOf(tx: Transaction, def: InstallmentDef): boolean {
 export function cardCreditsInCycle(
   ds: FinanceDataset,
   card: Card,
-  start: string,
-  end: string,
+  invoiceMonth: MonthKey,
 ): Transaction[] {
   return ds.transactions.filter(
     (tx) =>
       tx.cardId === card.id &&
       tx.type === 'CREDIT' &&
-      tx.date >= start &&
-      tx.date <= end &&
+      invoiceMonthForTransaction(card, tx) === invoiceMonth &&
       !isCardPaymentCredit(tx),
   );
 }
@@ -683,12 +708,18 @@ export function invoiceDetail(
   invoiceMonth: MonthKey,
 ): InvoiceDetail {
   const { start, end } = cycleRange(card, invoiceMonth);
+  // Seleção pela fatura do lançamento (§8.14): forecast do banco
+  // quando presente, janela por closeDay sem ele. cycleStart/End
+  // exibidos seguem a janela teórica do ciclo.
   const cycleTxs = ds.transactions.filter(
-    (tx) => tx.cardId === card.id && tx.type === 'DEBIT' && tx.date >= start && tx.date <= end,
+    (tx) =>
+      tx.cardId === card.id &&
+      tx.type === 'DEBIT' &&
+      invoiceMonthForTransaction(card, tx) === invoiceMonth,
   );
   const txTotal = round2(cycleTxs.reduce((a, tx) => a + tx.amount, 0));
   const creditsTotal = round2(
-    cardCreditsInCycle(ds, card, start, end).reduce((a, tx) => a + tx.amount, 0),
+    cardCreditsInCycle(ds, card, invoiceMonth).reduce((a, tx) => a + tx.amount, 0),
   );
   let instTotal = 0;
   const countedDefs: InstallmentDef[] = [];
@@ -698,6 +729,19 @@ export function invoiceDetail(
     if (amount <= 0) continue;
     // Parcela já lançada como transação neste ciclo: já está no txTotal.
     if (cycleTxs.some((tx) => isInstallmentTxOf(tx, def))) continue;
+    // Parcela datada neste ciclo teórico mas já lançada na fatura do
+    // forecast (§8.14, ex.: 03/dez na fatura de janeiro): já conta lá
+    // como posted — projetar aqui também dobraria o compromisso.
+    if (
+      ds.transactions.some(
+        (tx) =>
+          isInstallmentTxOf(tx, def) &&
+          invoiceMonthForDate(card, tx.date) === invoiceMonth &&
+          invoiceMonthForTransaction(card, tx) !== invoiceMonth,
+      )
+    ) {
+      continue;
+    }
     // Definição duplicada do mesmo parcelamento (a descrição mudou
     // entre syncs e nasceu uma segunda definição; a antiga nunca é
     // apagada): mesmo total/valor/início/dia e nome equivalente —
@@ -896,15 +940,16 @@ export function expenseCycleWindows(ds: FinanceDataset, month: MonthKey): Expens
  * centavo a centavo (parcelas a lançar fora, §8.11).
  */
 export function transactionsForExpenseMonth(ds: FinanceDataset, month: MonthKey): Transaction[] {
-  const windows = new Map(
-    expenseCycleWindows(ds, month).map((w) => [w.cardId, w]),
-  );
+  const cardsById = new Map(ds.cards.map((c) => [c.id, c]));
   return ds.transactions.filter((tx) => {
     if (tx.cardId) {
-      const w = windows.get(tx.cardId);
-      if (!w) return tx.date.startsWith(month);
-      const day = tx.date.slice(0, 10);
-      return day >= w.cycleStart && day <= w.cycleEnd;
+      const card = cardsById.get(tx.cardId);
+      if (!card) return tx.date.startsWith(month);
+      // Mesma seleção da fatura (§8.14): forecast do banco ou janela.
+      return (
+        invoiceMonthForTransaction(card, tx) ===
+        invoiceMonthDueIn(card, addMonths(month, 1))
+      );
     }
     return tx.date.startsWith(month);
   });
@@ -919,12 +964,23 @@ export function transactionsForExpenseMonth(ds: FinanceDataset, month: MonthKey)
 export function revenueForMonth(ds: FinanceDataset, month: MonthKey): number {
   const byName = accountsByName(ds);
   let extra = 0;
+  let nonRevenueConnected = 0;
   for (const tx of ds.transactions) {
     if (tx.type !== 'CREDIT' || tx.cardId || !tx.date.startsWith(month)) continue;
     const account = tx.accountLabel ? byName.get(tx.accountLabel) : undefined;
-    if (!tx.accountLabel || account?.manual) extra += tx.amount;
+    const manualOrOrphan = !tx.accountLabel || account?.manual;
+    if (isNonRevenueAccountCredit(tx)) {
+      // Resgate/transferência dele mesmo (§8.14) não é receita. Na
+      // conta conectada ele já entrou no agregado bruto do sync
+      // (revenues soma todo crédito de conta) — abate aqui, na fonte
+      // única, sem depender de re-sync. Manual/órfão simplesmente
+      // não entra no extra.
+      if (!manualOrOrphan) nonRevenueConnected += tx.amount;
+      continue;
+    }
+    if (manualOrOrphan) extra += tx.amount;
   }
-  return round2((ds.revenues.get(month) ?? 0) + extra);
+  return round2(Math.max(0, (ds.revenues.get(month) ?? 0) - nonRevenueConnected) + extra);
 }
 
 /**
@@ -951,6 +1007,7 @@ export function expectedRevenueForMonth(
   const patterns = new Map<string, Transaction[]>();
   for (const tx of ds.transactions) {
     if (tx.type !== 'CREDIT' || tx.cardId || !(tx.isFixed || tx.isRecurring)) continue;
+    if (isNonRevenueAccountCredit(tx)) continue;
     const key = normalizeDescription(tx.description);
     if (!key) continue;
     const list = patterns.get(key) ?? [];
@@ -996,6 +1053,7 @@ export function projectedRevenueForMonth(
           tx.type === 'CREDIT' &&
           !tx.cardId &&
           (tx.isFixed || tx.isRecurring) &&
+          !isNonRevenueAccountCredit(tx) &&
           tx.date.startsWith(month) &&
           tx.date.slice(0, 10) <= todayISO,
       )
@@ -1039,14 +1097,16 @@ export function categoriesFor(ds: FinanceDataset, month: MonthKey): CategoryResu
   for (const card of ds.cards) {
     // Mesmo ciclo do Total despesas: a fatura que vence em M+1.
     const invoiceMonth = invoiceMonthDueIn(card, addMonths(month, 1));
-    const { start, end } = cycleRange(card, invoiceMonth);
     const cycleTxs = ds.transactions.filter(
-      (tx) => tx.cardId === card.id && tx.type === 'DEBIT' && tx.date >= start && tx.date <= end,
+      (tx) =>
+        tx.cardId === card.id &&
+        tx.type === 'DEBIT' &&
+        invoiceMonthForTransaction(card, tx) === invoiceMonth,
     );
     for (const tx of cycleTxs) add(tx.category, tx.amount, isOneOff(tx));
     // Estornos do ciclo abatendo, como na fatura até o momento
     // (§8.11). Parcelas a lançar fora desta base.
-    for (const credit of cardCreditsInCycle(ds, card, start, end)) {
+    for (const credit of cardCreditsInCycle(ds, card, invoiceMonth)) {
       const canon = canonicalCategory(credit.category);
       const bucket = canon && canon !== 'Receita' ? canon : 'Estornos';
       add(bucket, -credit.amount, isOneOff(credit));
@@ -1473,14 +1533,18 @@ export function cardsWithRecurringCost(
   currentMonth: MonthKey,
 ): Card[] {
   const recByCard = new Map<string, number>();
+  const cardsById = new Map(ds.cards.map((c) => [c.id, c]));
   for (const tx of ds.transactions) {
+    const card = tx.cardId ? cardsById.get(tx.cardId) : undefined;
     if (
       tx.type === 'DEBIT' &&
       tx.isRecurring &&
-      tx.cardId &&
-      tx.date.startsWith(currentMonth)
+      card &&
+      // Mesmo ciclo do mês corrente (§8.14), não o mês-calendário.
+      invoiceMonthForTransaction(card, tx) ===
+        invoiceMonthDueIn(card, addMonths(currentMonth, 1))
     ) {
-      recByCard.set(tx.cardId, round2((recByCard.get(tx.cardId) ?? 0) + tx.amount));
+      recByCard.set(card.id, round2((recByCard.get(card.id) ?? 0) + tx.amount));
     }
   }
   const connectedIds = new Set(

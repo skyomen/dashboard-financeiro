@@ -141,7 +141,9 @@ export default function CategoriesV2(props: CategoriesV2Props) {
     return [...byName.values()].sort((a, b) => b.spent - a.spent);
   }, [data, goals]);
 
-  const totalSpent = rows.reduce((s, r) => s + r.spent, 0);
+  // Fonte única (§8.14): o total é o spendTotal do motor (= Total
+  // despesas), não uma soma recalculada das linhas da tela.
+  const totalSpent = data?.summary.spendTotal ?? rows.reduce((s, r) => s + r.spent, 0);
   const maxSpent = rows.reduce((m, r) => Math.max(m, r.spent), 0);
   const withGoal = rows.filter((r) => goalForCategory(goals, r.name) !== null);
   const insideGoal = withGoal.filter((r) => r.spent <= (goalForCategory(goals, r.name) ?? 0)).length;

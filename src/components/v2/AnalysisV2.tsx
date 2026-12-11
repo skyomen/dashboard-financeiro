@@ -30,7 +30,6 @@ import type {
 import type { DashboardResponse } from '@/lib/v2/api';
 import {
   computeRitmo,
-  isCountedDebit,
   computeWealth,
   firstNegativeMonth,
   futureProjection,
@@ -98,12 +97,28 @@ export default function AnalysisV2(props: AnalysisV2Props) {
   const relation = monthRelation(month);
   const monthName = monthLabel(month).toLowerCase();
 
-  const ritmo = useMemo(() => computeRitmo(transactions, month, goals), [transactions, month, goals]);
+  // Fonte única (§8.14): gasto do mês = Total despesas do motor.
+  const cardNames = useMemo(
+    () => (data?.cards ?? []).flatMap((c) => [c.name, c.bankName ?? '']),
+    [data],
+  );
+  const ritmo = useMemo(
+    () =>
+      computeRitmo(
+        transactions,
+        month,
+        goals,
+        (data?.cards.length ?? 0) > 0,
+        summary?.totalExpenses,
+        cardNames,
+      ),
+    [transactions, month, goals, data, summary, cardNames],
+  );
   const categories = useMemo(
     () => [...(summary?.categories ?? [])].sort((a, b) => b.amount - a.amount),
     [summary],
   );
-  const totalCategories = categories.reduce((s, c) => s + c.amount, 0);
+  const totalCategories = summary?.spendTotal ?? categories.reduce((s, c) => s + c.amount, 0);
   const biggest = categories[0];
 
   const cardNameById = useMemo(() => {
@@ -111,14 +126,12 @@ export default function AnalysisV2(props: AnalysisV2Props) {
     for (const c of data?.cards ?? []) map.set(c.id, c.name);
     return map;
   }, [data]);
-  const top = useMemo(() => topSpending(transactions, 5), [transactions]);
-  const totalDebit = useMemo(
-    () =>
-      transactions
-        .filter((t) => isCountedDebit(t, (data?.cards.length ?? 0) > 0))
-        .reduce((s, t) => s + t.amount, 0),
-    [transactions, data],
+  const top = useMemo(
+    () => topSpending(transactions, 5, (data?.cards.length ?? 0) > 0, cardNames),
+    [transactions, data, cardNames],
   );
+  // Denominador dos maiores gastos: o Total despesas do motor (§8.14).
+  const totalDebit = summary?.totalExpenses ?? ritmo.spentSoFar;
   const topSum = top.reduce((s, t) => s + t.amount, 0);
 
   const upcoming = useMemo(() => upcomingFromTimeline(summary, month), [summary, month]);
@@ -145,14 +158,14 @@ export default function AnalysisV2(props: AnalysisV2Props) {
   const barsFlow = barsFor((h) => Math.max(0, h.revenue - h.expense));
 
   const revenue = summary?.revenue ?? 0;
-  const kept = revenue - ritmo.projectedEnd;
+  const kept = revenue - ritmo.spentSoFar;
   const keptPct = revenue > 0 ? Math.round((kept / revenue) * 100) : 0;
-  const spentPctOfRevenue = revenue > 0 ? Math.min(100, Math.round((ritmo.projectedEnd / revenue) * 100)) : 0;
+  const spentPctOfRevenue = revenue > 0 ? Math.min(100, Math.round((ritmo.spentSoFar / revenue) * 100)) : 0;
 
   const introVerb = relation === 'current' ? 'até aqui' : relation === 'past' ? '— o mês, fechado' : '— o mês, projetado';
   const flowNote =
     relation === 'current'
-      ? `Mantendo o ritmo atual, o mês fecha com ${spentPctOfRevenue}% da receita gasta.`
+      ? `Até aqui, ${spentPctOfRevenue}% da receita já saiu nas despesas do mês (mesmo total da Home).`
       : relation === 'past'
         ? 'Foi essa a divisão final do mês: o que saiu de um lado, o que ficou do outro.'
         : 'Projeção com os valores previstos para o mês: o que deve sair e o que deve ficar.';
@@ -185,7 +198,7 @@ export default function AnalysisV2(props: AnalysisV2Props) {
       <div className="metric-rail" style={{ marginTop: 16 }} aria-label="Cartões de gastos, renda e fluxo do mês">
         <div className="metric">
           <p className="lbl">Gastos do mês</p>
-          <p className="val">{formatBRL(ritmo.projectedEnd)}</p>
+          <p className="val">{formatBRL(ritmo.spentSoFar)}</p>
           <div className="barsbg" aria-hidden="true">
             {barsExpense.map((h, i) => (
               <i key={i} style={{ height: h }} />
@@ -193,10 +206,10 @@ export default function AnalysisV2(props: AnalysisV2Props) {
           </div>
           <p className="foot">
             {relation === 'current'
-              ? 'Projeção no ritmo de hoje'
+              ? 'Total despesas até o momento · igual à Home'
               : relation === 'past'
-                ? 'Total do mês fechado'
-                : 'Mês futuro — ainda sem gastos'}
+                ? 'Total do mês fechado · igual à Home'
+                : 'Lançado até o momento · igual à Home'}
           </p>
         </div>
         <div className="metric">
@@ -232,7 +245,7 @@ export default function AnalysisV2(props: AnalysisV2Props) {
         </div>
         <div className="story-flow-lbls">
           <span>
-            Saiu · <span>{formatBRL(ritmo.projectedEnd)}</span>
+            Saiu · <span>{formatBRL(ritmo.spentSoFar)}</span>
           </span>
           <span>
             Ficou · <span>{formatBRL(kept)}</span>
@@ -318,9 +331,10 @@ export default function AnalysisV2(props: AnalysisV2Props) {
               : `${monthName} · mês futuro`}
         </p>
         <p className="story-txt">
-          Até aqui foram <strong>{formatBRL(ritmo.spentSoFar)}</strong> gastos, uma média de{' '}
-          <strong>{formatBRL(Math.round(ritmo.dailyAvg * 100) / 100)}</strong> por dia. Se esse ritmo continuar
-          igual até o fim, o mês fecha em <strong>{formatBRL(ritmo.projectedEnd)}</strong>.
+          Até aqui foram <strong>{formatBRL(ritmo.spentSoFar)}</strong> gastos (o Total despesas da
+          Home), uma média de <strong>{formatBRL(Math.round(ritmo.dailyAvg * 100) / 100)}</strong> por
+          dia. Projeção por ritmo, separada do total: mantendo esse ritmo até o fim, o mês fecharia
+          em <strong>{formatBRL(ritmo.projectedEnd)}</strong>.
         </p>
         <div style={{ marginTop: 16 }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', gap: 10, fontSize: '12.5px', color: 'var(--ink-55)' }}>

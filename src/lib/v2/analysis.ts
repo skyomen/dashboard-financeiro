@@ -20,7 +20,9 @@
  * no mês; categorias e histórico nessa base. A projeção
  * (`committed`) é a base de compromisso (+ parcelas a lançar).
  * `transactions` já vem nesse conjunto (cartão pelo ciclo, resto
- * pelo lançamento). Aqui só se lê o que a API já calculou.
+ * pelo lançamento). Aqui só se lê o que a API já calculou. §8.14:
+ * gasto do mês = summary.totalExpenses (fonte única do motor);
+ * ritmo/projeção derivam dele e são rotulados como projeção.
  */
 import { addMonths, currentMonthKey, monthShort, parseMonthKey } from '@/lib/month';
 import type {
@@ -37,12 +39,25 @@ import {
   countablePositions,
   itemsWithCountablePositions,
 } from '@/lib/investments';
-import { isCardPaymentCredit, isInvoicePaymentDebit } from '@/lib/categories';
+import {
+  isCardPaymentCredit,
+  isInvoicePaymentDebit,
+  isNonExpenseAccountDebit,
+} from '@/lib/categories';
 
 /** Despesa que conta nos totais: pagamento de fatura na conta fica
  * fora (a fatura já conta pelo ciclo do cartão). */
-export function isCountedDebit(t: Transaction, hasCards: boolean): boolean {
-  return t.type === 'DEBIT' && !(hasCards && isInvoicePaymentDebit(t));
+export function isCountedDebit(
+  t: Transaction,
+  hasCards: boolean,
+  cardNames: string[] = [],
+): boolean {
+  return (
+    t.type === 'DEBIT' &&
+    !(hasCards && isInvoicePaymentDebit(t, cardNames)) &&
+    // Não-despesa (§8.14) fora de qualquer total de gastos da Análise.
+    !isNonExpenseAccountDebit(t)
+  );
 }
 
 /** Hoje, em ISO local ('YYYY-MM-DD') — sem depender de fuso do servidor. */
@@ -108,6 +123,11 @@ export function computeRitmo(
   month: string,
   goals: CategoryGoal[],
   hasCards = true,
+  /** Total despesas do motor (summary.totalExpenses) — fonte única
+   * (§8.14). Com ele, spentSoFar É esse total (igual Home/
+   * Movimentações); a lista só entra no fallback sem summary. */
+  totalExpenses?: number,
+  cardNames: string[] = [],
 ): Ritmo {
   const relation = monthRelation(month);
   const daysInMonth = daysInMonthOf(month);
@@ -115,7 +135,7 @@ export function computeRitmo(
   const elapsed =
     relation === 'current' ? Number(today.slice(8, 10)) : relation === 'past' ? daysInMonth : 0;
 
-  const debits = transactions.filter((t) => isCountedDebit(t, hasCards));
+  const debits = transactions.filter((t) => isCountedDebit(t, hasCards, cardNames));
   // Estorno de cartão abate o gasto, como na fatura até o momento
   // (§8.11); "pagamento recebido" não (quita o ciclo anterior).
   const credits = transactions.filter(
@@ -123,16 +143,24 @@ export function computeRitmo(
   );
   const net = (list: Transaction[], sign: number) =>
     list.reduce((s, t) => s + sign * t.amount, 0);
-  const spentSoFar =
+  const listedSpent =
     relation === 'future'
       ? 0
       : relation === 'current'
         ? net(debits.filter((t) => t.date.slice(0, 10) <= today), 1) +
           net(credits.filter((t) => t.date.slice(0, 10) <= today), -1)
         : net(debits, 1) + net(credits, -1);
+  // Fonte única (§8.14): gasto do mês até o momento = Total despesas
+  // do motor. A projeção por ritmo é derivada DELE e rotulada como
+  // projeção — nunca apresentada como "Gastos do mês".
+  const spentSoFar =
+    totalExpenses !== undefined ? Math.round(totalExpenses * 100) / 100 : listedSpent;
 
   const dailyAvg = elapsed > 0 ? spentSoFar / elapsed : 0;
-  const projectedEnd = Math.round(dailyAvg * daysInMonth * 100) / 100;
+  const projectedEnd =
+    relation === 'current'
+      ? Math.round(dailyAvg * daysInMonth * 100) / 100
+      : spentSoFar;
   const previstoTotal = goals.reduce((s, g) => s + g.targetAmount, 0);
   const hasGoals = previstoTotal > 0;
   const over = hasGoals && projectedEnd > previstoTotal;
@@ -155,9 +183,10 @@ export function topSpending(
   transactions: Transaction[],
   n: number,
   hasCards = true,
+  cardNames: string[] = [],
 ): Transaction[] {
   return transactions
-    .filter((t) => isCountedDebit(t, hasCards))
+    .filter((t) => isCountedDebit(t, hasCards, cardNames))
     .sort((a, b) => b.amount - a.amount)
     .slice(0, n);
 }

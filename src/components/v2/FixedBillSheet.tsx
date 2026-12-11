@@ -99,6 +99,10 @@ export default function FixedBillSheet({ state, cards, month, onClose, onSaved, 
       setError('O dia do vencimento precisa ser de 1 a 31.');
       return;
     }
+    if (paymentMethod === 'cartao' && !cardId) {
+      setError('Escolha o cartão dessa conta.');
+      return;
+    }
     if (endMonth && endMonth < startMonth) {
       setError('O último mês não pode ser antes do mês de início.');
       return;

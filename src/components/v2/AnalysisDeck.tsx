@@ -89,14 +89,29 @@ export default function AnalysisDeck(props: AnalysisDeckProps) {
   const relation = monthRelation(month);
   const monthName = monthLabel(month).toLowerCase();
 
-  const ritmo = useMemo(() => computeRitmo(transactions, month, goals), [transactions, month, goals]);
+  const cardNames = useMemo(
+    () => (data?.cards ?? []).flatMap((c) => [c.name, c.bankName ?? '']),
+    [data],
+  );
+  const ritmo = useMemo(
+    () =>
+      computeRitmo(
+        transactions,
+        month,
+        goals,
+        (data?.cards.length ?? 0) > 0,
+        summary?.totalExpenses,
+        cardNames,
+      ),
+    [transactions, month, goals, data, summary, cardNames],
+  );
   const categories = useMemo(
     () => [...(summary?.categories ?? [])].sort((a, b) => b.amount - a.amount),
     [summary],
   );
-  const totalCategories = categories.reduce((s, c) => s + c.amount, 0);
+  const totalCategories = summary?.spendTotal ?? categories.reduce((s, c) => s + c.amount, 0);
   const revenue = summary?.revenue ?? 0;
-  const kept = revenue - ritmo.projectedEnd;
+  const kept = revenue - ritmo.spentSoFar;
   const keptPct = revenue > 0 ? Math.round((kept / revenue) * 100) : 0;
 
   const cardNameById = useMemo(() => {
@@ -104,7 +119,10 @@ export default function AnalysisDeck(props: AnalysisDeckProps) {
     for (const c of data?.cards ?? []) map.set(c.id, c.name);
     return map;
   }, [data]);
-  const top = useMemo(() => topSpending(transactions, 5), [transactions]);
+  const top = useMemo(
+    () => topSpending(transactions, 5, (data?.cards.length ?? 0) > 0, cardNames),
+    [transactions, data, cardNames],
+  );
 
   const upcoming = useMemo(() => upcomingFromTimeline(summary, month), [summary, month]);
   const wealth = useMemo(() => computeWealth(accounts, physicalAssets, investmentPositions), [accounts, physicalAssets, investmentPositions]);
@@ -205,30 +223,24 @@ export default function AnalysisDeck(props: AnalysisDeckProps) {
               <div className="sl-flow" aria-hidden="true">
                 <i
                   style={{
-                    width: `${revenue > 0 ? Math.min(100, Math.round((ritmo.projectedEnd / revenue) * 100)) : 0}%`,
+                    width: `${revenue > 0 ? Math.min(100, Math.round((ritmo.spentSoFar / revenue) * 100)) : 0}%`,
                   }}
                 />
               </div>
               <div className="sl-flow-lbls">
                 <span>
-                  Saiu · <b>{formatBRL(ritmo.projectedEnd)}</b>
+                  Saiu · <b>{formatBRL(ritmo.spentSoFar)}</b>
                 </span>
                 <span>
                   Entrou · <b>{formatBRL(revenue)}</b>
                 </span>
               </div>
-              {/* TAREFA 6 · F11: no mês vigente o "Saiu" é a projeção no
-                  ritmo de hoje (ritmo.projectedEnd), não o gasto já
-                  lançado — a aba Análise já rotula assim ("Projeção no
-                  ritmo de hoje"), o deck não rotulava e o valor
-                  contradizia a Home ("Despesas do mês", só lançados).
-                  Sem o rótulo, o slide afirmava como fato algo que
-                  ainda não aconteceu. */}
+              {/* §8.14: "Saiu" é o Total despesas até o momento (o
+                  mesmo da Home/Movimentações). A projeção por ritmo
+                  vive só no slide Ritmo, rotulada como projeção. */}
               {relation === 'current' && (
                 <p style={{ fontSize: '13px', color: 'var(--ink-55)', textAlign: 'center', marginTop: 12 }}>
-                  Projeção no ritmo de hoje — mantendo o ritmo, o mês fecha com{' '}
-                  {revenue > 0 ? Math.min(100, Math.round((ritmo.projectedEnd / revenue) * 100)) : 0}% da receita
-                  gasta.
+                  Total despesas até o momento — o mesmo número da Home e de Movimentações.
                 </p>
               )}
             </div>
@@ -276,8 +288,8 @@ export default function AnalysisDeck(props: AnalysisDeckProps) {
               <p className="deck-big">{formatBRL(ritmo.projectedEnd)}</p>
               <p className="deck-cap">
                 {relation === 'past'
-                  ? 'foi onde o mês fechou, no ritmo médio dele'
-                  : 'é onde o mês fecha, mantendo o ritmo de hoje'}
+                  ? 'foi o total do mês fechado'
+                  : `projeção por ritmo — até aqui foram ${formatBRL(ritmo.spentSoFar)} (Total despesas da Home)`}
               </p>
               <div className="sl-gauge">
                 <div className="sl-gauge-head">

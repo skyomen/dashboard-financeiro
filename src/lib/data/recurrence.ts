@@ -1,4 +1,5 @@
 import type { MonthKey, PaymentMethod, RecurrenceSuggestion, Transaction } from '@/lib/types';
+import { isNonExpenseAccountDebit } from '@/lib/categories';
 
 /**
  * Detecção de recorrência por padrão — camada 1 do modelo de contas fixas
@@ -40,6 +41,17 @@ export function normalizeDescription(description: string): string {
     .trim();
 }
 
+/**
+ * Canal da sugestão (§8.14): lançamento de conta sem canal informado
+ * NÃO é cartão — o fallback antigo ('cartao' sem cardId) gerou fixa
+ * 'cartao' sem cartão ao aceitar sugestão de Pix de conta. Sem
+ * cardId, o canal honesto é débito em conta.
+ */
+function channelOf(tx: Transaction): PaymentMethod {
+  if (tx.channel && tx.channel !== 'cartao') return tx.channel;
+  return tx.cardId ? 'cartao' : 'debito';
+}
+
 function median(values: number[]): number {
   const sorted = [...values].sort((a, b) => a - b);
   const mid = Math.floor(sorted.length / 2);
@@ -60,9 +72,12 @@ export function detectRecurrences(transactions: Transaction[]): RecurrenceSugges
 
   for (const tx of transactions) {
     if (tx.type !== 'DEBIT') continue; // receita não é gasto recorrente
+    // Não-despesa (§8.14) não vira conta fixa sugerida: transferência
+    // para si mesmo/aplicação repetida não é obrigação mensal.
+    if (isNonExpenseAccountDebit(tx)) continue;
     if (tx.paymentType === 'INSTALLMENT') continue; // parcelas já têm página própria
     if (tx.isRecurring || tx.isFixed) continue; // já classificada — não é sugestão
-    const key = `${normalizeDescription(tx.description)}|${tx.channel ?? 'cartao'}|${tx.cardId ?? ''}`;
+    const key = `${normalizeDescription(tx.description)}|${channelOf(tx)}|${tx.cardId ?? ''}`;
     const bucket = groups.get(key) ?? [];
     const entry = bucket.find((e) => e.tx.description === tx.description);
     if (entry) {
@@ -91,10 +106,10 @@ export function detectRecurrences(transactions: Transaction[]): RecurrenceSugges
         0.55 + 0.1 * Math.min(months.size - MIN_OCCURRENCES, 3) + (amountStable ? 0.1 : 0.05),
       );
       suggestions.push({
-        id: `sug:${normalizeDescription(tx.description)}|${tx.channel ?? 'cartao'}|${tx.cardId ?? ''}`,
+        id: `sug:${normalizeDescription(tx.description)}|${channelOf(tx)}|${tx.cardId ?? ''}`,
         description: tx.description,
         category: tx.category,
-        channel: (tx.channel ?? 'cartao') as PaymentMethod,
+        channel: channelOf(tx),
         cardId: tx.cardId,
         amount: Math.round(med * 100) / 100,
         occurrences: months.size,

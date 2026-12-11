@@ -4,7 +4,8 @@
  * Movimentações da versão 2 — Fase 2 do porto.
  *
  * Visual copiado da prévia (dashboard-financeiro-segunda-view, #tab-moves
- * + sheet-filters + sheet-edit): total movimentado do mês no centro,
+ * + sheet-filters + sheet-edit): Total despesas do mês no centro
+ * (§8.14 — o mesmo da Home, vindo do motor; nunca entradas+saídas),
  * entradas/saídas/saldo do período, seletor de mês (mesmo mês da Home),
  * botão "Filtros" com badge, busca, lista ordenada por data de
  * lançamento, edição em sheet (card sobre a página, nunca inline).
@@ -43,7 +44,7 @@ import {
 } from '@/lib/v2/api';
 import { categoryIcon, IconAdd, IconCheck } from './icons';
 import { parseBRLInput } from '@/lib/money';
-import { CANONICAL_CATEGORIES, canonicalCategory, categoryOptions, isCardPaymentCredit, isInvoicePaymentDebit } from '@/lib/categories';
+import { CANONICAL_CATEGORIES, canonicalCategory, categoryOptions, isCardPaymentCredit, isInvoicePaymentDebit, nonExpenseLabel } from '@/lib/categories';
 import MoneyInput from './MoneyInput';
 import CategoryPicker from './CategoryPicker';
 import { Scrim, Sheet } from './Sheet';
@@ -336,10 +337,10 @@ export default function MovesV2(props: MovesV2Props) {
     });
   }, [sortedTx, source, typeFilter, category, period, query, accountsByName, cardsById]);
 
-  /* Pagamento de fatura na conta e "pagamento recebido" no cartão:
-     listados, mas fora dos totais — a fatura já conta pelo ciclo e
-     o pagamento recebido quita o ciclo anterior (§8.11). Estorno de
-     verdade entra como entrada e abate a fatura na lista. */
+  /* Pagamento de fatura, "pagamento recebido" e não-despesa de conta
+     (§8.14): listados, mas fora dos totais — a fatura já conta pelo
+     ciclo, o pagamento recebido quita o ciclo anterior e transferência
+     para si mesmo/aplicação/resgate só mudou o dinheiro de lugar. */
   const isInvoicePayment = (t: Transaction) =>
     (cards.length > 0 &&
       isInvoicePaymentDebit(
@@ -347,27 +348,40 @@ export default function MovesV2(props: MovesV2Props) {
         cards.flatMap((c) => [c.name, c.bankName ?? '']),
       )) ||
     isCardPaymentCredit(t);
+  const isNonSoma = (t: Transaction) => isInvoicePayment(t) || nonExpenseLabel(t) !== null;
+  /* Contribuição de um lançamento às despesas que somam: débito que
+     soma entra, estorno de cartão abate, o resto é 0. */
+  const expenseContribution = (t: Transaction) =>
+    isNonSoma(t) ? 0 : t.type === 'DEBIT' ? t.amount : t.cardId ? -t.amount : 0;
 
-  /* ── Totais do período filtrado (como na prévia) ── */
+  const activeFilters =
+    (query.trim() ? 1 : 0) + (source ? 1 : 0) + (typeFilter ? 1 : 0) + (category ? 1 : 0) + (period ? 1 : 0);
+
+  /* ── Totais (§8.14, fonte única): sem filtro, o número grande é o
+     Total despesas do motor (summary) — igual à Home, centavo a
+     centavo (faturas do ciclo de todos os cartões + conta/manual
+     real + fixas). Entradas = créditos de conta que são receita;
+     Saídas = esse mesmo total. Com filtro, o número grande vira as
+     despesas que somam da lista filtrada, rotulado como filtro.
+     Nunca entradas+saídas em absoluto (os "~20 mil" de dez/2026). ── */
   const totals = useMemo(() => {
     let tin = 0;
     let tout = 0;
     filtered.forEach((t) => {
-      if (isInvoicePayment(t)) return;
-      if (t.type === 'CREDIT') tin += t.amount;
-      else tout += t.amount;
+      tout += expenseContribution(t);
+      if (t.type === 'CREDIT' && !t.cardId && !isNonSoma(t)) tin += t.amount;
     });
-    return { in: tin, out: tout, total: tin + tout, net: tin - tout };
+    const out =
+      activeFilters === 0 && summary ? summary.totalExpenses : Math.round(tout * 100) / 100;
+    return { in: Math.round(tin * 100) / 100, out, total: out, net: tin - out };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [filtered, cards.length]);
+  }, [filtered, cards.length, activeFilters, summary]);
 
-  /* ── Total do mês inteiro (linha "Todos" da folha de Filtros) ── */
-  const monthTotal = useMemo(
-    () =>
-      sortedTx.reduce((sum, t) => (isInvoicePayment(t) ? sum : sum + t.amount), 0),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [sortedTx, cards.length],
-  );
+  /* ── Total do mês inteiro (linha "Todos" da folha de Filtros):
+     o Total despesas do motor, mesma base do número grande. ── */
+  const monthTotal = summary
+    ? summary.totalExpenses
+    : Math.round(sortedTx.reduce((sum, t) => sum + expenseContribution(t), 0) * 100) / 100;
 
   /* ── Indicador curto da fatura do ciclo (§8.10 + §8.11): fatura
      ATUAL até o momento da decomposição do motor por cartão
@@ -394,9 +408,6 @@ export default function MovesV2(props: MovesV2Props) {
         ]
       : [];
 
-  const activeFilters =
-    (query.trim() ? 1 : 0) + (source ? 1 : 0) + (typeFilter ? 1 : 0) + (category ? 1 : 0) + (period ? 1 : 0);
-
   function clearFilters() {
     setQuery('');
     setSource('');
@@ -412,12 +423,94 @@ export default function MovesV2(props: MovesV2Props) {
       const key = sourceKeyOf(tx, accountsByName);
       const cur = map.get(key) ?? { count: 0, total: 0 };
       cur.count += 1;
-      if (!isInvoicePayment(tx)) cur.total += tx.amount;
+      cur.total = Math.round((cur.total + expenseContribution(tx)) * 100) / 100;
       map.set(key, cur);
     });
     return map;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sortedTx, accountsByName, cards.length]);
+
+  /* ── Seções por origem (§8.14, pedido do Meykson): cartão × conta
+     × manuais × fixas, subtotal de cada uma fechando com a
+     decomposição do motor — soma dos subtotais = Total despesas.
+     Com filtro, seções/subtotais refletem o filtrado (fixas, que não
+     são lançamento da lista, só aparecem sem filtro). ── */
+  const sections = useMemo(() => {
+    type Section = {
+      key: string;
+      title: string;
+      note: string;
+      subtotal: number;
+      txs: Transaction[];
+      fixedCount?: number;
+    };
+    const out: Section[] = [];
+    const sumContrib = (txs: Transaction[]) =>
+      Math.round(txs.reduce((a, t) => a + expenseContribution(t), 0) * 100) / 100;
+    for (const card of cards) {
+      const txs = filtered.filter((t) => t.cardId === card.id);
+      if (txs.length === 0) continue;
+      const bd = breakdown?.cards.find((c) => c.cardId === card.id);
+      out.push({
+        key: `card:${card.id}`,
+        title: `Cartão · ${card.name}`,
+        note: activeFilters > 0 ? 'despesas do filtro neste cartão' : 'fatura do ciclo',
+        subtotal: activeFilters === 0 && bd ? bd.total : sumContrib(txs),
+        txs,
+      });
+    }
+    // Cartão fora da lista de cartões (legado): seção própria, sem sumir.
+    const knownCardIds = new Set(cards.map((c) => c.id));
+    const orphanCardTxs = filtered.filter((t) => t.cardId && !knownCardIds.has(t.cardId));
+    if (orphanCardTxs.length > 0) {
+      out.push({
+        key: 'card:orphan',
+        title: 'Cartão',
+        note: 'despesas que somam',
+        subtotal: sumContrib(orphanCardTxs),
+        txs: orphanCardTxs,
+      });
+    }
+    const accountLabels = [
+      ...new Set(
+        filtered.filter((t) => !t.cardId && !t.manual).map((t) => t.accountLabel ?? ''),
+      ),
+    ];
+    for (const label of accountLabels) {
+      const txs = filtered.filter(
+        (t) => !t.cardId && !t.manual && (t.accountLabel ?? '') === label,
+      );
+      out.push({
+        key: `account:${label}`,
+        title: label ? `Conta · ${label}` : 'Sem cartão ou conta',
+        note: 'despesas que somam',
+        subtotal: sumContrib(txs),
+        txs,
+      });
+    }
+    const manualTxs = filtered.filter((t) => !t.cardId && t.manual);
+    if (manualTxs.length > 0) {
+      out.push({
+        key: 'manual',
+        title: 'Manuais',
+        note: 'despesas que somam',
+        subtotal: sumContrib(manualTxs),
+        txs: manualTxs,
+      });
+    }
+    if (activeFilters === 0 && breakdown && breakdown.fixedTotal > 0) {
+      out.push({
+        key: 'fixas',
+        title: 'Contas fixas',
+        note: 'fora do cartão, ainda sem lançamento',
+        subtotal: breakdown.fixedTotal,
+        txs: [],
+        fixedCount: breakdown.fixedCount,
+      });
+    }
+    return out;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [filtered, cards, breakdown, activeFilters]);
 
   /* ── Edição ── */
   function openEdit(tx: Transaction) {
@@ -562,6 +655,60 @@ export default function MovesV2(props: MovesV2Props) {
   const valuesError = !!loadError && !summary;
   const totalSource = sourceOptions.find((o) => o.key === source);
 
+  const renderTx = (tx: Transaction) => {
+    const sub = [
+      dateBR(tx.date.slice(0, 10)),
+      isInvoicePayment(tx)
+        ? tx.type === 'CREDIT'
+          ? 'pagamento recebido · não soma'
+          : 'pagamento de fatura · não soma'
+        : (nonExpenseLabel(tx) ?? tx.category),
+      tx.installmentNumber && tx.totalInstallments
+        ? `${tx.installmentNumber}/${tx.totalInstallments}`
+        : null,
+      sourceLabelOf(tx, cardsById, accountsByName),
+    ]
+      .filter(Boolean)
+      .join(' · ');
+    const flags = [tx.isFixed ? 'Fixa' : null, tx.isRecurring ? 'Recorrente' : null]
+      .filter(Boolean)
+      .join(' · ');
+    return (
+      <button
+        type="button"
+        className={`tx${tx.type === 'CREDIT' ? ' tx-in' : ''}`}
+        key={tx.id}
+        onClick={() => openEdit(tx)}
+      >
+        <span className="tav">{initials(tx.description)}</span>
+        <span className="tbody">
+          <span className="tname" style={{ display: 'block' }}>
+            {tx.description}
+          </span>
+          <span
+            className="tsub"
+            style={{
+              display: 'block',
+              ...(tx.categoryPending && !nonExpenseLabel(tx) ? { color: 'var(--amber)' } : {}),
+            }}
+          >
+            {sub}
+            {flags && (
+              <>
+                {' · '}
+                <span style={{ color: 'var(--green-soft)', fontWeight: 600 }}>{flags}</span>
+              </>
+            )}
+          </span>
+        </span>
+        <strong className={`tval ${tx.type === 'CREDIT' ? 'pos' : 'neg'}`}>
+          {tx.type === 'CREDIT' ? '+' : '−'}
+          {formatBRL(tx.amount)}
+        </strong>
+      </button>
+    );
+  };
+
   const sheets = (
     <>
       {/* ── Folha de Filtros ── */}
@@ -591,7 +738,7 @@ export default function MovesV2(props: MovesV2Props) {
                   <span className="t1">{opt.label}</span>
                   <br />
                   <span className="t2">
-                    {stats.count} lançamento(s) · {formatBRL(stats.total)} no mês
+                    {stats.count} lançamento(s) · {formatBRL(stats.total)} de despesas que somam
                   </span>
                 </span>
                 {on && (
@@ -917,7 +1064,9 @@ export default function MovesV2(props: MovesV2Props) {
 
           {/* ── Total do mês ── */}
           <div style={{ textAlign: 'center', padding: '8px 0 2px' }}>
-            <p className="kicker">Total movimentado · {monthName}</p>
+            <p className="kicker">
+              {activeFilters > 0 ? 'Despesas do filtro' : 'Total despesas'} · {monthName}
+            </p>
             <p className="mv-total">
               <LoadingValue loading={loading} error={valuesError} width="3.6em">
                 {formatBRL(totals.total)}
@@ -1153,77 +1302,64 @@ export default function MovesV2(props: MovesV2Props) {
             </div>
           )}
 
-          {/* ── Lista ── */}
-          <div className="card" style={{ padding: '6px 18px' }}>
-            {loading ? (
+          {/* ── Lista por origem (§8.14): subtotais somam o Total
+              despesas do topo — conferência visual entre páginas. ── */}
+          {loading ? (
+            <div className="card" style={{ padding: '6px 18px' }}>
               <div aria-hidden style={{ padding: '10px 0' }}>
                 <SkeletonLine width="90%" />
                 <SkeletonLine width="74%" />
                 <SkeletonLine width="82%" />
                 <SkeletonLine width="66%" />
               </div>
-            ) : valuesError ? (
+            </div>
+          ) : valuesError ? (
+            <div className="card" style={{ padding: '6px 18px' }}>
               <p className="mv-empty">Não foi possível carregar os lançamentos.</p>
-            ) : filtered.length === 0 ? (
+            </div>
+          ) : sections.length === 0 ? (
+            <div className="card" style={{ padding: '6px 18px' }}>
               <p className="mv-empty">
                 {transactions.length === 0
                   ? `Nenhum lançamento em ${monthName}.`
                   : 'Nenhum lançamento neste mês com esses filtros.'}
               </p>
-            ) : (
-              filtered.map((tx) => {
-                const sub = [
-                  dateBR(tx.date.slice(0, 10)),
-                  isInvoicePayment(tx)
-                    ? tx.type === 'CREDIT'
-                      ? 'pagamento recebido · não soma'
-                      : 'pagamento de fatura · não soma'
-                    : tx.category,
-                  tx.installmentNumber && tx.totalInstallments
-                    ? `${tx.installmentNumber}/${tx.totalInstallments}`
-                    : null,
-                  sourceLabelOf(tx, cardsById, accountsByName),
-                ]
-                  .filter(Boolean)
-                  .join(' · ');
-                const flags = [
-                  tx.isFixed ? 'Fixa' : null,
-                  tx.isRecurring ? 'Recorrente' : null,
-                ]
-                  .filter(Boolean)
-                  .join(' · ');
-                return (
-                  <button type="button" className={`tx${tx.type === 'CREDIT' ? ' tx-in' : ''}`} key={tx.id} onClick={() => openEdit(tx)}>
-                    <span className="tav">{initials(tx.description)}</span>
-                    <span className="tbody">
-                      <span className="tname" style={{ display: 'block' }}>
-                        {tx.description}
+            </div>
+          ) : (
+            sections.map((section) => (
+              <div key={section.key}>
+                <div className="mv-section-head">
+                  <span className="mv-section-id">
+                    <span className="mv-section-title">{section.title}</span>
+                    <span className="mv-section-note">{section.note}</span>
+                  </span>
+                  <strong className="mv-section-subtotal">
+                    <LoadingValue loading={loading} error={valuesError} width="4.6em" className="lv-val">
+                      {formatBRL(section.subtotal)}
+                    </LoadingValue>
+                  </strong>
+                </div>
+                <div className="card" style={{ padding: '6px 18px' }}>
+                  {section.txs.length > 0 ? (
+                    section.txs.map(renderTx)
+                  ) : (
+                    <div className="tx" aria-label="Contas fixas do mês">
+                      <span className="tav">Fx</span>
+                      <span className="tbody">
+                        <span className="tname" style={{ display: 'block' }}>
+                          {section.fixedCount} {section.fixedCount === 1 ? 'conta fixa' : 'contas fixas'}
+                        </span>
+                        <span className="tsub" style={{ display: 'block' }}>
+                          já entram no Total despesas
+                        </span>
                       </span>
-                      <span
-                        className="tsub"
-                        style={{
-                          display: 'block',
-                          ...(tx.categoryPending ? { color: 'var(--amber)' } : {}),
-                        }}
-                      >
-                        {sub}
-                        {flags && (
-                          <>
-                            {' · '}
-                            <span style={{ color: 'var(--green-soft)', fontWeight: 600 }}>{flags}</span>
-                          </>
-                        )}
-                      </span>
-                    </span>
-                    <strong className={`tval ${tx.type === 'CREDIT' ? 'pos' : 'neg'}`}>
-                      {tx.type === 'CREDIT' ? '+' : '−'}
-                      {formatBRL(tx.amount)}
-                    </strong>
-                  </button>
-                );
-              })
-            )}
-          </div>
+                      <strong className="tval neg">−{formatBRL(section.subtotal)}</strong>
+                    </div>
+                  )}
+                </div>
+              </div>
+            ))
+          )}
         </div>
       </div>
 

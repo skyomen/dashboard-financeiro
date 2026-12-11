@@ -22,6 +22,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { formatBRL, monthLabel, monthShort } from '@/lib/month';
 import type { Card, Transaction } from '@/lib/types';
 import { IconClose, IconSearch } from './icons';
+import { isCardPaymentCredit, isInvoicePaymentDebit, nonExpenseLabel } from '@/lib/categories';
 
 export interface SearchV2Props {
   open: boolean;
@@ -126,7 +127,24 @@ export default function SearchV2(props: SearchV2Props) {
       .sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
   }, [transactions, query, cardsById]);
 
-  const total = useMemo(() => results.reduce((s, tx) => s + tx.amount, 0), [results]);
+  // §8.14: nunca entradas+saídas em absoluto. Saídas = despesas que
+  // somam dos resultados (estorno abate); entradas = receita de conta.
+  const totals = useMemo(() => {
+    const cardNames = cards.flatMap((c) => [c.name, c.bankName ?? '']);
+    let out = 0;
+    let tin = 0;
+    for (const tx of results) {
+      const nonSoma =
+        (cards.length > 0 && isInvoicePaymentDebit(tx, cardNames)) ||
+        isCardPaymentCredit(tx) ||
+        nonExpenseLabel(tx) !== null;
+      if (nonSoma) continue;
+      if (tx.type === 'DEBIT') out += tx.amount;
+      else if (tx.cardId) out -= tx.amount;
+      else tin += tx.amount;
+    }
+    return { out: Math.round(out * 100) / 100, in: Math.round(tin * 100) / 100 };
+  }, [results, cards]);
 
   if (!visible) return null;
 
@@ -214,8 +232,8 @@ export default function SearchV2(props: SearchV2Props) {
                   <h3>Lançamentos</h3>
                 </div>
                 <p style={{ fontSize: 13, color: 'var(--ink-55)', margin: '-4px 2px 8px' }}>
-                  {results.length} resultado(s) em {monthName} · total movimentado{' '}
-                  {formatBRL(total)}
+                  {results.length} resultado(s) em {monthName} · saídas que somam{' '}
+                  {formatBRL(totals.out)} · entradas {formatBRL(totals.in)}
                 </p>
                 <div className="card" style={{ padding: '6px 18px' }}>
                   {results.map((tx) => {

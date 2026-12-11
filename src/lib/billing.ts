@@ -7,7 +7,8 @@
  *   - A fatura do mês M cobre os gastos do dia (closeDay + 1) do mês M-1
  *     até o dia closeDay do mês M.
  *     Ex.: cartão que fecha no dia 1 — gastos de 02/dez a 01/jan pertencem
- *     à fatura de janeiro, paga em janeiro.
+ *     à fatura de janeiro, paga em janeiro. (§8.14: quando o banco
+ *     informa o mês da fatura do lançamento, ele vence esta janela.)
  *   - O vencimento da fatura é o dueDay: se dueDay > closeDay, vence no
  *     mesmo mês M; senão, vence no mês M+1 (ex.: fecha dia 28, vence dia 5
  *     → a fatura de dezembro vence em 05/jan).
@@ -75,6 +76,31 @@ export function cycleRange(card: Card, invoiceMonth: MonthKey): { start: string;
  * A qual fatura (mês) pertence um gasto feito nesta data neste cartão.
  * A data cai no ciclo cujo fechamento é o primeiro >= ela.
  */
+/** Mês de fatura informado pela conexão ('YYYY-MM' ou data completa),
+ * ou null quando ausente/inválido. */
+export function validBillForecast(raw: string | undefined | null): MonthKey | null {
+  if (!raw) return null;
+  const m = raw.slice(0, 7);
+  return /^\d{4}-(0[1-9]|1[0-2])$/.test(m) ? (m as MonthKey) : null;
+}
+
+/**
+ * A qual fatura pertence um lançamento de cartão (§8.14): o mês de
+ * fatura que o BANCO informou para o lançamento (billForecast) é a
+ * verdade — lançamento datado NO dia do fechamento já pode ser da
+ * fatura seguinte (parcelas de 03/dez com fatura de janeiro, provado
+ * com dados reais: a soma por forecast bateu centavo a centavo com a
+ * fatura do banco, a janela por data errava na borda). Sem forecast
+ * (lançamento manual), vale a janela teórica por closeDay. Cada
+ * lançamento cai em exatamente uma fatura (conservação).
+ */
+export function invoiceMonthForTransaction(
+  card: Card,
+  tx: { date: string; billForecast?: string },
+): MonthKey {
+  return validBillForecast(tx.billForecast) ?? invoiceMonthForDate(card, tx.date);
+}
+
 export function invoiceMonthForDate(card: Card, dateISO: string): MonthKey {
   const txDate = parseISODate(dateISO);
   const monthKey = toMonthKey(txDate.getFullYear(), txDate.getMonth());

@@ -47,6 +47,7 @@ import { detectRecurrences, normalizeDescription } from '@/lib/data/recurrence';
 import {
   canonicalCategory,
   isLearnableDescriptionKey,
+  nonExpenseLabel,
 } from '@/lib/categories';
 
 /** App de usuário único: userId fixo até existir login multiusuário. */
@@ -260,7 +261,11 @@ export class DbFinanceProvider implements FinanceProvider {
       ds.transactions.filter((t) => t.date.slice(0, 7) >= hintFrom && t.date.slice(0, 7) <= month),
       50,
     );
-    const pendingAll = ds.transactions.filter((t) => t.categoryPending);
+    // Não-despesa reconhecida (§8.14) não pede categorização: ela já
+    // está explicada como "não soma" na lista.
+    const pendingAll = ds.transactions.filter(
+      (t) => t.categoryPending && !nonExpenseLabel(t),
+    );
     return {
       ...dashboard,
       month,
@@ -451,6 +456,11 @@ export class DbFinanceProvider implements FinanceProvider {
       throw new Error('Forma de pagamento inválida.');
     }
     const cards = await this.repo.listCards(USER_ID);
+    // Fixa no cartão exige o cartão (§8.14): sem cardId ela não tem
+    // fatura onde cair e inflava o compromisso.
+    if (input.paymentMethod === 'cartao' && !input.cardId) {
+      throw new Error('Escolha o cartão dessa conta.');
+    }
     if (input.paymentMethod === 'cartao' && input.cardId && !cards.some((c) => c.id === input.cardId)) {
       throw new Error('Cartão não encontrado.');
     }
@@ -504,6 +514,13 @@ export class DbFinanceProvider implements FinanceProvider {
       throw new Error('O dia do vencimento precisa ser de 1 a 31.');
     }
     validateFixedBillWindow(next.startMonth, next.endMonth ?? null);
+    if (next.paymentMethod === 'cartao' && !next.cardId) {
+      throw new Error('Escolha o cartão dessa conta.');
+    }
+    if (next.paymentMethod === 'cartao' && next.cardId) {
+      const cards = await this.repo.listCards(USER_ID);
+      if (!cards.some((c) => c.id === next.cardId)) throw new Error('Cartão não encontrado.');
+    }
     next.name = next.name.trim();
     next.amount = Math.round(next.amount * 100) / 100;
     if (next.paymentMethod !== 'cartao') next.cardId = undefined;
@@ -961,17 +978,21 @@ export class DbFinanceProvider implements FinanceProvider {
           if (d >= 1 && d <= 31) dayCounts.set(d, (dayCounts.get(d) ?? 0) + 1);
         }
         const modalDay = [...dayCounts.entries()].sort((a, b) => b[1] - a[1] || a[0] - b[0])[0]?.[0];
+        // Sugestão 'cartao' sem cartão resolvido (§8.14) vira débito
+        // em conta — nunca fixa de cartão órfã de novo.
+        const paymentMethod =
+          suggestion.channel === 'cartao' && !card ? 'debito' : suggestion.channel;
         bill = {
           id: `bill-${normalizeDescription(name).replace(/\s+/g, '-')}`,
           name,
           detail:
-            suggestion.channel === 'cartao'
+            paymentMethod === 'cartao'
               ? `Cartão · ${card?.name ?? ''}`.trim()
-              : PAYMENT_METHOD_LABELS[suggestion.channel],
+              : PAYMENT_METHOD_LABELS[paymentMethod],
           day: modalDay ?? (card && card.dueDay > 0 ? card.dueDay : 1),
           amount: suggestion.amount,
-          paymentMethod: suggestion.channel,
-          cardId: suggestion.cardId,
+          paymentMethod,
+          cardId: paymentMethod === 'cartao' ? suggestion.cardId : undefined,
           isFixed: true,
           isRecurring: true,
           source: 'suggestion',

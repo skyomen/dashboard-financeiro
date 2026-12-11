@@ -33,6 +33,7 @@ import type {
   Transaction,
 } from '@/lib/types';
 import { computeWealth } from '@/lib/v2/analysis';
+import { nonExpenseLabel } from '@/lib/categories';
 import type { DashboardResponse } from '@/lib/v2/api';
 import { BankMark, brandLogo, cardPresentation } from './cardLogos';
 import { cardLimitView } from '@/lib/card-limits';
@@ -819,7 +820,7 @@ export default function HomeV2(props: HomeV2Props) {
                     const card = tx.cardId ? cardById.get(tx.cardId) : undefined;
                     const sub = [
                       dateBR(tx.date.slice(0, 10)),
-                      tx.category,
+                      nonExpenseLabel(tx) ?? tx.category,
                       tx.installmentNumber && tx.totalInstallments
                         ? `${tx.installmentNumber}/${tx.totalInstallments}`
                         : null,

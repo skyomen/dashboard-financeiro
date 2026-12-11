@@ -323,6 +323,131 @@ export function isCardPaymentCredit(tx: {
 }
 
 /**
+ * Não-despesas de conta (§8.14): dinheiro que só mudou de lugar —
+ * transferência para ele mesmo, aplicação em investimento,
+ * transferência interna — não é despesa do mês; e o espelho em
+ * crédito (resgate, transferência recebida dele mesmo) não é receita.
+ * Somar isso inflava o Total despesas (dados reais dez/2026:
+ * R$ 3.062,02 de "Same person transfer" + R$ 1.400,00 de "Aplicação
+ * RDB" dentro dos "oito mil e pouco"). O lançamento continua VISÍVEL
+ * em Movimentações, marcado "não soma" (mesmo padrão do pagamento de
+ * fatura) — só sai de total/categorias/timeline/receita.
+ *
+ * Critério CONSERVADOR (na dúvida, NÃO reconhece e conta normalmente
+ * — nunca esconde despesa legítima parecida):
+ * - só lançamento SEM cartão e NÃO manual (manual ele lançou de
+ *   propósito; idem pagamento de fatura);
+ * - a escolha dele vence: se o lançamento está numa categoria padrão
+ *   (ele categorizou, ou regra aprendida da escolha dele), conta como
+ *   ele classificou — o reconhecimento só age sobre lançamento ainda
+ *   pendente de categorização. Para voltar a contar uma não-despesa,
+ *   basta categorizá-la; para tirar uma despesa, não há atalho além
+ *   do critério abaixo (nada de categoria nova inventada);
+ * - transferência para si mesmo / interna: SÓ pelo rótulo cru do
+ *   banco exato ("Same person transfer", "Internal transfer" e
+ *   equivalentes) ou descrição explícita de mesma titularidade.
+ *   "Transferência enviada pelo Pix" sozinha NÃO reconhece — Pix para
+ *   terceiro (Daniel, Caixa, Portoseg, estacionamento) continua
+ *   despesa;
+ * - aplicação (débito): rótulo do banco exato de investimento
+ *   ("Investments" etc.) ou descrição fechada "Aplicação RDB/CDB/…";
+ * - resgate (crédito): SÓ descrição fechada de resgate — crédito com
+ *   rótulo de investimento pode ser rendimento (receita de verdade)
+ *   e continua contando.
+ */
+export type NonExpenseKind = 'same-person' | 'internal-transfer' | 'investment' | 'redemption';
+
+const SAME_PERSON_BANK_CATEGORIES = new Set([
+  'same person transfer',
+  'transferencia mesma pessoa',
+  'transferencia entre contas proprias',
+  'transferencia mesma titularidade',
+]);
+
+const INTERNAL_TRANSFER_BANK_CATEGORIES = new Set([
+  'internal transfer',
+  'transferencia interna',
+  'transfer between accounts',
+  'transferencia entre contas',
+]);
+
+const INVESTMENT_BANK_CATEGORIES = new Set([
+  'investments',
+  'investment',
+  'investimento',
+  'investimentos',
+]);
+
+const SAME_PERSON_DESCRIPTION =
+  /^(?:transferencia|pix|ted)(?: enviada| enviado| recebida| recebido)? (?:entre contas proprias|para (?:mim|a mesma titularidade)|mesma titularidade)\b/;
+const INTERNAL_TRANSFER_DESCRIPTION = /^transferencia interna\b/;
+const INVESTMENT_DEBIT_DESCRIPTION =
+  /^(?:aplicacao|aporte)(?: em| no| na| de)? (?:rdb|cdb|lci|lca|tesouro|fundo|poupanca|caixinha|cofrinho|investimento)\b|^(?:compra|aquisicao) de (?:cdb|lci|lca|tesouro)\b/;
+const REDEMPTION_CREDIT_DESCRIPTION =
+  /^(?:resgate|credito de resgate|retirada)(?: de| do| da| em)? (?:rdb|cdb|lci|lca|tesouro|fundo|poupanca|caixinha|cofrinho|investimento|aplicacao)\b/;
+
+export interface NonExpenseTxLike {
+  type: string;
+  cardId?: string;
+  description: string;
+  category?: string;
+  bankCategory?: string;
+  categoryPending?: boolean;
+  manual?: boolean;
+}
+
+/** Tipo de não-despesa/não-receita de conta, ou null se conta normal. */
+export function nonExpenseAccountKind(tx: NonExpenseTxLike): NonExpenseKind | null {
+  if (tx.cardId || tx.manual) return null;
+  if (tx.type !== 'DEBIT' && tx.type !== 'CREDIT') return null;
+  // Escolha dele (categoria padrão, sem pendência) vence o critério.
+  if (!tx.categoryPending && canonicalCategory(tx.category)) return null;
+  const bank = normalizeText(tx.bankCategory ?? tx.category ?? '');
+  const desc = normalizeText(tx.description);
+  if (SAME_PERSON_BANK_CATEGORIES.has(bank) || SAME_PERSON_DESCRIPTION.test(desc)) {
+    return 'same-person';
+  }
+  if (INTERNAL_TRANSFER_BANK_CATEGORIES.has(bank) || INTERNAL_TRANSFER_DESCRIPTION.test(desc)) {
+    return 'internal-transfer';
+  }
+  if (tx.type === 'DEBIT') {
+    if (INVESTMENT_BANK_CATEGORIES.has(bank) || INVESTMENT_DEBIT_DESCRIPTION.test(desc)) {
+      return 'investment';
+    }
+    return null;
+  }
+  // Crédito: só resgate explícito sai da receita (rendimento conta).
+  if (REDEMPTION_CREDIT_DESCRIPTION.test(desc)) return 'redemption';
+  return null;
+}
+
+/** Débito de conta que NÃO é despesa (transferência p/ si, aplicação…). */
+export function isNonExpenseAccountDebit(tx: NonExpenseTxLike): boolean {
+  return tx.type === 'DEBIT' && nonExpenseAccountKind(tx) !== null;
+}
+
+/** Crédito de conta que NÃO é receita (resgate, transferência dele…). */
+export function isNonRevenueAccountCredit(tx: NonExpenseTxLike): boolean {
+  return tx.type === 'CREDIT' && nonExpenseAccountKind(tx) !== null;
+}
+
+/** Rótulo curto "… · não soma" para a lista, ou null se soma normal. */
+export function nonExpenseLabel(tx: NonExpenseTxLike): string | null {
+  switch (nonExpenseAccountKind(tx)) {
+    case 'same-person':
+      return 'transferência para você · não soma';
+    case 'internal-transfer':
+      return 'transferência interna · não soma';
+    case 'investment':
+      return 'aplicação · não soma';
+    case 'redemption':
+      return 'resgate · não soma';
+    default:
+      return null;
+  }
+}
+
+/**
  * Regras transparentes por palavra-chave (segunda camada da sugestão,
  * depois do aprendido). Ordem importa: a primeira que casa vence.
  * Palavras comparadas sem acento/caixa, como substring da descrição.

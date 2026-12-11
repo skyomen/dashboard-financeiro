@@ -1,3 +1,4 @@
+import { nonExpenseLabel } from '@/lib/categories';
 import type { BootstrapData, CategorizeResult, FinanceProvider } from '@/lib/data/provider';
 import type {
   AccountSummary,
@@ -373,8 +374,8 @@ export class MockFinanceProvider implements FinanceProvider {
       },
       goals: ds.goals,
       descriptionHints: descriptionHints(transactions, 50),
-      pendingCategorization: ds.transactions.filter((t) => t.categoryPending).slice(0, 300),
-      pendingCategorizationCount: ds.transactions.filter((t) => t.categoryPending).length,
+      pendingCategorization: ds.transactions.filter((t) => t.categoryPending && !nonExpenseLabel(t)).slice(0, 300),
+      pendingCategorizationCount: ds.transactions.filter((t) => t.categoryPending && !nonExpenseLabel(t)).length,
     };
   }
 
@@ -888,17 +889,19 @@ export class MockFinanceProvider implements FinanceProvider {
           if (d >= 1 && d <= 31) dayCounts.set(d, (dayCounts.get(d) ?? 0) + 1);
         }
         const modalDay = [...dayCounts.entries()].sort((a, b) => b[1] - a[1] || a[0] - b[0])[0]?.[0];
+        const paymentMethod =
+          suggestion.channel === 'cartao' && !card ? 'debito' : suggestion.channel;
         bill = {
           id: `bill-${normalizeDescription(name).replace(/\s+/g, '-')}`,
           name,
           detail:
-            suggestion.channel === 'cartao'
+            paymentMethod === 'cartao'
               ? `Cartão · ${card?.name ?? ''}`.trim()
-              : PAYMENT_METHOD_LABELS[suggestion.channel],
+              : PAYMENT_METHOD_LABELS[paymentMethod],
           day: modalDay ?? (card && card.dueDay > 0 ? card.dueDay : 1),
           amount: suggestion.amount,
-          paymentMethod: suggestion.channel,
-          cardId: suggestion.cardId,
+          paymentMethod,
+          cardId: paymentMethod === 'cartao' ? suggestion.cardId : undefined,
           isFixed: true,
           isRecurring: true,
           source: 'suggestion',

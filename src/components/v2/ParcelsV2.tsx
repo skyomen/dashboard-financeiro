@@ -201,9 +201,9 @@ export default function ParcelsV2(props: ParcelsV2Props) {
      dentro da fatura). Mesmo critério de summary.totalFixed e da v1. ── */
   const fixedBills = bills.fixed;
   const recurringOnly = bills.recurringOnly;
-  const fixedMonthly =
-    data?.summary?.totalFixed ??
-    fixedBills.filter((b) => b.paymentMethod !== 'cartao').reduce((a, b) => a + b.amount, 0);
+  // Fonte única (§8.14): sem summary, zero honesto — nunca recalcular
+  // da lista (dobraria fixa já lançada e contaria fixa sem cartão).
+  const fixedMonthly = data?.summary?.totalFixed ?? 0;
   const cardPaidFixed = fixedBills.filter((b) => b.paymentMethod === 'cartao');
   /* ── "Comprometido · próximos 6 meses": o committed TOTAL da projeção
      (item 9 da finalização) — a mesma fonte e a mesma definição do Fluxo
@@ -243,7 +243,7 @@ export default function ParcelsV2(props: ParcelsV2Props) {
   function billDetail(b: FixedBill): string {
     if (b.paymentMethod === 'cartao') {
       const card = cards.find((c) => c.id === b.cardId);
-      return card ? `Cartão · ${card.name}` : 'Cartão';
+      return card ? `Cartão · ${card.name}` : 'Cartão não escolhido — confira';
     }
     return b.detail || '';
   }
@@ -430,8 +430,11 @@ export default function ParcelsV2(props: ParcelsV2Props) {
                       <span className={`parc-badge${b.isFixed ? ' parc-badge--fixed' : ' parc-badge--recor'}`}>
                         {b.isFixed ? 'FIXA' : 'RECORRENTE'}
                       </span>
-                      {b.paymentMethod === 'cartao' && (
+                      {b.paymentMethod === 'cartao' && b.cardId && (
                         <span className="parc-badge parc-badge--invoice"> Na fatura</span>
+                      )}
+                      {b.paymentMethod === 'cartao' && !b.cardId && (
+                        <span className="parc-badge"> Sem cartão</span>
                       )}
                     </span>
                     <span className="t2" style={{ display: 'block' }}>
