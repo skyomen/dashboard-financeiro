@@ -415,7 +415,7 @@
   scroll-behavior: auto !important;
 }
 .v2.reduce-motion .ptr .ptr-spin,
-.v2.reduce-motion .atm-mini-msg .atm-spin {
+.v2.reduce-motion .connect-spin {
   animation: none !important;
 }
 

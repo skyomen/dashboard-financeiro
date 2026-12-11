@@ -246,7 +246,7 @@ export default function PluggyConnectLauncher({
             ) : (
               <div className="connect-status">
                 {(phase === 'saving' || phase === 'syncing') && (
-                  <span className="atm-spin" aria-hidden="true" />
+                  <span className="connect-spin" aria-hidden="true" />
                 )}
                 <p>{statusMsg}</p>
                 {phase === 'error' && lastItemId && (

@@ -10,7 +10,9 @@
  * verdes para as conexões usadas, vazias para o resto, sem listar
  * conexões), lista de cartões com skin/limite/consumido, detalhe do
  * cartão em sheet (ciclo, fechamento/vencimento editáveis, fatura atual,
- * sync por cartão) e mini-mapa de ATMs embutido na própria página.
+ * sync por cartão) e anel de limite total (consumido × disponível de
+ * todos os cartões) no lugar onde ficava o antigo mini-mapa de caixas
+ * (removido em 2026-12-11 por decisão do Meykson).
  *
  * Zero dados fictícios: cartões de GET /api/cards, fatura/consumo do mês
  * de GET /api/dashboard (summary.cards), conexões de GET /api/pluggy/items
@@ -25,7 +27,6 @@
  * lastSyncAt do item. Cartão manual não tem conta Pluggy: mostra
  * "atualizado manualmente", sem botão de sync.
  */
-import dynamic from 'next/dynamic';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { cycleRange, formatCycleRange } from '@/lib/billing';
 import { formatBRL, monthShort } from '@/lib/month';
@@ -45,10 +46,6 @@ import { IconCheck, IconClose } from './icons';
 import { parseBRLInput } from '@/lib/money';
 import MoneyInput from './MoneyInput';
 import { Scrim, Sheet } from './Sheet';
-
-// O Leaflet não roda no servidor: o mapa só existe no navegador, e o
-// chunk só baixa quando a tela de Cartões abre.
-const AtmMap = dynamic(() => import('./AtmMap'), { ssr: false });
 
 export interface CardsV2Props {
   open: boolean;
@@ -96,6 +93,138 @@ function formatLastSync(iso?: string | null): string {
 }
 
 type SheetId = 'add' | 'manual' | 'pluggy' | null;
+
+/**
+ * Anel de limite total dos cartões (substitui o mini-mapa de caixas).
+ *
+ * Definições — as mesmas da lista/detalhe, sem fonte nova:
+ * - limite total = soma de `card.limit` dos cartões com limite > 0;
+ * - consumido = soma do `used` de cada cartão exatamente como a lista
+ *   calcula (`limit × limitUsedPct / 100`, com o pct do summary.cards
+ *   já limitado a 100 no servidor). Cartão sem limite informado não
+ *   tem `used` na lista (mostra "Editar"), mas o consumo dele não é
+ *   escondido: entra pelo `invoiceTotal` do mesmo summary e é
+ *   sinalizado na nota abaixo do anel;
+ * - disponível = limite − consumido, exibido como é: se o consumido
+ *   passar do limite informado (só acontece pelo consumo sem limite,
+ *   já que o pct da lista trava em 100), o disponível aparece
+ *   negativo, o anel fica cheio e o percentual passa de 100 — o
+ *   número não é maquiado para zero;
+ * - sem limite total (nenhum cartão ou nenhum limite informado) não
+ *   há percentual: o centro mostra "—" (ou 0% no estado vazio sem
+ *   cartões, onde tudo é zero de verdade).
+ */
+function LimitRing({
+  cardsCount,
+  totalLimit,
+  totalUsed,
+  usedNoLimit,
+  dataReady,
+}: {
+  cardsCount: number;
+  totalLimit: number;
+  totalUsed: number;
+  usedNoLimit: number;
+  /** summary.cards do mês já chegou (senão o consumido é desconhecido). */
+  dataReady: boolean;
+}) {
+  const available = totalLimit - totalUsed;
+  const hasLimit = totalLimit > 0;
+  const pct = hasLimit ? Math.round((totalUsed / totalLimit) * 100) : null;
+  const fraction = hasLimit ? Math.min(1, totalUsed / totalLimit) : totalUsed > 0 ? 1 : 0;
+  const R = 54;
+  const CIRC = 2 * Math.PI * R;
+  const centerMain = !dataReady && cardsCount > 0 ? '—' : pct !== null ? `${pct}%` : cardsCount === 0 ? '0%' : '—';
+  const centerSub =
+    !dataReady && cardsCount > 0
+      ? 'aguardando dados'
+      : pct !== null || cardsCount === 0
+        ? 'consumido'
+        : 'sem limite informado';
+  const money = (v: number) => (!dataReady && cardsCount > 0 ? '—' : formatBRL(v));
+  const note =
+    cardsCount === 0
+      ? 'Adicione ou conecte um cartão para acompanhar seu limite aqui.'
+      : !dataReady
+        ? 'Aguardando os dados do mês para calcular o consumo.'
+        : !hasLimit && totalUsed === 0
+          ? 'Informe o limite dos seus cartões para acompanhar o consumo aqui.'
+          : usedNoLimit > 0 || available < 0
+            ? [
+                usedNoLimit > 0
+                  ? `Inclui ${formatBRL(usedNoLimit)} de cartão sem limite informado.`
+                  : null,
+                available < 0 ? 'Consumido acima do limite informado.' : null,
+              ]
+                .filter(Boolean)
+                .join(' ')
+            : null;
+  return (
+    <div className="card limit-ring-card" data-testid="limit-ring">
+      <div className="limit-ring-head">
+        <p className="limit-ring-title">Limite dos cartões</p>
+        <p className="limit-ring-count">
+          {cardsCount === 0 ? 'nenhum cartão' : cardsCount === 1 ? '1 cartão' : `${cardsCount} cartões`}
+        </p>
+      </div>
+      <div className="limit-ring-body">
+        <div className="limit-ring-wrap" role="img" aria-label={
+          pct !== null
+            ? `Limite total ${formatBRL(totalLimit)}, consumido ${formatBRL(totalUsed)} (${pct}%), disponível ${formatBRL(available)}`
+            : `Limite total ${formatBRL(totalLimit)}, consumido ${formatBRL(totalUsed)}`
+        }>
+          <svg viewBox="0 0 132 132" className="limit-ring-svg" aria-hidden>
+            <defs>
+              <linearGradient id="limit-ring-grad" x1="0%" y1="0%" x2="100%" y2="100%">
+                <stop offset="0%" stopColor="#6ea8ff" />
+                <stop offset="100%" stopColor="#a78bfa" />
+              </linearGradient>
+            </defs>
+            <circle className="limit-ring-track" cx="66" cy="66" r={R} />
+            <circle
+              className="limit-ring-arc"
+              cx="66"
+              cy="66"
+              r={R}
+              strokeDasharray={CIRC}
+              strokeDashoffset={CIRC * (1 - fraction)}
+            />
+          </svg>
+          <div className="limit-ring-center">
+            <span className="limit-ring-pct">{centerMain}</span>
+            <span className="limit-ring-pct-sub">{centerSub}</span>
+          </div>
+        </div>
+        <div className="limit-ring-legend">
+          <div className="limit-ring-row">
+            <span className="limit-ring-dot used" aria-hidden />
+            <span className="limit-ring-kv">
+              <span className="limit-ring-label">Consumido</span>
+              <strong>{money(totalUsed)}</strong>
+            </span>
+          </div>
+          <div className="limit-ring-row">
+            <span className="limit-ring-dot avail" aria-hidden />
+            <span className="limit-ring-kv">
+              <span className="limit-ring-label">Disponível</span>
+              <strong className={dataReady && available < 0 ? 'limit-ring-neg' : undefined}>
+                {money(available)}
+              </strong>
+            </span>
+          </div>
+          <div className="limit-ring-row total">
+            <span className="limit-ring-dot total" aria-hidden />
+            <span className="limit-ring-kv">
+              <span className="limit-ring-label">Limite total</span>
+              <strong>{money(totalLimit)}</strong>
+            </span>
+          </div>
+        </div>
+      </div>
+      {note && <p className="limit-ring-note">{note}</p>}
+    </div>
+  );
+}
 
 export default function CardsV2(props: CardsV2Props) {
   const { open, onClose, initialCardId, onInitialCardConsumed, month, data, accounts, onRefresh, onToast } =
@@ -150,6 +279,24 @@ export default function CardsV2(props: CardsV2Props) {
     for (const a of accounts) if (a.pluggyId) m.set(a.pluggyId, a);
     return m;
   }, [accounts]);
+  // Totais do anel de limite: mesma fonte da lista (cards + summary.cards
+  // já carregados — nenhuma chamada nova). Ver definições em LimitRing.
+  const limitTotals = useMemo(() => {
+    let totalLimit = 0;
+    let totalUsed = 0;
+    let usedNoLimit = 0;
+    for (const card of cards) {
+      const inv = invoiceByCard.get(card.id);
+      if (card.limit > 0) {
+        totalLimit += card.limit;
+        totalUsed += inv ? (card.limit * inv.limitUsedPct) / 100 : 0;
+      } else if (inv && inv.invoiceTotal > 0) {
+        usedNoLimit += inv.invoiceTotal;
+        totalUsed += inv.invoiceTotal;
+      }
+    }
+    return { totalLimit, totalUsed, usedNoLimit };
+  }, [cards, invoiceByCard]);
   const itemById = useMemo(() => new Map(items.map((i) => [i.itemId, i])), [items]);
   const activeItems = useMemo(() => items.filter((i) => i.status === 'ACTIVE'), [items]);
   const pluggyUsed = Math.min(activeItems.length, PLUGGY_LIMIT);
@@ -466,8 +613,18 @@ export default function CardsV2(props: CardsV2Props) {
             })
           )}
 
-          {/* ── Mini-mapa de ATMs (só nesta tela; Leaflet sob demanda) ── */}
-          {visible && <AtmMap />}
+          {/* ── Anel de limite total (no lugar do antigo mini-mapa) ──
+              Só depois de carregar: durante o loading/erro os zeros
+              mentiriam (o card de loading/erro acima já explica). */}
+          {!(loadingCards && cards.length === 0) && !loadError && (
+            <LimitRing
+              cardsCount={cards.length}
+              totalLimit={limitTotals.totalLimit}
+              totalUsed={limitTotals.totalUsed}
+              usedNoLimit={limitTotals.usedNoLimit}
+              dataReady={data !== null}
+            />
+          )}
 
           <p
             style={{
