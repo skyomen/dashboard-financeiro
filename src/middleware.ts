@@ -30,5 +30,8 @@ export const config = {
   // sessão) e se autentica pela assinatura HMAC — por isso fica FORA do
   // middleware. A verificação da assinatura acontece na própria rota
   // (fail-closed em produção quando o segredo não está definido).
-  matcher: ['/((?!login|api/auth|api/pluggy/webhook|_next/static|_next/image|favicon.ico).*)'],
+  // A rota de cron (§8.18, sincronização diária das 17h) é chamada pela
+  // Vercel Cron, também sem cookie, e se autentica pelo CRON_SECRET
+  // (Authorization: Bearer) na própria rota, fail-closed sem o segredo.
+  matcher: ['/((?!login|api/auth|api/pluggy/webhook|api/cron/sync|_next/static|_next/image|favicon.ico).*)'],
 };
