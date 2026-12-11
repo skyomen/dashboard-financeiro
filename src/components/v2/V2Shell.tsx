@@ -38,6 +38,7 @@ import type {
   Transaction,
 } from '@/lib/types';
 import {
+  deleteTransaction as deleteTransactionApi,
   fetchBootstrap,
   fetchProfile,
   setPassword,
@@ -443,7 +444,10 @@ export default function V2Shell() {
   }, []);
 
   const load = useCallback(
-    async (m: string, opts?: { force?: boolean }) => {
+    async (
+      m: string,
+      opts?: { force?: boolean; silentError?: boolean },
+    ): Promise<boolean> => {
       const seq = ++loadSeqRef.current;
       const cached = cacheRef.current.get(m);
       if (cached && !opts?.force) {
@@ -475,13 +479,17 @@ export default function V2Shell() {
           applyBootstrap(b);
           setLoading(false);
         }
+        return true;
       } catch (err) {
-        if (seq !== loadSeqRef.current || monthRef.current !== m) return;
+        if (seq !== loadSeqRef.current || monthRef.current !== m) return false;
         setLoading(false);
         if (cacheRef.current.has(m)) {
           // Já há dado na tela: ele fica (nada some, nada finge que
           // atualizou) e o usuário sabe que a atualização falhou.
-          showToast('Não consegui atualizar agora — mostrando os dados já carregados.');
+          // silentError: quem chamou (exclusão) avisa do seu jeito.
+          if (!opts?.silentError) {
+            showToast('Não consegui atualizar agora — mostrando os dados já carregados.');
+          }
         } else {
           setData(null);
           setTransactions([]);
@@ -493,6 +501,7 @@ export default function V2Shell() {
           setHints([]);
           setLoadError(friendlyError(err, 'Falha ao carregar os dados.'));
         }
+        return false;
       }
     },
     [applyBootstrap, showToast],
@@ -502,7 +511,9 @@ export default function V2Shell() {
     load(month);
   }, [month, load]);
 
-  const refresh = useCallback(() => load(month, { force: true }), [load, month]);
+  const refresh = useCallback(async () => {
+    await load(month, { force: true });
+  }, [load, month]);
 
   /* Lançamento salvo: entra na lista na hora (otimista) e o bootstrap
      revalida em background. Se a revalidação falhar, o lançamento
@@ -526,6 +537,44 @@ export default function V2Shell() {
       void load(month, { force: true });
     },
     [load, month],
+  );
+
+  /* Excluir lançamento manual: some da lista e do cache do mês na
+     hora (otimista); se a API recusar/falhar, rollback completo
+     (lista + cache) e o erro sobe para a tela avisar. Confirmado no
+     servidor, os outros meses em cache são invalidados (projeção/
+     comprometido mudam) e o mês atual revalida: se a revalidação
+     falhar, o lançamento NÃO ressuscita (o cache já está sem ele) e
+     devolve false para a tela avisar que os totais podem não ter
+     atualizado. */
+  const handleTransactionDeleted = useCallback(
+    async (tx: Transaction): Promise<boolean> => {
+      const prevTransactions = transactions;
+      const prevCache = new Map(cacheRef.current);
+      // Invalida revalidação em voo: ela traria o lançamento de volta.
+      loadSeqRef.current += 1;
+      const next = prevTransactions.filter((t) => t.id !== tx.id);
+      setTransactions(next);
+      const cached = cacheRef.current.get(month);
+      if (cached) {
+        cacheRef.current.set(month, {
+          ...cached,
+          transactions: cached.transactions.filter((t) => t.id !== tx.id),
+        });
+      }
+      try {
+        await deleteTransactionApi(tx.id);
+      } catch (err) {
+        setTransactions(prevTransactions);
+        cacheRef.current = prevCache;
+        throw err;
+      }
+      for (const key of [...cacheRef.current.keys()]) {
+        if (key !== month) cacheRef.current.delete(key);
+      }
+      return load(month, { force: true, silentError: true });
+    },
+    [load, month, transactions],
   );
 
   /* Conta manual criada: entra na lista na hora; bootstrap revalida. */
@@ -666,6 +715,7 @@ export default function V2Shell() {
               onRefresh={refresh}
               onToast={showToast}
               onOpenAdd={() => setAddOpen(true)}
+              onDeleteTransaction={handleTransactionDeleted}
             />
           </div>
         )}

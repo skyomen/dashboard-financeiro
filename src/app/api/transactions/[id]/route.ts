@@ -59,3 +59,32 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
     return NextResponse.json({ error: message }, { status });
   }
 }
+
+/**
+ * DELETE /api/transactions/[id] — exclui um lançamento MANUAL (criado
+ * no app), com suas referências (override/flag daquele id; a regra
+ * aprendida genérica fica). Importado da conexão com o banco é
+ * recusado (403 amigável) — ele voltaria no próximo sync. Inexistente
+ * ou de outro usuário: 404 amigável, sem vazar existência alheia.
+ * Autenticado como toda rota de dados/ação (requireSession); o escopo
+ * de dono é o userId da sessão conferido no provedor.
+ */
+export async function DELETE(req: NextRequest, { params }: { params: { id: string } }) {
+  const auth = await requireSession(req);
+  if (!auth.ok) return auth.response;
+  const id = decodeURIComponent(params.id);
+  if (!id) return NextResponse.json({ error: 'Movimentação não identificada.' }, { status: 400 });
+  try {
+    await getFinanceProvider().deleteTransaction(id, auth.userId);
+    return NextResponse.json({ ok: true });
+  } catch (err) {
+    logApiError('[api/transactions] DELETE falhou:', err);
+    const message = friendlyErrorMessage(err, 'Não foi possível excluir o lançamento. Tente de novo.');
+    const status = message.includes('não encontrada')
+      ? 404
+      : message.startsWith('Lançamento importado')
+        ? 403
+        : 500;
+    return NextResponse.json({ error: message }, { status });
+  }
+}

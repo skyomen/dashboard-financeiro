@@ -153,7 +153,13 @@
 .v2 .promo p {font-size:13.5px;color:var(--ink-72);margin-top:3px;line-height:1.4}
 .v2 .promo .art {font-size:45px;flex:none}
 .v2 .promo .x {position:absolute;top:6px;right:8px;width:32px;height:32px;min-height:32px;color:var(--ink-55);font-size:15px}
-.v2 .tx {display:flex;gap:13px;align-items:flex-start;padding:13px 2px;border-bottom:1px solid rgba(255,255,255,.06);width:100%;text-align:left}
+/* Valor centralizado verticalmente na linha (relato do usuário no
+   celular, 2026-12-11): com align-items:flex-start (herdado da
+   prévia) o valor colava no topo, desalinhado do bloco
+   descrição+sub. center alinha avatar, bloco e valor pelo centro da
+   linha — inclusive com descrição quebrando em 2+ linhas. A classe é
+   compartilhada: Movimentações, recentes da Home e Busca. */
+.v2 .tx {display:flex;gap:13px;align-items:center;padding:13px 2px;border-bottom:1px solid rgba(255,255,255,.06);width:100%;text-align:left}
 .v2 .tx:last-child {border-bottom:0}
 .v2 .tx .tav {width:46px;height:46px;border-radius:50%;flex:none;display:grid;place-items:center;font-weight:700;font-size:14px;background:var(--surface-strong);position:relative}
 .v2 .tx.tx-in .tav {box-shadow:0 0 0 1.5px rgba(46,230,168,.45),0 6px 18px rgba(46,230,168,.30)}

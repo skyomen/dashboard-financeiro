@@ -157,6 +157,23 @@ export interface Transaction {
   /** Como a classificação chegou aqui: detectada por padrão, marcada pelo
    * usuário, ou herdada de uma regra aprendida com uma marcação anterior. */
   recurrenceSource?: 'auto' | 'manual' | 'learned';
+  /** Origem do lançamento: true = criado manualmente no app (pode ser
+   * excluído); false = importado da conexão com o banco (Open Finance),
+   * que NÃO pode ser excluído aqui. Campo enxuto e honesto — o id da
+   * Pluggy nunca vai para a tela. Ausente = origem desconhecida, tratado
+   * como importado (não excluível) por segurança. */
+  manual?: boolean;
+}
+
+/** Prefixo dos ids de lançamento criado manualmente no app
+ * (createTransaction dos provedores). É a marca de origem dos registros
+ * antigos: o sync gravava o id da Pluggy como `id` sem preencher a
+ * coluna pluggyId, então pluggyId nulo sozinho NÃO prova que é manual —
+ * importado antigo também tem pluggyId nulo. Manual de verdade é
+ * pluggyId vazio E id com este prefixo (ids da Pluggy são UUIDs). */
+export const MANUAL_TX_ID_PREFIX = 'tx-manual-';
+export function isManualTransactionId(id: string): boolean {
+  return id.startsWith(MANUAL_TX_ID_PREFIX);
 }
 
 export interface Installment {

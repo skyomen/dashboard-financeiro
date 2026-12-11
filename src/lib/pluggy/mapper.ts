@@ -21,6 +21,8 @@ export function mapPluggyTransaction(t: PluggyTransaction, cardId?: string): Tra
     totalInstallments: meta?.totalInstallments,
     billForecast: meta?.billForecastDate as MonthKey | undefined,
     paymentType: meta?.paymentType,
+    // Importado da conexão com o banco: nunca excluível pelo app.
+    manual: false,
   };
 }
 

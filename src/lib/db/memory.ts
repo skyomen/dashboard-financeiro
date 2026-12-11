@@ -82,6 +82,17 @@ export class MemoryRepository implements FinanceRepository {
     this.txOverrides.set(tx.id, { ...tx });
     return tx;
   }
+  async deleteTransaction(_userId: string, id: string): Promise<boolean> {
+    // Usuário único em memória (mesmo padrão dos demais métodos daqui);
+    // o escopo de dono é conferido no provedor/rota.
+    const had =
+      this.transactions.delete(id) || this.txOverrides.delete(id) || this.txFlags.delete(id);
+    // Garante a limpeza completa mesmo se o primeiro delete já deu true.
+    this.transactions.delete(id);
+    this.txOverrides.delete(id);
+    this.txFlags.delete(id);
+    return had;
+  }
 
   async listInstallments(_userId: string, month: string): Promise<Installment[]> {
     const out: Installment[] = [];

@@ -120,6 +120,9 @@ export class PluggyFinanceProvider implements FinanceProvider {
   getRecurrenceSuggestions(month: MonthKey): Promise<RecurrenceSuggestion[]> {
     return this.delegate.getRecurrenceSuggestions(month);
   }
+  deleteTransaction(id: string, ownerId?: string): Promise<void> {
+    return this.delegate.deleteTransaction(id, ownerId);
+  }
   flagTransaction(
     id: string,
     flags: { isRecurring?: boolean; isFixed?: boolean },

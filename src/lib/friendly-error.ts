@@ -60,6 +60,8 @@ const FRIENDLY_PATTERNS: RegExp[] = [
   /^O tipo da conta precisa/,
   /^O nome da conta é muito longo\./,
   /^Conta não encontrada\. Escolha/,
+  // Excluir lançamento (2026-12-11): importado não é excluível aqui.
+  /^Lançamento importado do banco não pode ser excluído aqui\./,
   // Rodada 3 entrega 4: sessões por aparelho + troca de senha.
   /^Sua sessão (expirou|foi encerrada)/,
   /^Não foi possível confirmar sua sessão/,

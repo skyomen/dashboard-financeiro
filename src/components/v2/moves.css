@@ -659,3 +659,42 @@
   color: var(--ink-55);
   margin-top: 1px;
 }
+
+/* ── Excluir lançamento manual (2026-12-11) ──────────────────────────
+   Destrutivo discreto, fiel à v2: texto vermelho sem fundo pesado na
+   sheet de edição; na confirmação, o botão Excluir ganha fundo
+   vermelho translúcido (glass), sem exagero. */
+.v2 .mv-delete-btn {
+  width: 100%;
+  margin-top: 12px;
+  padding: 12px;
+  min-height: 46px;
+  border-radius: 999px;
+  background: rgba(255, 107, 94, 0.1);
+  border: 1px solid rgba(255, 107, 94, 0.32);
+  color: var(--red);
+  font-family: var(--font-v2);
+  font-size: 15.5px;
+  font-weight: 600;
+  transition: transform 0.12s ease, background 0.2s ease, opacity 0.2s;
+}
+.v2 .mv-delete-btn:active {
+  transform: scale(0.97);
+  background: rgba(255, 107, 94, 0.18);
+}
+.v2 .mv-delete-note {
+  margin-top: 12px;
+  padding: 11px 14px;
+  border-radius: 14px;
+  background: var(--surface-soft);
+  border: 1px solid var(--stroke);
+  font-size: 13.5px;
+  color: var(--ink-55);
+  line-height: 1.5;
+  text-align: center;
+}
+.v2 .cta.mv-delete-confirm {
+  background: rgba(255, 107, 94, 0.22);
+  color: #ffd9d4;
+  border-color: rgba(255, 107, 94, 0.4);
+}

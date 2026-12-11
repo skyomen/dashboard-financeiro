@@ -163,6 +163,14 @@ export async function updateTransaction(
   return transaction;
 }
 
+/** Exclui um lançamento manual (DELETE /api/transactions/[id]).
+ * Importado do banco é recusado pelo servidor com erro amigável. */
+export async function deleteTransaction(id: string): Promise<void> {
+  await apiFetch<{ ok: boolean }>(`/api/transactions/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+  });
+}
+
 export async function flagTransaction(
   id: string,
   flags: { isRecurring?: boolean; isFixed?: boolean },

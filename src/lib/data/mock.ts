@@ -16,7 +16,7 @@ import type {
   Transaction,
   UserProfile,
 } from '@/lib/types';
-import { PAYMENT_METHOD_LABELS } from '@/lib/types';
+import { isManualTransactionId, PAYMENT_METHOD_LABELS } from '@/lib/types';
 import { validateProfilePatch } from '@/lib/profile';
 import { addMonths, currentMonthKey, monthSeed } from '@/lib/month';
 import {
@@ -157,6 +157,8 @@ function rawTransactionsFor(month: MonthKey): Transaction[] {
       paymentType: 'SINGLE' as const,
       channel: def.channel,
       accountLabel: def.accountLabel,
+      // Fictícia do mock simula lançamento importado: não excluível.
+      manual: false,
     };
   });
   /* TAREFA 6 · F9 (MOCK APENAS — não afeta produção): a receita do mês
@@ -177,6 +179,7 @@ function rawTransactionsFor(month: MonthKey): Transaction[] {
     paymentType: 'SINGLE' as const,
     channel: 'pix',
     accountLabel: 'Conta corrente',
+    manual: false,
   });
   return txs;
 }
@@ -551,7 +554,7 @@ export class MockFinanceProvider implements FinanceProvider {
         flag?.isRecurring ?? ov?.isRecurring ?? rule?.isRecurring ?? base.isRecurring ?? false;
       const isFixed = flag?.isFixed ?? ov?.isFixed ?? rule?.isFixed ?? base.isFixed ?? false;
       const recurrenceSource = flag ? 'manual' : rule ? 'learned' : undefined;
-      out.push({ ...base, isRecurring, isFixed, recurrenceSource });
+      out.push({ ...base, isRecurring, isFixed, recurrenceSource, manual: isManualTransactionId(tx.id) });
     }
     // Overrides cuja data entrou neste mês vindos de outro mês (a edição
     // mudou a data): o lançamento passa a aparecer aqui.
@@ -565,6 +568,7 @@ export class MockFinanceProvider implements FinanceProvider {
         isRecurring: flag?.isRecurring ?? ov.isRecurring ?? rule?.isRecurring ?? false,
         isFixed: flag?.isFixed ?? ov.isFixed ?? rule?.isFixed ?? false,
         recurrenceSource: flag ? 'manual' : rule ? 'learned' : undefined,
+        manual: isManualTransactionId(ov.id),
       });
     }
     // Ordem padrão da tabela: por data de lançamento, os mais recentes
@@ -676,6 +680,29 @@ export class MockFinanceProvider implements FinanceProvider {
     return detectRecurrences(txs).filter(
       (s) => !dismissed.includes(s.id) && !confirmed.includes(s.id),
     );
+  }
+
+  async deleteTransaction(id: string, ownerId?: string): Promise<void> {
+    if (ownerId !== undefined && ownerId !== USER_ID) {
+      throw new Error('Movimentação não encontrada.');
+    }
+    const repo = getRepository();
+    const override = (await repo.listTxOverrides(USER_ID)).find((o) => o.id === id);
+    if (isManualTransactionId(id)) {
+      // Manual no mock vive como override; sem override, não existe.
+      if (!override) throw new Error('Movimentação não encontrada.');
+      await repo.deleteTransaction(USER_ID, id);
+      return;
+    }
+    // Fictícia do modelo (simula importado) ou override dela: existe,
+    // mas não é excluível — mesma recusa do provedor real.
+    const month = id.split(':')[1];
+    const exists =
+      Boolean(override) ||
+      (/^\d{4}-\d{2}$/.test(month ?? '') &&
+        rawTransactionsFor(month).some((t) => t.id === id));
+    if (!exists) throw new Error('Movimentação não encontrada.');
+    throw new Error('Lançamento importado do banco não pode ser excluído aqui.');
   }
 
   async flagTransaction(
@@ -830,6 +857,7 @@ export class MockFinanceProvider implements FinanceProvider {
       isFixed: input.isFixed ?? false,
       recurrenceSource:
         input.isRecurring !== undefined || input.isFixed !== undefined ? 'manual' : undefined,
+      manual: true,
     };
     await getRepository().saveTxOverride(USER_ID, tx);
     return tx;

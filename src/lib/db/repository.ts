@@ -173,6 +173,13 @@ export interface FinanceRepository {
    * movimentações geradas (mock) ou sincronizadas (Pluggy). */
   listTxOverrides(userId: string): Promise<Transaction[]>;
   saveTxOverride(userId: string, tx: Transaction): Promise<Transaction>;
+  /** Apaga o lançamento e suas referências diretas (tx_override e
+   * tx_flag daquele id), sempre escopado por userId. A regra aprendida
+   * genérica (recurrence_rules, por descrição) NÃO é apagada: ela vale
+   * para os próximos lançamentos iguais, não só para este. Devolve
+   * true se algo foi apagado. Quem decide se PODE apagar (só manual) é
+   * o provedor, antes de chamar. */
+  deleteTransaction(userId: string, id: string): Promise<boolean>;
   // Parcelas
   listInstallments(userId: string, month: string): Promise<Installment[]>;
   /** Definições de parcelamento que se sobrepõem ao intervalo de meses,

@@ -43,6 +43,7 @@ import type {
 import { installmentInMonth } from '@/lib/db/repository';
 import { fullName, normalizeEmail, normalizeName } from '@/lib/auth/password';
 import type { Card, FixedBill, Installment, InstallmentDef, Transaction } from '@/lib/types';
+import { isManualTransactionId } from '@/lib/types';
 
 /** Usuário único do app (ver docs/data-model.md). */
 export const DEFAULT_USER_ID = 'default';
@@ -152,7 +153,9 @@ const CARD_SELECT = {
   limit: true, closeDay: true, dueDay: true, recurringCost: true,
 } as const;
 const TX_SELECT = {
-  id: true, cardId: true, description: true, category: true, amount: true,
+  // pluggyId entra SÓ para derivar `manual` (origem) — nunca sai daqui:
+  // toTransaction devolve o booleano, não o id da Pluggy.
+  id: true, pluggyId: true, cardId: true, description: true, category: true, amount: true,
   date: true, type: true, status: true, installmentNumber: true,
   totalInstallments: true, billForecast: true, paymentType: true,
   channel: true, accountLabel: true, isRecurring: true, isFixed: true,
@@ -250,6 +253,10 @@ function toTransaction(row: TxRow): Transaction {
     isRecurring: row.isRecurring,
     isFixed: row.isFixed,
     recurrenceSource: row.recurrenceSource as Transaction['recurrenceSource'],
+    // Manual de verdade: sem pluggyId E id criado pelo app. Importado
+    // antigo tem pluggyId nulo (o sync não preenchia a coluna), mas o
+    // id é o UUID da Pluggy — não casa o prefixo e fica não-excluível.
+    manual: !row.pluggyId && isManualTransactionId(row.id),
   };
 }
 
@@ -272,6 +279,11 @@ function toTransactionOverride(row: TxOverrideRow): Transaction {
     accountLabel: row.accountLabel ?? undefined,
     isRecurring: row.isRecurring,
     isFixed: row.isFixed,
+    // O override não guarda a origem; ela se deriva do id original
+    // (manual nasce com o prefixo do app; importado, com o UUID da
+    // Pluggy). Quando há linha base, mergeTransactions usa a origem
+    // da base — esta aqui cobre o override sozinho no intervalo.
+    manual: isManualTransactionId(row.txId),
   };
 }
 
@@ -477,6 +489,15 @@ export class PrismaFinanceRepository implements FinanceRepository {
       txs.map((tx) => {
         const data = {
           userId,
+          // Origem persistida: importado grava pluggyId = id da Pluggy
+          // (antes a coluna ficava nula também para importado, e a
+          // origem só se lia pelo prefixo do id); manual grava nulo.
+          // manual indefinido não toca a coluna.
+          ...(tx.manual === false
+            ? { pluggyId: tx.id }
+            : tx.manual === true
+              ? { pluggyId: null }
+              : {}),
           cardId: tx.cardId ?? null,
           description: tx.description,
           category: tx.category,
@@ -541,6 +562,18 @@ export class PrismaFinanceRepository implements FinanceRepository {
       select: TX_OVERRIDE_SELECT,
     });
     return toTransactionOverride(row);
+  }
+
+  async deleteTransaction(userId: string, id: string): Promise<boolean> {
+    // Uma transação de banco só: lançamento + override + flag daquele
+    // id, tudo escopado por userId. A regra aprendida genérica
+    // (recurrence_rules) fica — ela classifica os próximos iguais.
+    const [flags, overrides, txs] = await this.db.$transaction([
+      this.db.txFlag.deleteMany({ where: { userId, txId: id } }),
+      this.db.txOverride.deleteMany({ where: { userId, txId: id } }),
+      this.db.transaction.deleteMany({ where: { userId, id } }),
+    ]);
+    return flags.count + overrides.count + txs.count > 0;
   }
 
   // ── Parcelas ───────────────────────────────────────────────────────────

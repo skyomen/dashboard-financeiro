@@ -584,6 +584,7 @@ export class DbFinanceProvider implements FinanceProvider {
       isFixed: input.isFixed ?? false,
       recurrenceSource:
         input.isRecurring !== undefined || input.isFixed !== undefined ? 'manual' : undefined,
+      manual: true,
     };
     await this.repo.upsertTransactions(USER_ID, [tx]);
     if (input.isRecurring !== undefined || input.isFixed !== undefined) {
@@ -683,6 +684,31 @@ export class DbFinanceProvider implements FinanceProvider {
       });
     }
     return updated;
+  }
+
+  async deleteTransaction(id: string, ownerId?: string): Promise<void> {
+    // Dono: os dados da casa são do usuário 'default'; sessão de outro
+    // usuário não enxerga o lançamento (404 sem vazar existência).
+    if (ownerId !== undefined && ownerId !== USER_ID) {
+      throw new Error('Movimentação não encontrada.');
+    }
+    const [base, overrides] = await Promise.all([
+      this.repo.getTransactionById(USER_ID, id),
+      this.repo.listTxOverrides(USER_ID),
+    ]);
+    const override = overrides.find((o) => o.id === id);
+    if (!base && !override) throw new Error('Movimentação não encontrada.');
+    // Só manual exclui. A origem vem da linha base quando ela existe
+    // (override de importado continua importado); override sozinho
+    // deriva do id. Importado é recusado, nunca apagado por aqui —
+    // ele volta no próximo sync e a exclusão seria mentira.
+    const manual = base ? base.manual === true : override?.manual === true;
+    if (!manual) {
+      throw new Error('Lançamento importado do banco não pode ser excluído aqui.');
+    }
+    // Apaga lançamento + override + flag daquele id. A regra aprendida
+    // genérica (por descrição) fica: classifica os próximos iguais.
+    await this.repo.deleteTransaction(USER_ID, id);
   }
 
   async flagTransaction(

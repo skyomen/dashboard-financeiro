@@ -47,6 +47,11 @@ export interface MovesV2Props {
   onToast: (msg: string) => void;
   /** Abre a MESMA sheet Adicionar da Home (estado no shell). */
   onOpenAdd: () => void;
+  /** Exclui lançamento manual (otimista no shell, com rollback).
+   * Resolve true = totais revalidados; false = excluído no servidor,
+   * mas a revalidação falhou (totais podem estar velhos). Rejeita =
+   * nada foi excluído e a lista já voltou ao que era. */
+  onDeleteTransaction: (tx: Transaction) => Promise<boolean>;
 }
 
 /** 24 meses do strip da Home: jan/2026 – dez/2027. */
@@ -61,6 +66,11 @@ interface SourceOption {
   cardId?: string;
   accountId?: string;
   accountLabel?: string;
+}
+
+function dateFullBR(iso: string): string {
+  const [y, m, d] = iso.slice(0, 10).split('-');
+  return `${d}/${m}/${y}`;
 }
 
 function dateBR(iso: string): string {
@@ -116,6 +126,7 @@ export default function MovesV2(props: MovesV2Props) {
     onRefresh,
     onToast,
     onOpenAdd,
+    onDeleteTransaction,
   } = props;
 
   /* ── Filtros (combinam; o badge conta quantos estão ativos) ── */
@@ -157,12 +168,17 @@ export default function MovesV2(props: MovesV2Props) {
   const [edSource, setEdSource] = useState<SourceKey>('');
   const [saving, setSaving] = useState(false);
   const [flagging, setFlagging] = useState(false);
+  /* Exclusão de lançamento manual: confirmação dentro da própria
+     sheet de edição (troca o conteúdo, sem empilhar outra folha). */
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [deleting, setDeleting] = useState(false);
 
   const [resolvingId, setResolvingId] = useState<string | null>(null);
 
   // Trocar de mês fecha os sheets (o lançamento editado pertence a outro mês).
   useEffect(() => {
     setEditing(null);
+    setConfirmingDelete(false);
     setFiltersOpen(false);
   }, [month]);
 
@@ -286,6 +302,7 @@ export default function MovesV2(props: MovesV2Props) {
 
   /* ── Edição ── */
   function openEdit(tx: Transaction) {
+    setConfirmingDelete(false);
     setEditing(tx);
     setEdDesc(tx.description);
     setEdAmount(fmtAmountInput(tx.amount));
@@ -373,6 +390,29 @@ export default function MovesV2(props: MovesV2Props) {
       onToast(friendlyError(err, 'Não consegui marcar o lançamento.'));
     } finally {
       setFlagging(false);
+    }
+  }
+
+  async function confirmDelete() {
+    if (!editing || deleting) return;
+    const tx = editing;
+    setDeleting(true);
+    try {
+      const revalidated = await onDeleteTransaction(tx);
+      setConfirmingDelete(false);
+      setEditing(null);
+      onToast(
+        revalidated
+          ? 'Lançamento excluído'
+          : 'Excluído, mas os totais podem não ter atualizado',
+      );
+    } catch (err) {
+      // Rollback já feito no shell: o lançamento está de volta na
+      // lista; a sheet continua aberta para tentar de novo ou cancelar.
+      setConfirmingDelete(false);
+      onToast(friendlyError(err, 'Não consegui excluir o lançamento.'));
+    } finally {
+      setDeleting(false);
     }
   }
 
@@ -491,12 +531,52 @@ export default function MovesV2(props: MovesV2Props) {
       </Sheet>
 
       {/* ── Folha de edição (card sobre a página, nunca inline) ── */}
-      <Scrim open={!!editing} onClick={() => setEditing(null)} />
+      <Scrim
+        open={!!editing}
+        onClick={() => {
+          setEditing(null);
+          setConfirmingDelete(false);
+        }}
+      />
       <Sheet open={!!editing} keepMounted ariaLabel="Editar lançamento">
         <div className="grab" />
-        <h3>Editar lançamento</h3>
-        <p className="sub">Altere e salve — a lista reordena pela data de lançamento.</p>
-        {editingShown && (
+        {confirmingDelete && editingShown ? (
+          <>
+            <h3>Excluir lançamento?</h3>
+            <p className="sub">
+              Você vai apagar{' '}
+              <strong>
+                {editingShown.description} · {editingShown.type === 'CREDIT' ? '+' : '−'}
+                {formatBRL(editingShown.amount)} · {dateFullBR(editingShown.date)}
+              </strong>
+              . Os totais do mês recalculam sem ele e não dá para desfazer.
+            </p>
+            <div style={{ display: 'flex', gap: 10 }}>
+              <button
+                type="button"
+                className="cta ghosty"
+                style={{ flex: 1 }}
+                disabled={deleting}
+                onClick={() => setConfirmingDelete(false)}
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                className="cta mv-delete-confirm"
+                style={{ flex: 1.4 }}
+                disabled={deleting}
+                onClick={confirmDelete}
+              >
+                {deleting ? 'Excluindo…' : 'Excluir'}
+              </button>
+            </div>
+          </>
+        ) : (
+          <>
+            <h3>Editar lançamento</h3>
+            <p className="sub">Altere e salve — a lista reordena pela data de lançamento.</p>
+            {editingShown && (
           <>
             <div className="field">
               <label htmlFor="ed-desc">Descrição</label>
@@ -584,6 +664,24 @@ export default function MovesV2(props: MovesV2Props) {
                 {saving ? 'Salvando…' : 'Salvar'}
               </button>
             </div>
+
+            {/* Excluir: só lançamento manual. Importado do banco não
+                tem a ação — só a explicação, sem fingir que dá. */}
+            {editingShown.manual === true ? (
+              <button
+                type="button"
+                className="mv-delete-btn"
+                onClick={() => setConfirmingDelete(true)}
+              >
+                Excluir lançamento
+              </button>
+            ) : (
+              <p className="mv-delete-note">
+                Lançamento importado do banco não pode ser excluído aqui.
+              </p>
+            )}
+          </>
+            )}
           </>
         )}
       </Sheet>

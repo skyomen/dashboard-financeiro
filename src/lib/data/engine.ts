@@ -55,7 +55,7 @@ import type {
   ProjectionMonth,
   Transaction,
 } from '@/lib/types';
-import { PAYMENT_METHOD_LABELS } from '@/lib/types';
+import { isManualTransactionId, PAYMENT_METHOD_LABELS } from '@/lib/types';
 import { addMonths, formatBRL, monthLabel, monthShort, parseMonthKey } from '@/lib/month';
 import {
   clampDay,
@@ -175,7 +175,11 @@ export function mergeTransactions(
   const ruleByKey = new Map(rules.map((r) => [r.descriptionKey, r]));
   const flagById = new Map(flags.map((f) => [f.txId, f]));
   const overrideById = new Map(overrides.map((o) => [o.id, o]));
-  const apply = (tx: Transaction, isOverride: boolean): Transaction => {
+  const apply = (
+    tx: Transaction,
+    isOverride: boolean,
+    baseManual?: boolean,
+  ): Transaction => {
     const rule = ruleByKey.get(normalizeDescription(tx.description));
     const flag = flagById.get(tx.id);
     const manual = isOverride || tx.recurrenceSource === 'manual';
@@ -184,13 +188,17 @@ export function mergeTransactions(
     const isFixed =
       flag?.isFixed ?? (manual ? tx.isFixed : rule?.isFixed ?? tx.isFixed) ?? false;
     const recurrenceSource = flag ? 'manual' : rule && !manual ? 'learned' : tx.recurrenceSource;
-    return { ...tx, isRecurring, isFixed, recurrenceSource };
+    // Origem (excluível ou não): a linha base manda quando existe — o
+    // override de um importado continua importado. Sem base no
+    // intervalo, vale a origem do próprio override, derivada do id.
+    const originManual = baseManual ?? tx.manual ?? isManualTransactionId(tx.id);
+    return { ...tx, isRecurring, isFixed, recurrenceSource, manual: originManual };
   };
   const out: Transaction[] = [];
   const seen = new Set<string>();
   for (const tx of base) {
     const ov = overrideById.get(tx.id);
-    out.push(apply(ov ?? tx, Boolean(ov)));
+    out.push(apply(ov ?? tx, Boolean(ov), tx.manual));
     seen.add(tx.id);
   }
   // Overrides sem base no intervalo (a edição moveu a data para cá, ou a

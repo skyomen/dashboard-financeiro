@@ -112,6 +112,14 @@ export interface FinanceProvider {
     }>,
   ): Promise<Transaction>;
   /** Confirma (como fixa ou só recorrente) ou dispensa uma sugestão. */
+  /** Exclui um lançamento MANUAL (criado no app) e suas referências
+   * (flag e override daquele lançamento; a regra aprendida genérica por
+   * descrição fica). Importado da conexão com o banco é recusado com
+   * erro amigável; inexistente ou de outro usuário, "não encontrada"
+   * (sem vazar existência alheia). `ownerId` é o userId da sessão: os
+   * dados da casa são do usuário 'default' — sessão de outro usuário
+   * não enxerga nem exclui nada. */
+  deleteTransaction(id: string, ownerId?: string): Promise<void>;
   resolveSuggestion(
     id: string,
     action: 'confirm' | 'dismiss',
