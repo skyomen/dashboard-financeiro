@@ -45,6 +45,15 @@
  * e nenhum some: cada compra cai em exatamente um ciclo e cada ciclo
  * em exatamente um mês de despesas.
  *
+ * §8.10 (diferença fatura parcial × Total despesas): o total é o
+ * ciclo COMPLETO conhecido — lançados do ciclo − estornos do ciclo
+ * (crédito abate, como no banco; "pagamento recebido" não, quita o
+ * ciclo anterior) + parcelas do ciclo ainda sem lançamento — mais
+ * conta/manual e fixas do mês. A fatura "até o momento" do banco é
+ * só o lançado do ciclo: comparar os dois sem decompor mistura
+ * bases. Por isso summary.expenseBreakdown decompõe o total
+ * centavo a centavo e a Home mostra as parcelas sob o número.
+ *
  * A timeline "Próximos vencimentos" mantém, por desenho, a base de
  * CAIXA (o que vence em M: fatura vencida em M = despesas de M−1 no
  * cartão) e é rotulada assim na Home/Análise para não parecer
@@ -102,6 +111,7 @@ import type { RecurrenceRule, TxFlag } from '@/lib/db/repository';
 import { normalizeDescription } from '@/lib/data/recurrence';
 import {
   canonicalCategory,
+  isCardPaymentCredit,
   isInvoicePaymentDebit,
   isLearnableDescriptionKey,
   PENDING_CATEGORY,
@@ -133,6 +143,7 @@ export const CATEGORY_COLORS: { name: string; color: string }[] = [
   // Agregados do motor (não selecionáveis): parcelas sem transação e
   // fixas fora do cartão, que não têm categoria própria.
   { name: 'Compras parceladas', color: '#f472b6' },
+  { name: 'Estornos', color: '#34d399' },
   { name: 'Contas fixas', color: '#f2b84b' },
   { name: 'Casa', color: '#f2b84b' },
 ];
@@ -335,7 +346,13 @@ export function accountDebitDueDate(
  * cartão, é despesa de verdade e conta normalmente.
  */
 export function isCountedInvoicePayment(ds: FinanceDataset, tx: Transaction): boolean {
-  return ds.cards.length > 0 && isInvoicePaymentDebit(tx);
+  return (
+    ds.cards.length > 0 &&
+    isInvoicePaymentDebit(
+      tx,
+      ds.cards.flatMap((c) => [c.name, c.bankName ?? '']),
+    )
+  );
 }
 
 /** Débitos de conta/órfãos vencendo no mês, com a data de vencimento.
@@ -374,6 +391,10 @@ export interface InvoiceDetail {
   card: Card;
   invoiceTotal: number;
   txTotal: number;
+  /** Créditos do ciclo que ABATEM a fatura (estorno/reembolso/cashback),
+   * como no banco. O crédito "pagamento recebido" fica fora: quita o
+   * ciclo anterior, já contado no mês dele (§8.10). */
+  creditsTotal: number;
   /** Parcelas da definição que NÃO têm transação correspondente no ciclo
    * (quando a transação da parcela já está no ciclo, ela já conta no
    * txTotal — somar a definição também contaria duas vezes; o sync da
@@ -402,13 +423,54 @@ export function installmentAmountInInvoice(
   return total;
 }
 
-/** A transação é a parcela desta definição? (mesmo cartão, mesma
- * descrição normalizada e mesmo total de parcelas, quando informado). */
+/** Descrição normalizada sem a palavra "parcela" (o banco ora inclui
+ * "Parcela 3/10", ora não — os dígitos já saem na normalização). */
+function installmentNameKey(name: string): string {
+  return normalizeDescription(name)
+    .replace(/\bparcela\b/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/** Nomes de parcelamento equivalentes: iguais ou um contendo o outro
+ * ("amazon" × "amazon marketplace"), com mínimo de 4 caracteres para
+ * não casar genérico curto. */
+function installmentNamesMatch(a: string, b: string): boolean {
+  const ka = installmentNameKey(a);
+  const kb = installmentNameKey(b);
+  if (!ka || !kb) return false;
+  if (ka === kb) return true;
+  const [short, long] = ka.length <= kb.length ? [ka, kb] : [kb, ka];
+  return short.length >= 4 && long.includes(short);
+}
+
+/** A transação é a parcela desta definição? (mesmo cartão, descrição
+ * equivalente e mesmo total de parcelas, quando informado). Sem a
+ * equivalência por contenção (§8.10), "Amazon" lançado + definição
+ * "Amazon Parcela" dobravam a parcela no ciclo. */
 function isInstallmentTxOf(tx: Transaction, def: InstallmentDef): boolean {
   if (tx.cardId !== def.cardId || tx.type !== 'DEBIT') return false;
   if (tx.paymentType !== 'INSTALLMENT' && !tx.totalInstallments) return false;
   if (tx.totalInstallments && tx.totalInstallments !== def.total) return false;
-  return normalizeDescription(tx.description) === normalizeDescription(def.name);
+  return installmentNamesMatch(tx.description, def.name);
+}
+
+/** Créditos do cartão no ciclo que abatem a fatura (estorno etc.),
+ * sem o "pagamento recebido" do ciclo anterior. */
+export function cardCreditsInCycle(
+  ds: FinanceDataset,
+  card: Card,
+  start: string,
+  end: string,
+): Transaction[] {
+  return ds.transactions.filter(
+    (tx) =>
+      tx.cardId === card.id &&
+      tx.type === 'CREDIT' &&
+      tx.date >= start &&
+      tx.date <= end &&
+      !isCardPaymentCredit(tx),
+  );
 }
 
 /** Fatura do ciclo que fecha no mês: gastos do ciclo + parcelas do ciclo
@@ -423,20 +485,42 @@ export function invoiceDetail(
     (tx) => tx.cardId === card.id && tx.type === 'DEBIT' && tx.date >= start && tx.date <= end,
   );
   const txTotal = round2(cycleTxs.reduce((a, tx) => a + tx.amount, 0));
+  const creditsTotal = round2(
+    cardCreditsInCycle(ds, card, start, end).reduce((a, tx) => a + tx.amount, 0),
+  );
   let instTotal = 0;
+  const countedDefs: InstallmentDef[] = [];
   for (const def of ds.installmentDefs) {
     if (def.cardId !== card.id) continue;
     const amount = installmentAmountInInvoice(card, def, invoiceMonth);
     if (amount <= 0) continue;
     // Parcela já lançada como transação neste ciclo: já está no txTotal.
     if (cycleTxs.some((tx) => isInstallmentTxOf(tx, def))) continue;
+    // Definição duplicada do mesmo parcelamento (a descrição mudou
+    // entre syncs e nasceu uma segunda definição; a antiga nunca é
+    // apagada): mesmo total/valor/início/dia e nome equivalente —
+    // projeta uma vez só (§8.10).
+    if (
+      countedDefs.some(
+        (other) =>
+          other.total === def.total &&
+          other.monthlyAmount === def.monthlyAmount &&
+          other.startMonth === def.startMonth &&
+          other.chargeDay === def.chargeDay &&
+          installmentNamesMatch(other.name, def.name),
+      )
+    ) {
+      continue;
+    }
+    countedDefs.push(def);
     instTotal += amount;
   }
   const due = dueDateForInvoice(card, invoiceMonth);
   return {
     card,
-    invoiceTotal: round2(txTotal + instTotal),
+    invoiceTotal: round2(txTotal - creditsTotal + instTotal),
     txTotal,
+    creditsTotal,
     instTotal: round2(instTotal),
     cycleStart: start,
     cycleEnd: end,
@@ -566,8 +650,9 @@ export function expenseCycleWindows(ds: FinanceDataset, month: MonthKey): Expens
  * O débito "Pagamento de fatura" continua LISTADO no mês do
  * lançamento (não some da tela), mas fora dos totais — a fatura já
  * conta pelo ciclo. Ordenação: data desc, como o restante do app.
- * Soma das despesas listadas (sem pagamento de fatura) + fixas fora
- * do cartão + parcelas sem transação = Total despesas de M.
+ * Soma das despesas listadas (sem pagamento de fatura) − estornos
+ * do ciclo + fixas fora do cartão + parcelas sem transação =
+ * Total despesas de M.
  */
 export function transactionsForExpenseMonth(ds: FinanceDataset, month: MonthKey): Transaction[] {
   const windows = new Map(
@@ -716,15 +801,15 @@ export function categoriesFor(ds: FinanceDataset, month: MonthKey): CategoryResu
       (tx) => tx.cardId === card.id && tx.type === 'DEBIT' && tx.date >= start && tx.date <= end,
     );
     for (const tx of cycleTxs) add(tx.category, tx.amount, isOneOff(tx));
-    let instTotal = 0;
-    for (const def of ds.installmentDefs) {
-      if (def.cardId !== card.id) continue;
-      const amount = installmentAmountInInvoice(card, def, invoiceMonth);
-      if (amount <= 0) continue;
-      if (cycleTxs.some((tx) => isInstallmentTxOf(tx, def))) continue;
-      instTotal += amount;
+    // Mesma fatura do Total despesas (fonte única): parcelas sem
+    // lançamento + estornos abatendo (§8.10).
+    const detail = invoiceDetail(ds, card, invoiceMonth);
+    if (detail.instTotal > 0) add('Compras parceladas', detail.instTotal, false);
+    for (const credit of cardCreditsInCycle(ds, card, start, end)) {
+      const canon = canonicalCategory(credit.category);
+      const bucket = canon && canon !== 'Receita' ? canon : 'Estornos';
+      add(bucket, -credit.amount, isOneOff(credit));
     }
-    if (instTotal > 0) add('Compras parceladas', round2(instTotal), false);
   }
   for (const tx of accountDebitsLaunchedIn(ds, month)) {
     add(tx.category, tx.amount, isOneOff(tx));
@@ -737,7 +822,10 @@ export function categoriesFor(ds: FinanceDataset, month: MonthKey): CategoryResu
   if (fixedTotal > 0) add('Contas fixas', fixedTotal, false);
 
   const categories = [...byCat.entries()]
-    .filter(([, v]) => v > 0)
+    // Bucket negativo (estorno maior que o gasto da categoria no
+    // ciclo) continua visível: sem ele a soma das categorias não
+    // fecharia com o Total despesas.
+    .filter(([, v]) => v !== 0)
     .sort((a, b) => b[1] - a[1])
     .map(([name, amount], i) => ({
       categoryId: `cat-${i}`,
@@ -917,6 +1005,25 @@ export function summaryFor(
     totalFixed: expenses.totalFixed,
     totalAccount: expenses.totalAccount,
     totalExpenses: expenses.totalExpenses,
+    expenseBreakdown: {
+      cards: expenses.invoices.map((inv) => ({
+        cardId: inv.card.id,
+        cardName: inv.card.name,
+        cycleStart: inv.cycleStart,
+        cycleEnd: inv.cycleEnd,
+        dueDate: inv.dueDate,
+        launchedTotal: inv.txTotal,
+        creditsTotal: inv.creditsTotal,
+        installmentsTotal: inv.instTotal,
+        total: inv.invoiceTotal,
+      })),
+      totalCards: expenses.totalCards,
+      accountTotal: expenses.totalAccount,
+      accountCount: expenses.accountDebits.length,
+      fixedTotal: expenses.totalFixed,
+      fixedCount: expenses.fixed.length,
+      totalExpenses: expenses.totalExpenses,
+    },
     // Alias de compatibilidade: mesmo valor do Total despesas (§8.9).
     totalToPay: expenses.totalExpenses,
     expectedRevenue,

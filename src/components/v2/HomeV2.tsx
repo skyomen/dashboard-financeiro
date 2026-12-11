@@ -35,6 +35,7 @@ import { computeWealth } from '@/lib/v2/analysis';
 import type { DashboardResponse } from '@/lib/v2/api';
 import { BankMark, brandLogo, cardPresentation } from './cardLogos';
 import { cardLimitView } from '@/lib/card-limits';
+import { LoadingValue, SkeletonLine } from './LoadingValue';
 import {
   categoryIcon,
   IconAdd,
@@ -167,6 +168,11 @@ export default function HomeV2(props: HomeV2Props) {
   // true — por isso o uso abaixo exige !loadError: erro de conexão e
   // "sem dados" são mensagens diferentes e nunca aparecem juntas.
   const isEmpty = data?.isEmpty ?? true;
+  // §8.10 tarefa 1: enquanto o dado do mês não chegou (inicial ou
+  // troca de mês sem cache — `loading` do shell), os valores mostram
+  // skeleton, nunca o zero inicial nem o número do mês anterior.
+  // Erro sem dado mostra "—": zero só quando o dado real é zero.
+  const valuesError = !!loadError && !data;
   const currentKey = currentMonthKey();
   const monthName = monthLabel(month).split(' de ')[0].toLowerCase();
   const nextMonthName = monthLabel(addMonths(month, 1)).split(' de ')[0].toLowerCase();
@@ -515,22 +521,72 @@ export default function HomeV2(props: HomeV2Props) {
                     Total despesas · <span>{monthName}</span>
                   </p>
                   <p className="balance">
-                    <small>R$</small> <span>{fmtNum(totalExpensesShown)}</span>
+                    <small>R$</small> 
+                    <LoadingValue loading={loading} error={valuesError} width="3.8em">
+                      {fmtNum(totalExpensesShown)}
+                    </LoadingValue>
                   </p>
                   <button type="button" className="contas-pill" onClick={() => onSwitchTab('moves')}>
                     Contas <span style={{ color: 'var(--ink-55)' }}>›</span>
                   </button>
-                  <p className="hero-sub" style={{ lineHeight: 1.55 }}>
-                    Cartão do ciclo que vence em {nextMonthName}
-                    <br />+ conta, manuais e fixas de {monthName}
-                  </p>
+                  {/* Decomposição exata do total (§8.10): fecha centavo
+                      a centavo com o número grande — a fatura "até o
+                      momento" do banco é só o lançado do ciclo. */}
+                  {loading ? (
+                    <div className="hero-sub" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center' }} aria-hidden>
+                      <SkeletonLine width="78%" height={12} margin="4px 0" />
+                      <SkeletonLine width="64%" height={12} margin="4px 0" />
+                      <SkeletonLine width="52%" height={12} margin="4px 0" />
+                    </div>
+                  ) : summary?.expenseBreakdown ? (
+                    <p className="hero-sub" style={{ lineHeight: 1.55 }}>
+                      {summary.expenseBreakdown.cards.length === 1
+                        ? `Cartão · ciclo ${summary.expenseBreakdown.cards[0].cycleStart.slice(8, 10)}/${summary.expenseBreakdown.cards[0].cycleStart.slice(5, 7)}–${summary.expenseBreakdown.cards[0].cycleEnd.slice(8, 10)}/${summary.expenseBreakdown.cards[0].cycleEnd.slice(5, 7)} ${formatBRL(summary.expenseBreakdown.totalCards)}`
+                        : `Cartões · vencem em ${nextMonthName} ${formatBRL(summary.expenseBreakdown.totalCards)}`}
+                      <br />
+                      Conta/manual de {monthName} {formatBRL(summary.expenseBreakdown.accountTotal)}
+                      {' · '}fixas {formatBRL(summary.expenseBreakdown.fixedTotal)}
+                      {summary.expenseBreakdown.cards.some((c) => c.installmentsTotal > 0) && (
+                        <>
+                          <br />
+                          inclui parcelas do ciclo a lançar{' '}
+                          {formatBRL(
+                            summary.expenseBreakdown.cards.reduce(
+                              (a, c) => a + c.installmentsTotal,
+                              0,
+                            ),
+                          )}
+                        </>
+                      )}
+                      {summary.expenseBreakdown.cards.some((c) => c.creditsTotal > 0) && (
+                        <>
+                          <br />
+                          estornos abatendo{' '}
+                          {formatBRL(
+                            summary.expenseBreakdown.cards.reduce(
+                              (a, c) => a + c.creditsTotal,
+                              0,
+                            ),
+                          )}
+                        </>
+                      )}
+                    </p>
+                  ) : (
+                    <p className="hero-sub" style={{ lineHeight: 1.55 }}>
+                      Cartão do ciclo que vence em {nextMonthName}
+                      <br />+ conta, manuais e fixas de {monthName}
+                    </p>
+                  )}
                 </div>
               </div>
               <div className="slide" aria-hidden={slide !== 1}>
                 <div className="hero">
                   <p className="acct-label">Saldo atual · todas as contas</p>
                   <p className="balance">
-                    <small>R$</small> <span>{fmtNum(balanceShown)}</span>
+                    <small>R$</small> 
+                    <LoadingValue loading={loading} error={valuesError} width="3.8em">
+                      {fmtNum(balanceShown)}
+                    </LoadingValue>
                   </p>
                   <button type="button" className="contas-pill" onClick={() => onSwitchTab('moves')}>
                     Contas <span style={{ color: 'var(--ink-55)' }}>›</span>
@@ -542,16 +598,30 @@ export default function HomeV2(props: HomeV2Props) {
                 <div className="hero">
                   <p className="acct-label">Saldo previsto · fim do mês</p>
                   <p className="balance">
-                    <small>R$</small> <span>{fmtNum(projectedShown)}</span>
+                    <small>R$</small> 
+                    <LoadingValue loading={loading} error={valuesError} width="3.8em">
+                      {fmtNum(projectedShown)}
+                    </LoadingValue>
                   </p>
                   <button type="button" className="contas-pill" onClick={() => onSwitchTab('moves')}>
                     Contas <span style={{ color: 'var(--ink-55)' }}>›</span>
                   </button>
-                  <p className="hero-sub" style={{ lineHeight: 1.55 }}>
-                    Saldo atual {formatBRL(balanceBRL)}
-                    <br />+ receita prevista {formatBRL(expectedRevenue)}
-                    <br />− total despesas de {monthName} {formatBRL(totalExpenses)}
-                  </p>
+                  {loading ? (
+                    <div className="hero-sub" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center' }} aria-hidden>
+                      <SkeletonLine width="62%" height={12} margin="4px 0" />
+                      <SkeletonLine width="70%" height={12} margin="4px 0" />
+                      <SkeletonLine width="66%" height={12} margin="4px 0" />
+                    </div>
+                  ) : (
+                    <p className="hero-sub" style={{ lineHeight: 1.55 }}>
+                      Saldo atual{' '}
+                      <LoadingValue error={valuesError} width="4.6em">{formatBRL(balanceBRL)}</LoadingValue>
+                      <br />+ receita prevista{' '}
+                      <LoadingValue error={valuesError} width="4.6em">{formatBRL(expectedRevenue)}</LoadingValue>
+                      <br />− total despesas de {monthName}{' '}
+                      <LoadingValue error={valuesError} width="4.6em">{formatBRL(totalExpenses)}</LoadingValue>
+                    </p>
+                  )}
                 </div>
               </div>
             </div>
@@ -613,7 +683,7 @@ export default function HomeV2(props: HomeV2Props) {
                 Não consegui carregar seus dados
               </p>
               <p style={{ fontSize: '13.5px', color: 'var(--ink-55)', marginTop: 4, lineHeight: 1.5 }}>
-                O banco de dados não respondeu agora. Os números abaixo estão em zero até a
+                O banco de dados não respondeu agora. Os valores ficam indisponíveis até a
                 conexão voltar — nada foi inventado.
               </p>
               <button type="button" className="cta" style={{ marginTop: 12 }} onClick={() => void onRefresh()}>
@@ -635,7 +705,18 @@ export default function HomeV2(props: HomeV2Props) {
                 O que vence em {monthName} — a fatura deste mês é o consumo do mês anterior no cartão.
               </p>
               <div className="card">
-                {timeline.length === 0 ? (
+                {loading ? (
+                  <div aria-hidden style={{ minHeight: 132 }}>
+                    <SkeletonLine width="84%" />
+                    <SkeletonLine width="64%" />
+                    <SkeletonLine width="92%" />
+                    <SkeletonLine width="52%" />
+                  </div>
+                ) : valuesError ? (
+                  <p style={{ fontSize: '14.5px', color: 'var(--ink-55)', lineHeight: 1.5 }}>
+                    Não foi possível carregar os vencimentos.
+                  </p>
+                ) : timeline.length === 0 ? (
                   <p style={{ fontSize: '14.5px', color: 'var(--ink-55)', lineHeight: 1.5 }}>
                     Nenhum vencimento neste mês.
                     {isEmpty && !loadError && ' Conecte suas contas ou cadastre lançamentos — até lá, os números ficam em zero.'}
@@ -729,7 +810,17 @@ export default function HomeV2(props: HomeV2Props) {
                 </button>
               </div>
               <div className="card" style={{ padding: '6px 18px' }}>
-                {recentTx.length === 0 ? (
+                {loading ? (
+                  <div aria-hidden style={{ padding: '10px 0' }}>
+                    <SkeletonLine width="88%" />
+                    <SkeletonLine width="72%" />
+                    <SkeletonLine width="80%" />
+                  </div>
+                ) : valuesError ? (
+                  <p style={{ fontSize: '14.5px', color: 'var(--ink-55)', lineHeight: 1.5, padding: '12px 0' }}>
+                    Não foi possível carregar os lançamentos.
+                  </p>
+                ) : recentTx.length === 0 ? (
                   <p style={{ fontSize: '14.5px', color: 'var(--ink-55)', lineHeight: 1.5, padding: '12px 0' }}>
                     Nenhum lançamento em {monthLabel(month).toLowerCase()}.
                   </p>
@@ -775,10 +866,18 @@ export default function HomeV2(props: HomeV2Props) {
               <div>
                 {(data?.cards ?? []).length === 0 ? (
                   <div className="card">
-                    <p style={{ fontSize: '14.5px', color: 'var(--ink-55)', lineHeight: 1.5 }}>
-                      Nenhum cartão cadastrado ainda. Os cartões aparecem aqui quando você conectar via
-                      Open Finance ou cadastrar manualmente — toque em “Ver tudo” para adicionar.
-                    </p>
+                    {loading ? (
+                      <div aria-hidden>
+                        <SkeletonLine width="62%" />
+                        <SkeletonLine width="84%" />
+                      </div>
+                    ) : (
+                      <p style={{ fontSize: '14.5px', color: 'var(--ink-55)', lineHeight: 1.5 }}>
+                        {valuesError
+                          ? 'Não foi possível carregar os cartões.'
+                          : 'Nenhum cartão cadastrado ainda. Os cartões aparecem aqui quando você conectar via Open Finance ou cadastrar manualmente — toque em “Ver tudo” para adicionar.'}
+                      </p>
+                    )}
                   </div>
                 ) : (
                   (data?.cards ?? []).map((card) => {
@@ -832,14 +931,23 @@ export default function HomeV2(props: HomeV2Props) {
                           </span>
                           {view.hasLimit && (
                             <span className="bar" style={{ display: 'block' }}>
-                              <i style={{ width: `${Math.min(100, view.pct)}%` }} />
+                              <i
+                                className={loading ? 'lv-bar' : undefined}
+                                style={loading ? undefined : { width: `${Math.min(100, view.pct)}%` }}
+                              />
                             </span>
                           )}
                         </span>
                         <span className="ccard-amt" style={{ textAlign: 'right' }}>
-                          <span style={{ display: 'block', fontWeight: 700 }}>{formatBRL(view.used)}</span>
+                          <span style={{ display: 'block', fontWeight: 700 }}>
+                            <LoadingValue loading={loading} error={valuesError} width="4.4em">
+                              {formatBRL(view.used)}
+                            </LoadingValue>
+                          </span>
                           <span className="amt-sub" style={{ display: 'block', fontSize: '12.5px', color: 'var(--ink-55)' }}>
-                            {view.hasLimit ? `de ${formatBRL(view.limit)} · ${view.pct}%` : 'consumido'}
+                            <LoadingValue loading={loading} error={valuesError} width="7em">
+                              {view.hasLimit ? `de ${formatBRL(view.limit)} · ${view.pct}%` : 'consumido'}
+                            </LoadingValue>
                           </span>
                         </span>
                       </button>
@@ -858,7 +966,11 @@ export default function HomeV2(props: HomeV2Props) {
                 </button>
               </div>
               <div className="card">
-                <p style={{ fontSize: 27, fontWeight: 800 }}>{formatBRL(wealthTotal)}</p>
+                <p style={{ fontSize: 27, fontWeight: 800 }}>
+                  <LoadingValue loading={loading} error={valuesError} width="4.8em" className="lv-val">
+                    {formatBRL(wealthTotal)}
+                  </LoadingValue>
+                </p>
                 <div className="minirow">
                   <div className="ic">
                     <svg width="25" height="25" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
@@ -871,7 +983,11 @@ export default function HomeV2(props: HomeV2Props) {
                     <p className="t1">Saldo em contas</p>
                     <p className="t2">Contas em BRL</p>
                   </div>
-                  <p style={{ fontWeight: 700 }}>{formatBRL(balanceBRL)}</p>
+                  <p style={{ fontWeight: 700 }}>
+                    <LoadingValue loading={loading} error={valuesError} width="4.6em" className="lv-val">
+                      {formatBRL(balanceBRL)}
+                    </LoadingValue>
+                  </p>
                 </div>
                 <div className="minirow">
                   <div className="ic">
@@ -882,7 +998,9 @@ export default function HomeV2(props: HomeV2Props) {
                   </div>
                   <div className="grow">
                     <p className="t1">Investimentos</p>
-                    {wealth.positionsCount > 0 ? (
+                    {loading ? (
+                      <p className="t2">Carregando…</p>
+                    ) : wealth.positionsCount > 0 ? (
                         <p className="t2">
                           {wealth.positionsCount}{' '}
                           {wealth.positionsCount === 1 ? 'posição ativa' : 'posições ativas'}
@@ -895,7 +1013,11 @@ export default function HomeV2(props: HomeV2Props) {
                         </p>
                       )}
                   </div>
-                  <p style={{ fontWeight: 700 }}>{formatBRL(investments)}</p>
+                  <p style={{ fontWeight: 700 }}>
+                    <LoadingValue loading={loading} error={valuesError} width="4.6em" className="lv-val">
+                      {formatBRL(investments)}
+                    </LoadingValue>
+                  </p>
                 </div>
                 <div className="minirow">
                   <div className="ic">
@@ -908,13 +1030,19 @@ export default function HomeV2(props: HomeV2Props) {
                   <div className="grow">
                     <p className="t1">Patrimônio físico</p>
                     <p className="t2">
-                      {physicalAssets.length > 0
+                      {loading
+                        ? 'Carregando…'
+                        : physicalAssets.length > 0
                         ? physicalAssets.map((a) => a.name).slice(0, 2).join(' · ') +
                           (physicalAssets.length > 2 ? ` e mais ${physicalAssets.length - 2}` : '')
-                        : 'Nenhum bem cadastrado'}
+                          : 'Nenhum bem cadastrado'}
                     </p>
                   </div>
-                  <p style={{ fontWeight: 700 }}>{formatBRL(physicalTotal)}</p>
+                  <p style={{ fontWeight: 700 }}>
+                    <LoadingValue loading={loading} error={valuesError} width="4.6em" className="lv-val">
+                      {formatBRL(physicalTotal)}
+                    </LoadingValue>
+                  </p>
                 </div>
               </div>
             </div>
@@ -929,17 +1057,24 @@ export default function HomeV2(props: HomeV2Props) {
               </div>
               <div className="card">
                 <p style={{ fontSize: 24, fontWeight: 800 }}>
-                  <span>{formatBRL(oneOff)}</span>{' '}
+                  <LoadingValue loading={loading} error={valuesError} width="4.4em" className="lv-val">
+                    {formatBRL(oneOff)}
+                  </LoadingValue>{' '}
                   <span style={{ fontSize: 14, color: 'var(--ink-55)', fontWeight: 500 }}>
-                    de <span>{formatBRL(totalDebit)}</span> de despesas do mês
+                    de{' '}
+                    <LoadingValue loading={loading} error={valuesError} width="4.6em" className="lv-val">
+                      {formatBRL(totalDebit)}
+                    </LoadingValue>{' '}
+                    de despesas do mês
                   </span>
                 </p>
                 <div className="bar">
-                  <i style={{ width: `${gastoPct}%` }} />
+                  <i className={loading ? 'lv-bar' : undefined} style={loading ? undefined : { width: `${gastoPct}%` }} />
                 </div>
                 <p style={{ fontSize: '13.5px', color: 'var(--ink-55)', marginTop: 10, lineHeight: 1.5 }}>
                   Só lançamentos pontuais — parcelas e gastos recorrentes ficam de fora, porque já estão
-                  contados no total despesas do mês. <span>{gastoPct}% das despesas do mês</span>
+                  contados no total despesas do mês.{' '}
+                  {!loading && !valuesError && <span>{gastoPct}% das despesas do mês</span>}
                 </p>
               </div>
             </div>
@@ -953,7 +1088,17 @@ export default function HomeV2(props: HomeV2Props) {
                 </button>
               </div>
               <div className="card" style={{ padding: '6px 18px' }}>
-                {categories.length === 0 ? (
+                {loading ? (
+                  <div aria-hidden style={{ padding: '10px 0' }}>
+                    <SkeletonLine width="86%" />
+                    <SkeletonLine width="68%" />
+                    <SkeletonLine width="76%" />
+                  </div>
+                ) : valuesError ? (
+                  <p style={{ fontSize: '14.5px', color: 'var(--ink-55)', lineHeight: 1.5, padding: '12px 0' }}>
+                    Não foi possível carregar as categorias.
+                  </p>
+                ) : categories.length === 0 ? (
                   <p style={{ fontSize: '14.5px', color: 'var(--ink-55)', lineHeight: 1.5, padding: '12px 0' }}>
                     Nenhum gasto por categoria neste mês.
                   </p>
@@ -988,34 +1133,44 @@ export default function HomeV2(props: HomeV2Props) {
               <div className="card">
                 <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '14.5px' }}>
                   <span style={{ color: 'var(--ink-72)' }}>Receita do mês</span>
-                  <strong>{formatBRL(revenue)}</strong>
+                  <strong>
+                    <LoadingValue loading={loading} error={valuesError} width="4.6em" className="lv-val">
+                      {formatBRL(revenue)}
+                    </LoadingValue>
+                  </strong>
                 </div>
                 <div className="bar">
-                  <i style={{ width: '100%', background: 'linear-gradient(90deg,#2ee6a8,#5eead4)' }} />
+                  <i
+                    className={loading ? 'lv-bar' : undefined}
+                    style={loading ? undefined : { width: '100%', background: 'linear-gradient(90deg,#2ee6a8,#5eead4)' }}
+                  />
                 </div>
                 <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '14.5px', marginTop: 16 }}>
                   <span style={{ color: 'var(--ink-72)' }}>Despesas do mês</span>
-                  <strong>{formatBRL(totalDebit)}</strong>
+                  <strong>
+                    <LoadingValue loading={loading} error={valuesError} width="4.6em" className="lv-val">
+                      {formatBRL(totalDebit)}
+                    </LoadingValue>
+                  </strong>
                 </div>
                 <div className="bar">
-                  <i style={{ width: `${Math.min(100, rxDespPct)}%` }} />
+                  <i
+                    className={loading ? 'lv-bar' : undefined}
+                    style={loading ? undefined : { width: `${Math.min(100, rxDespPct)}%` }}
+                  />
                 </div>
                 <p style={{ fontSize: '14.5px', marginTop: 16 }}>
                   Saldo do mês{' '}
                   <strong className={rxSaldo >= 0 ? 'pos' : 'neg'} style={{ float: 'right' }}>
-                    {rxSaldo >= 0 ? '+' : '−'}
-                    {formatBRL(Math.abs(rxSaldo))}
+                    <LoadingValue loading={loading} error={valuesError} width="4.6em" className="lv-val">
+                      {rxSaldo >= 0 ? '+' : '−'}
+                      {formatBRL(Math.abs(rxSaldo))}
+                    </LoadingValue>
                   </strong>
                 </p>
               </div>
             </div>
           </div>
-
-          {loading && (
-            <p style={{ textAlign: 'center', fontSize: '13px', color: 'var(--ink-38)', padding: '8px 0 20px' }}>
-              Carregando seus dados…
-            </p>
-          )}
         </div>
       </div>
 

@@ -819,6 +819,8 @@ export default function V2Shell() {
           month={month}
           data={data}
           accounts={accounts}
+          dataLoading={loading}
+          dataError={!!loadError && !data}
           onRefresh={refresh}
           onToast={showToast}
         />
@@ -919,6 +921,8 @@ export default function V2Shell() {
           accounts={accounts}
           physicalAssets={physicalAssets}
               investmentPositions={investmentPositions}
+          dataLoading={loading}
+          dataError={!!loadError && !data}
           onRefresh={refresh}
           onToast={showToast}
           onOpenCards={() => {

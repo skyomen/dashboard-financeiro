@@ -1,0 +1,131 @@
+/**
+ * §8.10 tarefa 1 — animação enquanto os dados não chegam.
+ *
+ * Skeleton/shimmer na linguagem v2 (vidro translúcido + brilho menta
+ * da marca, sem exagero) para os valores principais: enquanto o dado
+ * real não chegou (carregamento inicial, troca de mês sem cache,
+ * sincronização de limites/investimentos ainda sem o número), o lugar
+ * do número mostra a barra animada — nunca "R$ 0,00" fingindo dado.
+ * Zero só aparece quando o dado real é zero; erro mostra "—"
+ * (.lv-unknown), visualmente distinto de carregando e de vazio.
+ *
+ * Sem salto de layout: a barra é inline-block com altura em `em`
+ * (<= a linha do valor) e largura reservada por quem chama, então a
+ * altura do bloco não muda quando o número entra; a entrada é só
+ * opacity + translateY curto (.lv-in), sem scale (zoom do Safari,
+ * §8.9 tarefa 3). "Ocultar valores" continua valendo: os lugares
+ * principais já desfocam pela classe do contêiner (.balance,
+ * .mv-total, .val, .ccard-amt…) e o skeleton herda o blur; onde o
+ * valor não tinha classe de blur, o componente usa .lv-val.
+ * prefers-reduced-motion (globals.css) e a preferência "reduzir
+ * animações" (.reduce-motion) param o shimmer — a barra estática
+ * continua distinguindo carregando de zero/erro.
+ */
+.v2 .lv-skel {
+  display: inline-block;
+  height: 0.72em;
+  min-height: 10px;
+  border-radius: 999px;
+  vertical-align: middle;
+  background: linear-gradient(
+    100deg,
+    rgba(255, 255, 255, 0.1) 20%,
+    rgba(255, 255, 255, 0.3) 45%,
+    rgba(62, 224, 174, 0.38) 55%,
+    rgba(255, 255, 255, 0.1) 80%
+  );
+  background-size: 200% 100%;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18);
+  animation: lvShimmer 1.4s ease-in-out infinite;
+}
+@keyframes lvShimmer {
+  from {
+    background-position: 120% 0;
+  }
+  to {
+    background-position: -80% 0;
+  }
+}
+/* Linha de texto/lista ainda sem dado (bloco, largura em %). */
+.v2 .lv-line {
+  display: block;
+  height: 14px;
+  margin: 7px 0;
+}
+/* Número que acabou de chegar: entra suave, sem scale. */
+.v2 .lv-in {
+  display: inline-block;
+  animation: lvIn 0.5s var(--ease) both;
+}
+@keyframes lvIn {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+/* Erro/sem dado conhecido: travessão discreto, sem animação. */
+.v2 .lv-unknown {
+  color: var(--ink-38);
+}
+/* Sincronizando com valor já conhecido: o número fica (não some nem
+   vira zero) e um brilho varre por cima indicando atualização. */
+.v2 .lv-syncing {
+  position: relative;
+  display: inline-block;
+}
+.v2 .lv-syncing::after {
+  content: '';
+  position: absolute;
+  inset: -2px -6px;
+  border-radius: 999px;
+  background: linear-gradient(
+    100deg,
+    transparent 20%,
+    rgba(255, 255, 255, 0.24) 50%,
+    transparent 80%
+  );
+  background-size: 200% 100%;
+  animation: lvShimmer 1.6s linear infinite;
+  pointer-events: none;
+}
+/* Barra de progresso indeterminada enquanto o percentual não chegou. */
+.v2 .bar i.lv-bar {
+  width: 38%;
+  animation: lvBarSlide 1.15s ease-in-out infinite alternate;
+}
+@keyframes lvBarSlide {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(163%);
+  }
+}
+/* Arco do anel de limite enquanto os limites sincronizam. */
+.v2 .limit-ring-arc.lv-ring-arc {
+  animation: lvRingSpin 1.6s linear infinite;
+  transform-origin: 50% 50%;
+}
+@keyframes lvRingSpin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+/* Texto só para leitor de tela (o skeleton é decorativo). */
+.v2 .lv-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+/* "Ocultar valores" nos valores que não tinham classe de blur
+   (patrimônio/investimentos/detalhe do cartão usam .lv-val). */
+.v2.values-hidden .lv-val {
+  filter: blur(8px);
+}

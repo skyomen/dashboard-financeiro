@@ -58,6 +58,7 @@ import { parseBRLInput } from '@/lib/money';
 import { IconClose } from './icons';
 import MoneyInput from './MoneyInput';
 import { accountDisplayName } from './cardLogos';
+import { LoadingValue, SkeletonLine } from './LoadingValue';
 
 export interface WealthV2Props {
   open: boolean;
@@ -65,6 +66,10 @@ export interface WealthV2Props {
   accounts: AccountSummary[];
   physicalAssets: PhysicalAsset[];
   investmentPositions: InvestmentPosition[];
+  /** Bootstrap do shell ainda não chegou (inicial/troca de mês). */
+  dataLoading?: boolean;
+  /** Bootstrap falhou sem dado: valores viram "—". */
+  dataError?: boolean;
   onRefresh: () => Promise<void>;
   onToast: (msg: string) => void;
   /** Abre a tela de Cartões v2 (onde fica o Pluggy Connect). */
@@ -118,7 +123,7 @@ function AssetTypeIcon({ type }: { type: PhysicalAsset['type'] }) {
 }
 
 export default function WealthV2(props: WealthV2Props) {
-  const { open, onClose, accounts, physicalAssets, investmentPositions, onRefresh, onToast, onOpenCards, onOpenAddAccount } = props;
+  const { open, onClose, accounts, physicalAssets, investmentPositions, dataLoading = false, dataError = false, onRefresh, onToast, onOpenCards, onOpenAddAccount } = props;
 
   /* ── Overlay: montagem + zoom de entrada / reverso ao fechar ── */
   const [visible, setVisible] = useState(false);
@@ -220,6 +225,24 @@ export default function WealthV2(props: WealthV2Props) {
     [connectedItemIds, posSync, onRefresh, onToast],
   );
 
+  // §8.10: conectado sem posições e sync ainda não concluído = o
+  // valor de investimentos (e o patrimônio total, que o inclui) ainda
+  // não chegou: skeleton, nunca R$ 0,00. Falha = "—" (o texto abaixo
+  // explica e oferece tentar de novo). Sincronizando com posições já
+  // conhecidas: o número fica, só brilha.
+  const investmentsUnknown =
+    connectedItemIds.length > 0 &&
+    positions.length === 0 &&
+    investments.length === 0 &&
+    posSync !== 'done' &&
+    posSync !== 'failed';
+  const investmentsFailed =
+    connectedItemIds.length > 0 &&
+    positions.length === 0 &&
+    investments.length === 0 &&
+    posSync === 'failed';
+  const investmentsSyncing = posSync === 'syncing' && !investmentsUnknown;
+
   useEffect(() => {
     if (!visible || posSyncAttemptedRef.current) return;
     if (connectedItemIds.length === 0 || positions.length > 0) return;
@@ -311,13 +334,27 @@ export default function WealthV2(props: WealthV2Props) {
         {/* ── Patrimônio total ── */}
         <div className="card" style={{ marginTop: 8 }}>
           <p style={{ fontSize: 14, color: 'var(--ink-55)', fontWeight: 600 }}>Patrimônio total</p>
-          <p style={{ fontSize: 30, fontWeight: 800, marginTop: 4 }}>{formatBRL(wealth.total)}</p>
+          <p style={{ fontSize: 30, fontWeight: 800, marginTop: 4 }}>
+            <LoadingValue
+              loading={dataLoading || investmentsUnknown}
+              error={dataError || investmentsFailed}
+              syncing={investmentsSyncing}
+              width="4.8em"
+              className="lv-val"
+            >
+              {formatBRL(wealth.total)}
+            </LoadingValue>
+          </p>
           <div className="minirow" style={{ marginTop: 8 }}>
             <div className="grow">
               <p className="t1">Saldo em contas</p>
               <p className="t2">Contas em BRL</p>
             </div>
-            <p style={{ fontWeight: 700 }}>{formatBRL(wealth.balanceBRL)}</p>
+            <p style={{ fontWeight: 700 }}>
+              <LoadingValue loading={dataLoading} error={dataError} width="4.6em" className="lv-val">
+                {formatBRL(wealth.balanceBRL)}
+              </LoadingValue>
+            </p>
           </div>
           <div className="minirow">
             <div className="grow">
@@ -335,14 +372,28 @@ export default function WealthV2(props: WealthV2Props) {
                       : 'Posições virão da conexão com o banco'}
               </p>
             </div>
-            <p style={{ fontWeight: 700 }}>{formatBRL(wealth.investments)}</p>
+            <p style={{ fontWeight: 700 }}>
+              <LoadingValue
+                loading={dataLoading || investmentsUnknown}
+                error={dataError || investmentsFailed}
+                syncing={investmentsSyncing}
+                width="4.6em"
+                className="lv-val"
+              >
+                {formatBRL(wealth.investments)}
+              </LoadingValue>
+            </p>
           </div>
           <div className="minirow">
             <div className="grow">
               <p className="t1">Patrimônio físico</p>
               <p className="t2">Bens cadastrados por você</p>
             </div>
-            <p style={{ fontWeight: 700 }}>{formatBRL(wealth.physicalTotal)}</p>
+            <p style={{ fontWeight: 700 }}>
+              <LoadingValue loading={dataLoading} error={dataError} width="4.6em" className="lv-val">
+                {formatBRL(wealth.physicalTotal)}
+              </LoadingValue>
+            </p>
           </div>
         </div>
 
@@ -351,10 +402,16 @@ export default function WealthV2(props: WealthV2Props) {
           <h3>Contas</h3>
         </div>
         <div className="card">
-          {bankAccounts.length === 0 ? (
+          {bankAccounts.length === 0 && dataLoading ? (
+            <div aria-hidden>
+              <SkeletonLine width="72%" />
+              <SkeletonLine width="56%" />
+            </div>
+          ) : bankAccounts.length === 0 ? (
             <p style={{ fontSize: '14.5px', color: 'var(--ink-55)', lineHeight: 1.5 }}>
-              Nenhuma conta cadastrada. Cadastre uma conta manual para lançar Pix e débitos,
-              ou conecte pelo Open Finance.
+              {dataError
+                ? 'Não foi possível carregar suas contas.'
+                : 'Nenhuma conta cadastrada. Cadastre uma conta manual para lançar Pix e débitos, ou conecte pelo Open Finance.'}
             </p>
           ) : (
             bankAccounts.map((a) => (
@@ -369,7 +426,11 @@ export default function WealthV2(props: WealthV2Props) {
                       : 'Conectada'}
                   </p>
                 </div>
-                <p style={{ fontWeight: 700 }}>{formatBRL(a.balance)}</p>
+                <p style={{ fontWeight: 700 }}>
+                  <LoadingValue loading={dataLoading} syncing={investmentsSyncing} width="4.6em" className="lv-val">
+                    {formatBRL(a.balance)}
+                  </LoadingValue>
+                </p>
               </div>
             ))
           )}
@@ -386,6 +447,12 @@ export default function WealthV2(props: WealthV2Props) {
           {positions.length === 0 && investments.length === 0 ? (
             connectedItemIds.length > 0 ? (
               <>
+                {investmentsUnknown && (
+                  <div aria-hidden style={{ marginBottom: 10 }}>
+                    <SkeletonLine width="84%" />
+                    <SkeletonLine width="64%" />
+                  </div>
+                )}
                 <p style={{ fontSize: '14.5px', color: 'var(--ink-55)', lineHeight: 1.5 }}>
                   {posSync === 'failed'
                     ? 'Não foi possível buscar suas posições agora. Toque em Sincronizar para tentar de novo — não precisa reconectar o banco.'
@@ -455,7 +522,11 @@ export default function WealthV2(props: WealthV2Props) {
                       {detail && <p className="t2">{detail}</p>}
                       {moneyLine && <p className="t2">{moneyLine}</p>}
                     </div>
-                    <p style={{ fontWeight: 700 }}>{formatBRL(pos.balance)}</p>
+                    <p style={{ fontWeight: 700 }}>
+                      <LoadingValue syncing={investmentsSyncing} width="4.6em" className="lv-val">
+                        {formatBRL(pos.balance)}
+                      </LoadingValue>
+                    </p>
                   </div>
                 );
               })}
@@ -465,7 +536,11 @@ export default function WealthV2(props: WealthV2Props) {
                     <p className="t1">{accountDisplayName(a)}</p>
                     <p className="t2">Conta de investimento</p>
                   </div>
-                  <p style={{ fontWeight: 700 }}>{formatBRL(a.balance)}</p>
+                  <p style={{ fontWeight: 700 }}>
+                    <LoadingValue syncing={investmentsSyncing} width="4.6em" className="lv-val">
+                      {formatBRL(a.balance)}
+                    </LoadingValue>
+                  </p>
                 </div>
               ))}
               {(positions.length > 1 || investments.length > 0) && (
@@ -473,7 +548,11 @@ export default function WealthV2(props: WealthV2Props) {
                   <div className="grow">
                     <p className="t1">Total em investimentos</p>
                   </div>
-                  <p style={{ fontWeight: 800 }}>{formatBRL(wealth.investments)}</p>
+                  <p style={{ fontWeight: 800 }}>
+                    <LoadingValue syncing={investmentsSyncing} width="4.6em" className="lv-val">
+                      {formatBRL(wealth.investments)}
+                    </LoadingValue>
+                  </p>
                 </div>
               )}
               {connectedItemIds.length > 0 && (
@@ -496,9 +575,13 @@ export default function WealthV2(props: WealthV2Props) {
           <h3>Patrimônio físico</h3>
         </div>
         <div className="card" style={{ padding: '6px 18px' }}>
-          {physicalAssets.length === 0 ? (
+          {physicalAssets.length === 0 && dataLoading ? (
+            <div aria-hidden style={{ padding: '10px 2px' }}>
+              <SkeletonLine width="68%" />
+            </div>
+          ) : physicalAssets.length === 0 ? (
             <p style={{ padding: '16px 2px', color: 'var(--ink-55)', fontSize: '14.5px' }}>
-              Nenhum bem físico cadastrado ainda.
+              {dataError ? 'Não foi possível carregar os bens.' : 'Nenhum bem físico cadastrado ainda.'}
             </p>
           ) : (
             physicalAssets.map((a) => (
@@ -510,7 +593,11 @@ export default function WealthV2(props: WealthV2Props) {
                   <p className="t1">{a.name}</p>
                   <p className="t2">{ASSET_TYPE_LABEL[a.type]}</p>
                 </div>
-                <p style={{ fontWeight: 700 }}>{formatBRL(a.value)}</p>
+                <p style={{ fontWeight: 700 }}>
+                  <LoadingValue loading={dataLoading} width="4.6em" className="lv-val">
+                    {formatBRL(a.value)}
+                  </LoadingValue>
+                </p>
                 <button
                   type="button"
                   className={`phys-del${confirmDeleteId === a.id ? ' confirming' : ''}`}

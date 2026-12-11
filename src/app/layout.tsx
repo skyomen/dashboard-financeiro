@@ -8,6 +8,7 @@ import '@/components/v2/parcels.css';
 import '@/components/v2/analysis.css';
 import '@/components/v2/profile.css';
 import '@/components/v2/phase7.css';
+import '@/components/v2/loading.css';
 import ViewportGuard from '@/components/v2/ViewportGuard';
 
 export const metadata: Metadata = {

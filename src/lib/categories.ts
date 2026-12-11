@@ -231,6 +231,8 @@ export function filterCategories(options: string[], query: string): string[] {
  *   aceito quando NÃO começa com de/do/da/dos/das: "Pagamento de
  *   fatura Nubank" reconhece; "Pagamento de fatura de energia",
  *   "fatura do celular" e "pagamento de boleto" NÃO reconhecem.
+ *   Exceção (§8.10): sufixo de/do/da + nome de banco conhecido ou de
+ *   cartão do app ("Pagamento de fatura do Nubank") reconhece.
  * Quem chama ainda exige existir cartão no app (sem cartão, a fatura
  * não está contada em outro lugar e o débito é despesa de verdade).
  * O lançamento continua visível em Movimentações — só sai dos totais.
@@ -247,21 +249,77 @@ const INVOICE_PAYMENT_BANK_CATEGORIES = new Set([
 const INVOICE_PAYMENT_DESCRIPTION =
   /^(?:pagamento|pagto\.?|debito automatico|deb\.? automatico|debito em conta)(?: de| do| da)? (?:fatura(?: (?:do|da|de) cartao(?: de credito)?| cartao(?: de credito)?)?|cartao(?: de credito)?)(?:\s+(?!de\b|do\b|da\b|dos\b|das\b).*)?$/;
 
-export function isInvoicePaymentDebit(tx: {
-  type: string;
-  cardId?: string;
-  description: string;
-  category?: string;
-  bankCategory?: string;
-  manual?: boolean;
-}): boolean {
+/**
+ * §8.10 — "Pagamento de fatura do Nubank" (sufixo de/do/da + nome do
+ * banco) NÃO casava no padrão fechado acima e o pagamento da fatura
+ * vencida dobrava dentro do Total despesas do mês do pagamento. O
+ * sufixo com preposição só é aceito quando o que segue é nome de
+ * banco conhecido ou nome de um cartão do app (cardNames) — "fatura
+ * de energia", "fatura do celular" continuam fora.
+ */
+const INVOICE_PAYMENT_BANK_TOKENS = new Set([
+  'nubank', 'nu', 'itau', 'bradesco', 'santander', 'inter', 'btg',
+  'xp', 'c6', 'picpay', 'caixa', 'banco do brasil', 'bb', 'sicoob',
+  'sicredi', 'will', 'neon', 'original', 'safra', 'pan', 'bmg',
+  'mercado pago', 'pagbank', 'stone', 'rico', 'modal', 'sofisa',
+]);
+
+const INVOICE_PAYMENT_BANK_SUFFIX =
+  /^(?:pagamento|pagto\.?|debito automatico|deb\.? automatico|debito em conta)(?: de| do| da)? fatura (?:do|da|de) (.+)$/;
+
+export function isInvoicePaymentDebit(
+  tx: {
+    type: string;
+    cardId?: string;
+    description: string;
+    category?: string;
+    bankCategory?: string;
+    manual?: boolean;
+  },
+  cardNames: string[] = [],
+): boolean {
   if (tx.type !== 'DEBIT' || tx.cardId || tx.manual) return false;
   const bank = tx.bankCategory ? normalizeText(tx.bankCategory) : '';
   if (bank && INVOICE_PAYMENT_BANK_CATEGORIES.has(bank)) return true;
   // Ele categorizou o lançamento numa categoria padrão: a escolha dele
   // vence o reconhecimento por descrição (conta como ele classificou).
   if (canonicalCategory(tx.category)) return false;
-  return INVOICE_PAYMENT_DESCRIPTION.test(normalizeText(tx.description));
+  const desc = normalizeText(tx.description);
+  if (INVOICE_PAYMENT_DESCRIPTION.test(desc)) return true;
+  const suffix = INVOICE_PAYMENT_BANK_SUFFIX.exec(desc)?.[1]?.trim();
+  if (!suffix) return false;
+  if (INVOICE_PAYMENT_BANK_TOKENS.has(suffix)) return true;
+  // Nome de cartão do app ("nubank ultravioleta"): casa se o sufixo é
+  // uma palavra distintiva do nome ou o nome inteiro.
+  return cardNames.some((name) => {
+    const normalized = normalizeText(name);
+    if (normalized === suffix) return true;
+    return normalized
+      .split(' ')
+      .some((word) => word.length >= 3 && word === suffix && !['cartao', 'credito'].includes(word));
+  });
+}
+
+/**
+ * Crédito no cartão que é o PAGAMENTO da fatura anterior ("Pagamento
+ * recebido"): não abate a fatura do ciclo em que caiu — ele quita o
+ * ciclo anterior, já contado como despesa do mês dele. Qualquer outro
+ * crédito no cartão (estorno, reembolso, cashback) abate a fatura do
+ * ciclo, como no banco (§8.10).
+ */
+const CARD_PAYMENT_CREDIT_DESCRIPTION =
+  /^(?:pagamento recebido|pagamento de fatura|pagamento fatura|pagamento efetuado|pagamento realizado|payment received|credito de pagamento|pagto recebido)\b/;
+
+export function isCardPaymentCredit(tx: {
+  type: string;
+  cardId?: string;
+  description: string;
+  bankCategory?: string;
+}): boolean {
+  if (tx.type !== 'CREDIT' || !tx.cardId) return false;
+  const bank = tx.bankCategory ? normalizeText(tx.bankCategory) : '';
+  if (bank && INVOICE_PAYMENT_BANK_CATEGORIES.has(bank)) return true;
+  return CARD_PAYMENT_CREDIT_DESCRIPTION.test(normalizeText(tx.description));
 }
 
 /**

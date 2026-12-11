@@ -388,6 +388,35 @@ export interface MonthSummary {
    * de consumo, ÚNICA definição reusada pela projeção (committed),
    * por "Comprometido 6 meses" de Parcelas e pelas categorias. */
   totalExpenses: number;
+  /** Decomposição exata do Total despesas (§8.10): fecha centavo a
+   * centavo — cartões (lançado no ciclo − estornos + parcelas do
+   * ciclo ainda sem lançamento) + conta/manual do mês + fixas do mês
+   * = totalExpenses. É o que a Home mostra sob o total para ele
+   * conferir de bater o olho (a fatura "até o momento" do banco é só
+   * o lançado do ciclo, sem parcelas a lançar, conta e fixas). */
+  expenseBreakdown: {
+    cards: {
+      cardId: string;
+      cardName: string;
+      cycleStart: string;
+      cycleEnd: string;
+      dueDate: string;
+      /** Débitos já lançados no ciclo. */
+      launchedTotal: number;
+      /** Estornos/créditos do ciclo abatendo (sem pagamento recebido). */
+      creditsTotal: number;
+      /** Parcelas do ciclo ainda sem lançamento (projeção conhecida). */
+      installmentsTotal: number;
+      /** launchedTotal − creditsTotal + installmentsTotal. */
+      total: number;
+    }[];
+    totalCards: number;
+    accountTotal: number;
+    accountCount: number;
+    fixedTotal: number;
+    fixedCount: number;
+    totalExpenses: number;
+  };
   /** Alias de totalExpenses (compatibilidade de API). */
   totalToPay: number;
   /** Receita fixa/recorrente cadastrada ainda a receber no mês

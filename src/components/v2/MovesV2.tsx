@@ -12,8 +12,9 @@
  * Conjunto do mês pelo CICLO (§8.9 tarefa 4, fonte única no motor):
  * despesa de cartão é a do ciclo consumido no mês selecionado (fatura
  * que vence no mês seguinte); receita e conta/manual seguem o mês do
- * lançamento. A soma das despesas listadas fecha com o Total despesas
- * da Home (reconciliação exibida quando há fixa/parcela sem lançamento).
+ * lançamento. A soma fecha com o Total despesas da Home por
+ * construção — sem texto explicativo na tela (§8.10 tarefa 2, pedido
+ * do Meykson): só um indicador curto da fatura do ciclo por cartão.
  *
  * Zero dados fictícios: tudo vem do bootstrap (+ suggestions),
  * GET /api/dashboard (cartões) e GET /api/accounts — as pills de
@@ -30,7 +31,7 @@
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { formatBRL, monthLabel, monthShort, toMonthKey } from '@/lib/month';
+import { currentMonthKey, formatBRL, monthLabel, monthShort, toMonthKey } from '@/lib/month';
 import type { AccountSummary, Card, MonthSummary, RecurrenceSuggestion, Transaction } from '@/lib/types';
 import {
   flagTransaction,
@@ -46,13 +47,14 @@ import MoneyInput from './MoneyInput';
 import CategoryPicker from './CategoryPicker';
 import { Scrim, Sheet } from './Sheet';
 import { accountDisplayName, cardPresentation } from './cardLogos';
+import { LoadingValue, SkeletonLine } from './LoadingValue';
 import { isCreditCardAccount } from '@/lib/types';
 
 export interface MovesV2Props {
   month: string;
   onMonthChange: (m: string) => void;
   transactions: Transaction[];
-  /** Resumo do mês (Total despesas + janelas de ciclo) p/ reconciliar. */
+  /** Resumo do mês — a decomposição alimenta o indicador de fatura. */
   summary: MonthSummary | null;
   suggestions: RecurrenceSuggestion[];
   cards: Card[];
@@ -97,13 +99,6 @@ function dateBR(iso: string): string {
   const [, m, d] = iso.split('-');
   const short = monthShort(`2026-${m}`).toLowerCase();
   return `${Number(d)}/${short}`;
-}
-
-/** "04/dez" — dia com zero, para o rótulo do ciclo. */
-function cycleDateBR(iso: string): string {
-  const [, m, d] = iso.split('-');
-  const short = monthShort(`2026-${m}`).toLowerCase();
-  return `${d}/${short}`;
 }
 
 function initials(desc: string): string {
@@ -343,7 +338,11 @@ export default function MovesV2(props: MovesV2Props) {
   /* Pagamento de fatura na conta: listado, mas fora dos totais — a
      fatura já conta pelo ciclo do cartão (senão dobraria). */
   const isInvoicePayment = (t: Transaction) =>
-    cards.length > 0 && isInvoicePaymentDebit(t);
+    cards.length > 0 &&
+    isInvoicePaymentDebit(
+      t,
+      cards.flatMap((c) => [c.name, c.bankName ?? '']),
+    );
 
   /* ── Totais do período filtrado (como na prévia) ── */
   const totals = useMemo(() => {
@@ -366,32 +365,29 @@ export default function MovesV2(props: MovesV2Props) {
     [sortedTx, cards.length],
   );
 
-  /* ── Reconciliação com o Total despesas da Home (sem filtros):
-     despesas listadas + fixas fora do cartão + parcelas ainda sem
-     lançamento = Total despesas do mês. ── */
-  const listedOut = useMemo(
-    () =>
-      sortedTx.reduce(
-        (sum, t) =>
-          t.type === 'DEBIT' && !isInvoicePayment(t) ? sum + t.amount : sum,
-        0,
-      ),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [sortedTx, cards.length],
-  );
-  const invoicePaymentTotal = useMemo(
-    () =>
-      sortedTx.reduce((sum, t) => (isInvoicePayment(t) ? sum + t.amount : sum), 0),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [sortedTx, cards.length],
-  );
-  const totalExpenses = summary?.totalExpenses ?? summary?.totalToPay ?? null;
-  const fixedTotal = summary?.totalFixed ?? 0;
-  const unlistedTotal =
-    totalExpenses === null
-      ? 0
-      : Math.round((totalExpenses - listedOut - fixedTotal) * 100) / 100;
-  const cycleWindows = summary?.expenseCycles ?? [];
+  /* ── Indicador curto da fatura do ciclo (§8.10 tarefa 2): valor
+     exato da decomposição do motor por cartão (lançado − estornos +
+     parcelas a lançar) e vencimento curto, sem parágrafo. Sem
+     decomposição (API antiga), só o caso de um cartão é derivável
+     sem inventar rateio: totalCards é a fatura dele. ── */
+  const breakdown = summary?.expenseBreakdown;
+  const invoiceRows = breakdown
+    ? breakdown.cards.map((c) => ({
+        cardId: c.cardId,
+        cardName: c.cardName,
+        dueDate: c.dueDate,
+        total: c.total,
+      }))
+    : summary && summary.expenseCycles.length === 1
+      ? [
+          {
+            cardId: summary.expenseCycles[0].cardId,
+            cardName: summary.expenseCycles[0].cardName,
+            dueDate: summary.expenseCycles[0].dueDate,
+            total: summary.totalCards,
+          },
+        ]
+      : [];
 
   const activeFilters =
     (query.trim() ? 1 : 0) + (source ? 1 : 0) + (typeFilter ? 1 : 0) + (category ? 1 : 0) + (period ? 1 : 0);
@@ -556,6 +552,9 @@ export default function MovesV2(props: MovesV2Props) {
   }
 
   const monthName = monthLabel(month).toLowerCase();
+  // §8.10 tarefa 1: skeleton enquanto o mês não chegou (nunca o zero
+  // inicial nem os totais do mês anterior); erro sem dado = "—".
+  const valuesError = !!loadError && !summary;
   const totalSource = sourceOptions.find((o) => o.key === source);
 
   const sheets = (
@@ -914,19 +913,35 @@ export default function MovesV2(props: MovesV2Props) {
           {/* ── Total do mês ── */}
           <div style={{ textAlign: 'center', padding: '8px 0 2px' }}>
             <p className="kicker">Total movimentado · {monthName}</p>
-            <p className="mv-total">{formatBRL(totals.total)}</p>
+            <p className="mv-total">
+              <LoadingValue loading={loading} error={valuesError} width="3.6em">
+                {formatBRL(totals.total)}
+              </LoadingValue>
+            </p>
             <div className="mv-totals">
               <span>
-                Entradas <strong className="pos">+{formatBRL(totals.in)}</strong>
+                Entradas{' '}
+                <strong className="pos">
+                  <LoadingValue loading={loading} error={valuesError} width="4.8em" className="lv-val">
+                    +{formatBRL(totals.in)}
+                  </LoadingValue>
+                </strong>
               </span>
               <span>
-                Saídas <strong>−{formatBRL(totals.out)}</strong>
+                Saídas{' '}
+                <strong>
+                  <LoadingValue loading={loading} error={valuesError} width="4.8em" className="lv-val">
+                    −{formatBRL(totals.out)}
+                  </LoadingValue>
+                </strong>
               </span>
               <span>
                 Saldo do período{' '}
                 <strong className={totals.net >= 0 ? 'pos' : ''} style={totals.net < 0 ? { color: 'var(--red)' } : undefined}>
-                  {totals.net >= 0 ? '+' : '−'}
-                  {formatBRL(Math.abs(totals.net))}
+                  <LoadingValue loading={loading} error={valuesError} width="4.8em" className="lv-val">
+                    {totals.net >= 0 ? '+' : '−'}
+                    {formatBRL(Math.abs(totals.net))}
+                  </LoadingValue>
                 </strong>
               </span>
             </div>
@@ -946,29 +961,39 @@ export default function MovesV2(props: MovesV2Props) {
             </div>
           </div>
 
-          <p className="mv-note">
-            Despesas de cartão pelo <strong>ciclo consumido em {monthName}</strong>
-            {cycleWindows.length > 0
-              ? ` (${cycleWindows
-                  .map((w) => `${w.cardName} · ciclo ${cycleDateBR(w.cycleStart)}–${cycleDateBR(w.cycleEnd)}`)
-                  .join('; ')})`
-              : ''}
-            , pagas no vencimento do mês seguinte — por isso uma compra do começo do mês
-            seguinte pode aparecer aqui. Receitas e conta/manual pelo mês do lançamento.
-            Toque em uma linha para editar.
-          </p>
-          {totalExpenses !== null && activeFilters === 0 && (
-            <p className="mv-note" style={{ marginTop: -6 }}>
-              Despesas listadas {formatBRL(listedOut)}
-              {fixedTotal > 0 ? ` + contas fixas ${formatBRL(fixedTotal)}` : ''}
-              {unlistedTotal > 0
-                ? ` + parcelas sem lançamento ${formatBRL(unlistedTotal)}`
-                : ''}{' '}
-              = <strong>Total despesas de {monthName} {formatBRL(totalExpenses)}</strong>
-              {invoicePaymentTotal > 0
-                ? `. Pagamento de fatura de ${formatBRL(invoicePaymentTotal)} aparece na lista, mas não soma: a fatura já conta pelo ciclo.`
-                : '.'}
-            </p>
+          {/* ── Fatura do ciclo por cartão: indicador curto, sem
+              texto explicativo (§8.10 tarefa 2). ── */}
+          {(invoiceRows.length > 0 || loading) && (
+            <div className="mv-invoice" aria-label="Fatura do ciclo atual por cartão">
+              {loading && invoiceRows.length === 0 ? (
+                <div className="mv-invoice-row" aria-hidden>
+                  <span className="mv-invoice-id">
+                    <SkeletonLine width="46%" height={11} margin="2px 0 5px" />
+                    <SkeletonLine width="62%" height={13} margin="2px 0" />
+                  </span>
+                  <LoadingValue loading width="4.6em">
+                    {''}
+                  </LoadingValue>
+                </div>
+              ) : null}
+              {invoiceRows.map((inv) => (
+                <div className="mv-invoice-row" key={inv.cardId}>
+                  <span className="mv-invoice-id">
+                    <span className="mv-invoice-label">
+                      {month === currentMonthKey() ? 'Fatura atual' : `Fatura de ${monthName}`}
+                      {' · vence '}
+                      {dateBR(inv.dueDate.slice(0, 10))}
+                    </span>
+                    <span className="mv-invoice-sub">{inv.cardName}</span>
+                  </span>
+                  <strong className="mv-invoice-value">
+                    <LoadingValue loading={loading} error={valuesError} width="4.6em" className="lv-val">
+                      {formatBRL(inv.total)}
+                    </LoadingValue>
+                  </strong>
+                </div>
+              ))}
+            </div>
           )}
 
           {/* ── Busca ── */}
@@ -1017,16 +1042,22 @@ export default function MovesV2(props: MovesV2Props) {
           </div>
 
           <p className="mv-summary">
-            {filtered.length} lançamento(s) no período
-            {totalSource && totalSource.key !== '' ? ` · ${totalSource.label}` : ''} · toque em uma linha para
-            editar
+            {loading ? (
+              <SkeletonLine width="52%" />
+            ) : (
+              <>
+                {filtered.length} lançamento(s) no período
+                {totalSource && totalSource.key !== '' ? ` · ${totalSource.label}` : ''} · toque em uma linha
+                para editar
+              </>
+            )}
           </p>
 
           {loadError && (
             <div className="card" role="alert" style={{ borderColor: 'rgba(255,107,94,.4)', marginBottom: 14 }}>
               <p style={{ fontSize: '15px', fontWeight: 700, lineHeight: 1.35 }}>Não consegui carregar seus dados</p>
               <p style={{ fontSize: '13.5px', color: 'var(--ink-55)', marginTop: 4, lineHeight: 1.5 }}>
-                O banco de dados não respondeu agora. Os números abaixo estão em zero até a
+                O banco de dados não respondeu agora. Os valores ficam indisponíveis até a
                 conexão voltar — nada foi inventado.
               </p>
               <button type="button" className="cta" style={{ marginTop: 12 }} onClick={() => void onRefresh()}>
@@ -1119,8 +1150,15 @@ export default function MovesV2(props: MovesV2Props) {
 
           {/* ── Lista ── */}
           <div className="card" style={{ padding: '6px 18px' }}>
-            {loading && transactions.length === 0 ? (
-              <p className="mv-empty">Carregando seus dados…</p>
+            {loading ? (
+              <div aria-hidden style={{ padding: '10px 0' }}>
+                <SkeletonLine width="90%" />
+                <SkeletonLine width="74%" />
+                <SkeletonLine width="82%" />
+                <SkeletonLine width="66%" />
+              </div>
+            ) : valuesError ? (
+              <p className="mv-empty">Não foi possível carregar os lançamentos.</p>
             ) : filtered.length === 0 ? (
               <p className="mv-empty">
                 {transactions.length === 0

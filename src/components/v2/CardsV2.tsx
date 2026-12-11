@@ -80,6 +80,7 @@ import { IconCheck, IconClose } from './icons';
 import { parseBRLInput } from '@/lib/money';
 import MoneyInput from './MoneyInput';
 import { Scrim, Sheet } from './Sheet';
+import { LoadingValue, SkeletonLine } from './LoadingValue';
 
 export interface CardsV2Props {
   open: boolean;
@@ -90,6 +91,10 @@ export interface CardsV2Props {
   month: string;
   data: DashboardResponse | null;
   accounts: AccountSummary[];
+  /** Bootstrap do shell ainda não chegou (inicial/troca de mês). */
+  dataLoading?: boolean;
+  /** Bootstrap falhou sem dado: valores da fatura viram "—". */
+  dataError?: boolean;
   onRefresh: () => Promise<void>;
   onToast: (msg: string) => void;
 }
@@ -171,6 +176,8 @@ function LimitRing({
   usedNoLimit,
   dataReady,
   limitSyncPending = false,
+  loading = false,
+  syncing = false,
 }: {
   cardsCount: number;
   totalLimit: number;
@@ -180,6 +187,10 @@ function LimitRing({
   dataReady: boolean;
   /** Cartão conectado ainda sem limites gravados, sync a caminho/falho. */
   limitSyncPending?: boolean;
+  /** §8.10: valores ainda não chegaram — skeleton, nunca zero/—. */
+  loading?: boolean;
+  /** Sincronizando com valores conhecidos: brilho sobre os números. */
+  syncing?: boolean;
 }) {
   const available = totalLimit - totalUsed;
   const hasLimit = totalLimit > 0;
@@ -188,17 +199,23 @@ function LimitRing({
   const R = 54;
   const CIRC = 2 * Math.PI * R;
   const centerMain = !dataReady && cardsCount > 0 ? '—' : pct !== null ? `${pct}%` : cardsCount === 0 ? '0%' : '—';
-  const centerSub =
-    !dataReady && cardsCount > 0
+  const centerSub = loading
+    ? 'atualizando'
+    : !dataReady && cardsCount > 0
       ? 'aguardando dados'
       : pct !== null || cardsCount === 0
         ? 'consumido'
         : limitSyncPending
           ? 'atualizando limites'
           : 'sem limite informado';
-  const money = (v: number) => (!dataReady && cardsCount > 0 ? '—' : formatBRL(v));
-  const note =
-    cardsCount === 0
+  const money = (v: number) => (
+    <LoadingValue loading={loading} syncing={syncing} width="4.6em" className="lv-val">
+      {!dataReady && cardsCount > 0 ? '—' : formatBRL(v)}
+    </LoadingValue>
+  );
+  const note = loading
+    ? null
+    : cardsCount === 0
       ? 'Adicione ou conecte um cartão para acompanhar seu limite aqui.'
       : !dataReady
         ? 'Aguardando os dados do mês para calcular o consumo.'
@@ -223,12 +240,16 @@ function LimitRing({
       <div className="limit-ring-head">
         <p className="limit-ring-title">Limite dos cartões</p>
         <p className="limit-ring-count">
-          {cardsCount === 0 ? 'nenhum cartão' : cardsCount === 1 ? '1 cartão' : `${cardsCount} cartões`}
+          <LoadingValue loading={loading && cardsCount === 0} width="4.2em">
+            {cardsCount === 0 ? 'nenhum cartão' : cardsCount === 1 ? '1 cartão' : `${cardsCount} cartões`}
+          </LoadingValue>
         </p>
       </div>
       <div className="limit-ring-body">
         <div className="limit-ring-wrap" role="img" aria-label={
-          pct !== null
+          loading
+            ? 'Carregando os limites dos cartões'
+            : pct !== null
             ? `Limite total ${formatBRL(totalLimit)}, consumido ${formatBRL(totalUsed)} (${pct}%), disponível ${formatBRL(available)}`
             : `Limite total ${formatBRL(totalLimit)}, consumido ${formatBRL(totalUsed)}`
         }>
@@ -241,16 +262,20 @@ function LimitRing({
             </defs>
             <circle className="limit-ring-track" cx="66" cy="66" r={R} />
             <circle
-              className="limit-ring-arc"
+              className={`limit-ring-arc${loading ? ' lv-ring-arc' : ''}`}
               cx="66"
               cy="66"
               r={R}
               strokeDasharray={CIRC}
-              strokeDashoffset={CIRC * (1 - fraction)}
+              strokeDashoffset={CIRC * (1 - (loading ? 0.25 : fraction))}
             />
           </svg>
           <div className="limit-ring-center">
-            <span className="limit-ring-pct">{centerMain}</span>
+            <span className="limit-ring-pct">
+              <LoadingValue loading={loading} syncing={syncing} width="2em" className="lv-val">
+                {centerMain}
+              </LoadingValue>
+            </span>
             <span className="limit-ring-pct-sub">{centerSub}</span>
           </div>
         </div>
@@ -286,7 +311,7 @@ function LimitRing({
 }
 
 export default function CardsV2(props: CardsV2Props) {
-  const { open, onClose, initialCardId, onInitialCardConsumed, month, data, accounts, onRefresh, onToast } =
+  const { open, onClose, initialCardId, onInitialCardConsumed, month, data, accounts, dataLoading = false, dataError = false, onRefresh, onToast } =
     props;
 
   /* ── Overlay: montagem + zoom de entrada / reverso ao fechar ── */
@@ -638,7 +663,9 @@ export default function CardsV2(props: CardsV2Props) {
                     Conexões
                   </p>
                   <p style={{ fontSize: 21, fontWeight: 800, whiteSpace: 'nowrap' }}>
-                    {activeItems.length} de {PLUGGY_LIMIT}
+                    <LoadingValue loading={loadingCards && items.length === 0} width="3.2em">
+                      {activeItems.length} de {PLUGGY_LIMIT}
+                    </LoadingValue>
                   </p>
                 </div>
                 <div className="of-bars" aria-hidden="true">
@@ -655,10 +682,10 @@ export default function CardsV2(props: CardsV2Props) {
           </p>
 
           {loadingCards && cards.length === 0 && !loadError ? (
-            <div className="card">
-              <p style={{ fontSize: '14.5px', color: 'var(--ink-55)', lineHeight: 1.5 }}>
-                Carregando seus cartões…
-              </p>
+            <div className="card" aria-hidden>
+              <SkeletonLine width="58%" height={16} />
+              <SkeletonLine width="86%" />
+              <SkeletonLine width="72%" />
             </div>
           ) : loadError ? (
             <div className="card">
@@ -756,6 +783,15 @@ export default function CardsV2(props: CardsV2Props) {
               const pctSub = view.hasLimit
                 ? `${view.pct}% do ${view.adjustedLimit ? 'ajustado' : 'limite'}`
                 : '';
+              // §8.10: limite ausente com sync a caminho = skeleton
+              // (a linha de conexão abaixo já diz "Atualizando
+              // limites…"); consumido de cartão manual depende da
+              // fatura do mês (bootstrap); sync com valor conhecido
+              // só brilha, sem esconder o número.
+              const limitLoading =
+                limitCell.muted && (limitState === 'pending' || limitState === 'syncing');
+              const usedLoading = dataLoading && !pres.connected;
+              const cardSyncing = syncingId === card.id;
               return (
                 <button
                   type="button"
@@ -786,19 +822,39 @@ export default function CardsV2(props: CardsV2Props) {
                   <span className="ct-stats">
                     <span className="ct-stat">
                       <span className="ct-k">Consumido</span>
-                      <span className="ct-big val">{formatBRL(view.used)}</span>
-                      {pctSub && <span className="amt-sub">{pctSub}</span>}
+                      <span className="ct-big val">
+                        <LoadingValue loading={usedLoading} error={dataError && !pres.connected} syncing={cardSyncing} width="4.4em">
+                          {formatBRL(view.used)}
+                        </LoadingValue>
+                      </span>
+                      {pctSub && (
+                        <span className="amt-sub">
+                          <LoadingValue loading={usedLoading} syncing={cardSyncing} width="6em">
+                            {pctSub}
+                          </LoadingValue>
+                        </span>
+                      )}
                       {view.hasLimit && (
                         <span className="amt-sub val">
-                          disponível {formatBRL(view.available)}
+                          <LoadingValue loading={usedLoading} syncing={cardSyncing} width="7.5em">
+                            disponível {formatBRL(view.available)}
+                          </LoadingValue>
                         </span>
                       )}
                     </span>
                     <span className="ct-stat">
                       <span className="ct-k">{limitCell.label}</span>
-                      <span className={`ct-big${limitCell.muted ? ' muted' : ' val'}`}>{limitCell.value}</span>
+                      <span className={`ct-big${limitCell.muted ? ' muted' : ' val'}`}>
+                        <LoadingValue loading={limitLoading} syncing={cardSyncing && !limitCell.muted} width="4.4em">
+                          {limitCell.value}
+                        </LoadingValue>
+                      </span>
                       {view.totalLimit && view.adjustedLimit ? (
-                        <span className="ct-sub2 val">ajustado {formatBRL(view.adjustedLimit)}</span>
+                        <span className="ct-sub2 val">
+                          <LoadingValue syncing={cardSyncing} width="7.5em">
+                            ajustado {formatBRL(view.adjustedLimit)}
+                          </LoadingValue>
+                        </span>
                       ) : null}
                     </span>
                   </span>
@@ -808,7 +864,10 @@ export default function CardsV2(props: CardsV2Props) {
                       role="img"
                       aria-label={`${view.pct}% do limite ${view.adjustedLimit ? 'ajustado ' : ''}consumido`}
                     >
-                      <i style={{ width: `${Math.min(100, view.pct)}%` }} />
+                      <i
+                        className={usedLoading ? 'lv-bar' : undefined}
+                        style={usedLoading ? undefined : { width: `${Math.min(100, view.pct)}%` }}
+                      />
                     </span>
                   )}
                   <span className="ct-cycle">
@@ -855,15 +914,28 @@ export default function CardsV2(props: CardsV2Props) {
           )}
 
           {/* ── Anel de limite total (no lugar do antigo mini-mapa) ──
-              Só depois de carregar: durante o loading/erro os zeros
-              mentiriam (o card de loading/erro acima já explica). */}
-          {!(loadingCards && cards.length === 0) && !loadError && (
+              §8.10: carregando mostra skeleton no anel (antes ele
+              sumia e os zeros mentiriam); erro continua sem anel, com
+              o card de erro acima explicando. */}
+          {!loadError && (
             <LimitRing
               cardsCount={cards.length}
               totalLimit={limitTotals.totalLimit}
               totalUsed={limitTotals.totalUsed}
               usedNoLimit={limitTotals.usedNoLimit}
               dataReady={data !== null}
+              loading={
+                (loadingCards && cards.length === 0) ||
+                (dataLoading && cards.length > 0) ||
+                (limitTotals.totalLimit === 0 &&
+                  cards.some((c) => {
+                    const account = accountByCardId.get(c.id);
+                    if (!account?.itemId) return false;
+                    const st = limitStateFor(c, account);
+                    return st === 'pending' || st === 'syncing';
+                  }))
+              }
+              syncing={syncingId !== null}
               limitSyncPending={cards.some((c) => {
                 const account = accountByCardId.get(c.id);
                 if (!account?.itemId) return false;
@@ -1043,6 +1115,22 @@ export default function CardsV2(props: CardsV2Props) {
                   : connected
                     ? 'não informado pelo banco'
                     : 'a definir';
+            // §8.10: campo ausente com sync a caminho = skeleton no
+            // lugar do valor (o card de sincronização abaixo já diz
+            // "Atualizando limites…"); valor conhecido sincronizando
+            // só brilha. Falha/não informado continuam texto honesto.
+            const absentLoading =
+              limitState === 'pending' || limitState === 'syncing';
+            const absentNode = (
+              <LoadingValue loading={absentLoading} width="6em">
+                {absentText}
+              </LoadingValue>
+            );
+            const kvMoney = (node: React.ReactNode) => (
+              <LoadingValue syncing={isSyncing} width="4.6em" className="lv-val">
+                {node}
+              </LoadingValue>
+            );
             return (
               <>
                 <div className="sheet-scroll">
@@ -1078,14 +1166,14 @@ export default function CardsV2(props: CardsV2Props) {
                   )}
                   <div className="kv">
                     <span>Dia de fechamento</span>
-                    <strong>{closeKnown ? `dia ${selected.closeDay}` : absentText}</strong>
+                    <strong>{closeKnown ? `dia ${selected.closeDay}` : absentNode}</strong>
                   </div>
                   <div className="kv">
                     <span>Vencimento</span>
                     <strong>
                       {selected.dueDay > 0
                         ? `dia ${selected.dueDay}${inv ? ` · ${dateBR(inv.dueDate)}` : ''}`
-                        : absentText}
+                        : absentNode}
                     </strong>
                   </div>
                   {/* Limites (tarefa 4): conectado mostra Limite total e,
@@ -1095,13 +1183,13 @@ export default function CardsV2(props: CardsV2Props) {
                   {connected && view.totalLimit ? (
                     <div className="kv">
                       <span>Limite total</span>
-                      <strong>{formatBRL(view.totalLimit)}</strong>
+                      <strong>{kvMoney(formatBRL(view.totalLimit))}</strong>
                     </div>
                   ) : null}
                   {connected && view.adjustedLimit ? (
                     <div className="kv">
                       <span>Limite ajustado</span>
-                      <strong>{formatBRL(view.adjustedLimit)}</strong>
+                      <strong>{kvMoney(formatBRL(view.adjustedLimit))}</strong>
                     </div>
                   ) : null}
                   {!connected || (!view.totalLimit && !view.adjustedLimit) ? (
@@ -1109,9 +1197,9 @@ export default function CardsV2(props: CardsV2Props) {
                       <span>{connected ? 'Limite total' : 'Limite'}</span>
                       <strong>
                         {view.hasLimit
-                          ? formatBRL(view.limit)
+                          ? kvMoney(formatBRL(view.limit))
                           : connected
-                            ? absentText
+                            ? absentNode
                             : 'não informado'}
                       </strong>
                     </div>
@@ -1119,7 +1207,9 @@ export default function CardsV2(props: CardsV2Props) {
                   <div className="kv">
                     <span>Limite consumido</span>
                     <strong>
-                      {view.hasLimit ? `${formatBRL(view.used)} · ${view.pct}%` : formatBRL(view.used)}
+                      {kvMoney(
+                        view.hasLimit ? `${formatBRL(view.used)} · ${view.pct}%` : formatBRL(view.used),
+                      )}
                     </strong>
                   </div>
                   {/* Disponível só quando há limite: sem limite, a
@@ -1127,13 +1217,13 @@ export default function CardsV2(props: CardsV2Props) {
                   {view.hasLimit && (
                     <div className="kv">
                       <span>Disponível</span>
-                      <strong>{formatBRL(view.available)}</strong>
+                      <strong>{kvMoney(formatBRL(view.available))}</strong>
                     </div>
                   )}
                   {connected && selected.minimumPayment ? (
                     <div className="kv">
                       <span>Pagamento mínimo</span>
-                      <strong>{formatBRL(selected.minimumPayment)}</strong>
+                      <strong>{kvMoney(formatBRL(selected.minimumPayment))}</strong>
                     </div>
                   ) : null}
                   {connected && selected.additionalLast4?.length ? (
@@ -1196,7 +1286,16 @@ export default function CardsV2(props: CardsV2Props) {
                   )}
 
                   <p style={{ fontSize: 15, fontWeight: 700, margin: '18px 0 2px' }}>
-                    Fatura atual: {formatBRL(inv ? inv.invoiceTotal : 0)}
+                    Fatura atual:{' '}
+                    <LoadingValue
+                      loading={dataLoading}
+                      error={dataError && !inv}
+                      syncing={isSyncing}
+                      width="4.6em"
+                      className="lv-val"
+                    >
+                      {formatBRL(inv ? inv.invoiceTotal : 0)}
+                    </LoadingValue>
                   </p>
                   <p style={{ fontSize: 13, color: 'var(--ink-55)' }}>
                     {inv
