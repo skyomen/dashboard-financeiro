@@ -15,10 +15,11 @@
  * estados vazios honestos. O modelo de faturamento vive em
  * src/lib/billing.ts — nunca nos arrays da prévia.
  *
- * O 1º slide é o "Total despesas [mês]" (§8.9): ciclo do cartão que
- * vence no mês seguinte + conta/manuais lançados no mês. O 3º slide
- * ("Saldo previsto") = saldo atual + receita prevista a receber −
- * total despesas do mês, com as parcelas rotuladas no slide. O fundo
+ * O 1º slide é o "Total despesas [mês]" (§8.9 + §8.11): ciclo do
+ * cartão ATÉ O MOMENTO (lançado − estornos, sem parcelas a lançar)
+ * + conta/manuais e fixas do mês. O 3º slide ("Saldo previsto") =
+ * saldo atual + receita prevista a receber − total despesas do mês
+ * (mesma base). Parcelas a lançar só em Parcelas/projeções. O fundo
  * segue o sinal como na prévia: positivo mantém o azul (bg-all),
  * negativo vira vinho avermelhado (bg-redwine).
  */
@@ -197,8 +198,8 @@ export default function HomeV2(props: HomeV2Props) {
   );
   const recentTx = sortedTx.slice(0, 4);
   // Gasto do mês na MESMA base das categorias e do Total despesas
-  // (servidor, §8.9): ciclo do cartão que vence no mês seguinte +
-  // débitos de conta/órfão lançados no mês + fixas fora do cartão.
+  // (servidor, §8.11): ciclo do cartão até o momento (lançado −
+  // estornos) + débitos de conta/órfão lançados no mês + fixas.
   const totalDebit = summary?.spendTotal ?? 0;
   const oneOff = summary?.spendOneOff ?? 0;
   const revenue = summary?.revenue ?? 0;
@@ -529,9 +530,10 @@ export default function HomeV2(props: HomeV2Props) {
                   <button type="button" className="contas-pill" onClick={() => onSwitchTab('moves')}>
                     Contas <span style={{ color: 'var(--ink-55)' }}>›</span>
                   </button>
-                  {/* Decomposição exata do total (§8.10): fecha centavo
-                      a centavo com o número grande — a fatura "até o
-                      momento" do banco é só o lançado do ciclo. */}
+                  {/* Decomposição exata do total (§8.11): fecha centavo
+                      a centavo com o número grande — a linha de cartão
+                      é a fatura atual até o momento, o mesmo valor de
+                      Movimentações. Parcelas a lançar fora daqui. */}
                   {loading ? (
                     <div className="hero-sub" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center' }} aria-hidden>
                       <SkeletonLine width="78%" height={12} margin="4px 0" />
@@ -546,18 +548,6 @@ export default function HomeV2(props: HomeV2Props) {
                       <br />
                       Conta/manual de {monthName} {formatBRL(summary.expenseBreakdown.accountTotal)}
                       {' · '}fixas {formatBRL(summary.expenseBreakdown.fixedTotal)}
-                      {summary.expenseBreakdown.cards.some((c) => c.installmentsTotal > 0) && (
-                        <>
-                          <br />
-                          inclui parcelas do ciclo a lançar{' '}
-                          {formatBRL(
-                            summary.expenseBreakdown.cards.reduce(
-                              (a, c) => a + c.installmentsTotal,
-                              0,
-                            ),
-                          )}
-                        </>
-                      )}
                       {summary.expenseBreakdown.cards.some((c) => c.creditsTotal > 0) && (
                         <>
                           <br />
@@ -1072,8 +1062,8 @@ export default function HomeV2(props: HomeV2Props) {
                   <i className={loading ? 'lv-bar' : undefined} style={loading ? undefined : { width: `${gastoPct}%` }} />
                 </div>
                 <p style={{ fontSize: '13.5px', color: 'var(--ink-55)', marginTop: 10, lineHeight: 1.5 }}>
-                  Só lançamentos pontuais — parcelas e gastos recorrentes ficam de fora, porque já estão
-                  contados no total despesas do mês.{' '}
+                  Só lançamentos pontuais já lançados — parcelas e gastos recorrentes ficam de fora
+                  desta barra.{' '}
                   {!loading && !valuesError && <span>{gastoPct}% das despesas do mês</span>}
                 </p>
               </div>

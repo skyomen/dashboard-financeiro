@@ -373,8 +373,9 @@ export interface MonthSummary {
   revenue: number;
   revenueDelta: string;
   revenueDeltaUp: boolean;
-  /** Soma das faturas que vencem no mês SEGUINTE ao selecionado — o
-   * ciclo consumido no mês selecionado (§8.9; ex.: fecha 03/vence 10,
+  /** Soma das faturas ATÉ O MOMENTO que vencem no mês SEGUINTE ao
+   * selecionado — lançado − estornos do ciclo consumido no mês
+   * (§8.9 + §8.11, sem parcelas a lançar; ex.: fecha 03/vence 10,
    * dezembro soma o ciclo 04/dez–03/jan vencido 10/jan). */
   totalCards: number;
   /** Contas fixas do mês, fora do cartão (as pagas no cartão já estão
@@ -385,15 +386,15 @@ export interface MonthSummary {
    * (a fatura já conta pelo ciclo). */
   totalAccount: number;
   /** totalCards + totalFixed + totalAccount — o Total despesas do mês
-   * de consumo, ÚNICA definição reusada pela projeção (committed),
-   * por "Comprometido 6 meses" de Parcelas e pelas categorias. */
+   * de consumo ATÉ O MOMENTO (§8.11): hero da Home, Saldo previsto,
+   * categorias e histórico. A projeção/Comprometido usa a base de
+   * compromisso (este total + parcelas do ciclo a lançar). */
   totalExpenses: number;
-  /** Decomposição exata do Total despesas (§8.10): fecha centavo a
-   * centavo — cartões (lançado no ciclo − estornos + parcelas do
-   * ciclo ainda sem lançamento) + conta/manual do mês + fixas do mês
-   * = totalExpenses. É o que a Home mostra sob o total para ele
-   * conferir de bater o olho (a fatura "até o momento" do banco é só
-   * o lançado do ciclo, sem parcelas a lançar, conta e fixas). */
+  /** Decomposição exata do Total despesas (§8.11): fecha centavo a
+   * centavo — cartões (fatura atual até o momento: lançado no ciclo
+   * − estornos) + conta/manual do mês + fixas do mês =
+   * totalExpenses. É o que a Home mostra sob o total; a linha de
+   * cartão é o mesmo valor da "Fatura atual" de Movimentações. */
   expenseBreakdown: {
     cards: {
       cardId: string;
@@ -405,9 +406,10 @@ export interface MonthSummary {
       launchedTotal: number;
       /** Estornos/créditos do ciclo abatendo (sem pagamento recebido). */
       creditsTotal: number;
-      /** Parcelas do ciclo ainda sem lançamento (projeção conhecida). */
+      /** Parcelas do ciclo ainda sem lançamento — FORA do total;
+       * compromisso futuro (Parcelas/projeção), nunca do hero. */
       installmentsTotal: number;
-      /** launchedTotal − creditsTotal + installmentsTotal. */
+      /** Fatura atual até o momento: launchedTotal − creditsTotal. */
       total: number;
     }[];
     totalCards: number;
@@ -493,13 +495,13 @@ export interface PaymentPeriod {
 export interface ProjectionMonth {
   month: MonthKey;
   label: string;
-  /** Total despesas do mês de consumo (§8.9) — exatamente o número da
-   * Home para esse mês: faturas que vencem no mês seguinte + fixas
-   * fora do cartão + débitos de conta lançados no mês. */
+  /** Compromisso do mês de consumo (§8.11): Total despesas até o
+   * momento + parcelas do ciclo ainda a lançar — base do Fluxo de
+   * Caixa e do Comprometido 6 meses, rotulada como compromisso
+   * (difere do hero da Home pelas parcelas a lançar). */
   committed: number;
-  /** Valor REALIZADO no mês. Só existe para meses passados (antes do mês de
-   * referência); o mês de referência e os meses futuros têm `null`, porque
-   * ainda não aconteceram. */
+  /** Total despesas REALIZADO (lançado) no mês. Só existe para meses
+   * passados; o mês de referência e os futuros têm `null`. */
   actual: number | null;
   expectedRevenue: number;
   /** Saldo previsto do mês: receita estimada − valor planejado. */

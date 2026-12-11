@@ -14,11 +14,13 @@
  *   (GET /api/category-goals); sem metas, não há comparação — o cartão
  *   diz isso, em vez de inventar um previsto.
  *
- * O modelo é o do §8.9: o mês é o de consumo — Total despesas =
- * faturas que vencem no mês seguinte + fixas fora do cartão + conta/
- * manuais lançados no mês; `transactions` já vem nesse conjunto
- * (despesa de cartão pelo ciclo, resto pelo lançamento). Aqui só se
- * lê o que a API já calculou.
+ * O modelo é o do §8.9 + §8.11: o mês é o de consumo — Total
+ * despesas ATÉ O MOMENTO = faturas lançadas (lançado − estornos, sem
+ * parcelas a lançar) + fixas fora do cartão + conta/manuais lançados
+ * no mês; categorias e histórico nessa base. A projeção
+ * (`committed`) é a base de compromisso (+ parcelas a lançar).
+ * `transactions` já vem nesse conjunto (cartão pelo ciclo, resto
+ * pelo lançamento). Aqui só se lê o que a API já calculou.
  */
 import { addMonths, currentMonthKey, monthShort, parseMonthKey } from '@/lib/month';
 import type {
@@ -35,7 +37,7 @@ import {
   countablePositions,
   itemsWithCountablePositions,
 } from '@/lib/investments';
-import { isInvoicePaymentDebit } from '@/lib/categories';
+import { isCardPaymentCredit, isInvoicePaymentDebit } from '@/lib/categories';
 
 /** Despesa que conta nos totais: pagamento de fatura na conta fica
  * fora (a fatura já conta pelo ciclo do cartão). */
@@ -114,12 +116,20 @@ export function computeRitmo(
     relation === 'current' ? Number(today.slice(8, 10)) : relation === 'past' ? daysInMonth : 0;
 
   const debits = transactions.filter((t) => isCountedDebit(t, hasCards));
+  // Estorno de cartão abate o gasto, como na fatura até o momento
+  // (§8.11); "pagamento recebido" não (quita o ciclo anterior).
+  const credits = transactions.filter(
+    (t) => t.type === 'CREDIT' && t.cardId && !isCardPaymentCredit(t),
+  );
+  const net = (list: Transaction[], sign: number) =>
+    list.reduce((s, t) => s + sign * t.amount, 0);
   const spentSoFar =
     relation === 'future'
       ? 0
       : relation === 'current'
-        ? debits.filter((t) => t.date.slice(0, 10) <= today).reduce((s, t) => s + t.amount, 0)
-        : debits.reduce((s, t) => s + t.amount, 0);
+        ? net(debits.filter((t) => t.date.slice(0, 10) <= today), 1) +
+          net(credits.filter((t) => t.date.slice(0, 10) <= today), -1)
+        : net(debits, 1) + net(credits, -1);
 
   const dailyAvg = elapsed > 0 ? spentSoFar / elapsed : 0;
   const projectedEnd = Math.round(dailyAvg * daysInMonth * 100) / 100;

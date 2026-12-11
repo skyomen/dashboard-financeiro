@@ -284,9 +284,10 @@ export default function CashFlowV2(props: CashFlowV2Props) {
                 })}
               </div>
               <p style={{ fontSize: '12.5px', color: 'var(--ink-55)', lineHeight: 1.55, marginTop: 10 }}>
-                Mês atual e próximos 12 meses · “Sai” é o Total despesas do mês de consumo (cartão
-                pelo ciclo que vence no mês seguinte, conta/manuais e fixas do mês) — o mesmo número
-                da Home e do Comprometido de Parcelas.
+                Mês atual e próximos 12 meses · “Sai” é o compromisso do mês de consumo: Total
+                despesas até o momento + parcelas do ciclo a lançar (cartão pelo ciclo que vence no
+                mês seguinte, conta/manuais e fixas) — o mesmo do Comprometido de Parcelas. Na Home,
+                o Total despesas é só até o momento, sem as parcelas a lançar.
               </p>
             </>
           )}

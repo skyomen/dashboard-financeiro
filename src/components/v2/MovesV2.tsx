@@ -9,12 +9,13 @@
  * botão "Filtros" com badge, busca, lista ordenada por data de
  * lançamento, edição em sheet (card sobre a página, nunca inline).
  *
- * Conjunto do mês pelo CICLO (§8.9 tarefa 4, fonte única no motor):
- * despesa de cartão é a do ciclo consumido no mês selecionado (fatura
- * que vence no mês seguinte); receita e conta/manual seguem o mês do
- * lançamento. A soma fecha com o Total despesas da Home por
- * construção — sem texto explicativo na tela (§8.10 tarefa 2, pedido
- * do Meykson): só um indicador curto da fatura do ciclo por cartão.
+ * Conjunto do mês pelo CICLO (§8.9 + §8.11, fonte única no motor):
+ * lançamento de cartão (débito e estorno) é o do ciclo consumido no
+ * mês selecionado (fatura que vence no mês seguinte); receita e
+ * conta/manual seguem o mês do lançamento. Débitos do ciclo −
+ * estornos = fatura atual até o momento do indicador; + conta/manual
+ * + fixas = Total despesas da Home, centavo a centavo. Sem texto
+ * explicativo na tela (§8.10 tarefa 2): só o indicador curto.
  *
  * Zero dados fictícios: tudo vem do bootstrap (+ suggestions),
  * GET /api/dashboard (cartões) e GET /api/accounts — as pills de
@@ -42,7 +43,7 @@ import {
 } from '@/lib/v2/api';
 import { categoryIcon, IconAdd, IconCheck } from './icons';
 import { parseBRLInput } from '@/lib/money';
-import { CANONICAL_CATEGORIES, canonicalCategory, categoryOptions, isInvoicePaymentDebit } from '@/lib/categories';
+import { CANONICAL_CATEGORIES, canonicalCategory, categoryOptions, isCardPaymentCredit, isInvoicePaymentDebit } from '@/lib/categories';
 import MoneyInput from './MoneyInput';
 import CategoryPicker from './CategoryPicker';
 import { Scrim, Sheet } from './Sheet';
@@ -335,14 +336,17 @@ export default function MovesV2(props: MovesV2Props) {
     });
   }, [sortedTx, source, typeFilter, category, period, query, accountsByName, cardsById]);
 
-  /* Pagamento de fatura na conta: listado, mas fora dos totais — a
-     fatura já conta pelo ciclo do cartão (senão dobraria). */
+  /* Pagamento de fatura na conta e "pagamento recebido" no cartão:
+     listados, mas fora dos totais — a fatura já conta pelo ciclo e
+     o pagamento recebido quita o ciclo anterior (§8.11). Estorno de
+     verdade entra como entrada e abate a fatura na lista. */
   const isInvoicePayment = (t: Transaction) =>
-    cards.length > 0 &&
-    isInvoicePaymentDebit(
-      t,
-      cards.flatMap((c) => [c.name, c.bankName ?? '']),
-    );
+    (cards.length > 0 &&
+      isInvoicePaymentDebit(
+        t,
+        cards.flatMap((c) => [c.name, c.bankName ?? '']),
+      )) ||
+    isCardPaymentCredit(t);
 
   /* ── Totais do período filtrado (como na prévia) ── */
   const totals = useMemo(() => {
@@ -365,9 +369,10 @@ export default function MovesV2(props: MovesV2Props) {
     [sortedTx, cards.length],
   );
 
-  /* ── Indicador curto da fatura do ciclo (§8.10 tarefa 2): valor
-     exato da decomposição do motor por cartão (lançado − estornos +
-     parcelas a lançar) e vencimento curto, sem parágrafo. Sem
+  /* ── Indicador curto da fatura do ciclo (§8.10 + §8.11): fatura
+     ATUAL até o momento da decomposição do motor por cartão
+     (lançado − estornos, sem parcelas a lançar — a lista abaixo
+     soma exatamente esse valor) e vencimento curto. Sem
      decomposição (API antiga), só o caso de um cartão é derivável
      sem inventar rateio: totalCards é a fatura dele. ── */
   const breakdown = summary?.expenseBreakdown;
@@ -1169,7 +1174,11 @@ export default function MovesV2(props: MovesV2Props) {
               filtered.map((tx) => {
                 const sub = [
                   dateBR(tx.date.slice(0, 10)),
-                  isInvoicePayment(tx) ? 'pagamento de fatura · não soma' : tx.category,
+                  isInvoicePayment(tx)
+                    ? tx.type === 'CREDIT'
+                      ? 'pagamento recebido · não soma'
+                      : 'pagamento de fatura · não soma'
+                    : tx.category,
                   tx.installmentNumber && tx.totalInstallments
                     ? `${tx.installmentNumber}/${tx.totalInstallments}`
                     : null,
