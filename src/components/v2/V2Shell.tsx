@@ -362,6 +362,52 @@ export default function V2Shell() {
     [tab],
   );
 
+  /* ── Rolagem sempre começa no topo (pedido do usuário, 2026-12-11) ──
+     O app abria levemente rolado, com o topo fora da visão. As telas
+     remontam a cada troca de aba e os overlays desmontam ao fechar, mas
+     três coisas ainda podiam deslocar a rolagem: (1) a restauração de
+     rolagem do navegador (documento e scrollers internos) ao recarregar
+     ou voltar; (2) o scroll anchoring ajustando o `.scroll` quando
+     conteúdo assíncrono (banner/card/dados) entra acima da âncora —
+     desligado no CSS (`.v2 .scroll { overflow-anchor: none }`);
+     (3) reabrir um overlay durante a animação de fechamento, antes de
+     desmontar. Aqui: restauração manual + documento no topo na
+     abertura, tela ativa no topo a cada troca de aba e overlays no
+     topo a cada abertura. */
+  useEffect(() => {
+    if ('scrollRestoration' in window.history) {
+      window.history.scrollRestoration = 'manual';
+    }
+    window.scrollTo(0, 0);
+  }, []);
+
+  useEffect(() => {
+    document
+      .querySelector('.v2 .screen.active .scroll')
+      ?.scrollTo({ top: 0, behavior: 'auto' });
+  }, [tab]);
+
+  const anyOverlayOpen =
+    cardsOpen || parcelsOpen || fixedOpen || deckOpen || cashFlowOpen ||
+    profileOpen || searchOpen || categoriesOpen || wealthOpen;
+  useEffect(() => {
+    if (!anyOverlayOpen) return;
+    // O overlay monta o `.scroll` um ciclo depois do `open` (estado
+    // `visible` interno); espera dois frames para resetar já montado.
+    let raf2 = 0;
+    const raf1 = requestAnimationFrame(() => {
+      raf2 = requestAnimationFrame(() => {
+        document
+          .querySelectorAll('.v2 .overlay .scroll')
+          .forEach((el) => el.scrollTo({ top: 0, behavior: 'auto' }));
+      });
+    });
+    return () => {
+      cancelAnimationFrame(raf1);
+      cancelAnimationFrame(raf2);
+    };
+  }, [anyOverlayOpen]);
+
   /* ── Carregamento (tudo junto; erro → estados vazios + banner) ──
      Uma segunda tentativa automática antes de mostrar o banner: as
      falhas reais vistas em produção são transitórias do pooler do

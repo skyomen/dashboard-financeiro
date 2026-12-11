@@ -181,6 +181,11 @@
   flex: 1;
   overflow-y: auto;
   overscroll-behavior: contain;
+  /* Sem scroll anchoring: quando conteúdo assíncrono (banner, card,
+     dados) entra acima da âncora, o navegador NÃO compensa mexendo no
+     scrollTop — era um dos motivos de a Home abrir "rolada" com o topo
+     fora da visão (relato do usuário, 2026-12-11). Não remover. */
+  overflow-anchor: none;
   -webkit-overflow-scrolling: touch;
   padding: var(--header-h) 20px calc(156px + max(env(safe-area-inset-bottom, 0px), var(--bottom-padding, 0px)));
   scrollbar-width: none;
