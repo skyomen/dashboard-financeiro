@@ -554,6 +554,10 @@ export class PrismaFinanceRepository implements FinanceRepository {
       return rows.map(toCard);
     } catch (err) {
       if (!isConnectedCardColumnsMissing(err)) throw err;
+      // Fallback pré-migração: limites novos voltam ausentes. Logado
+      // para não mascarar em silêncio um cartão conectado sem limites
+      // (rodada 3.9 tarefa 2) — a UI trata como "ainda não sincronizado".
+      console.warn('[cards] colunas do cartão conectado ausentes; leitura legada.');
       const rows = await this.db.card.findMany({
         where: { userId },
         orderBy: { name: 'asc' },
@@ -601,6 +605,7 @@ export class PrismaFinanceRepository implements FinanceRepository {
       // limite efetivo, ciclo) nas colunas antigas — o detalhe só
       // ganha total/ajustado depois da migração + novo sync.
       if (!isConnectedCardColumnsMissing(err)) throw err;
+      console.warn('[cards] colunas do cartão conectado ausentes; escrita legada (limites novos não gravados).');
       const row = await this.db.card.upsert({
         where: { id: card.id },
         update: legacy,

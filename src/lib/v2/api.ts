@@ -511,6 +511,12 @@ export interface PluggySyncResult {
   accountsUpserted?: number;
   transactionsUpserted?: number;
   cardsUpserted?: number;
+  /**
+   * Posições de investimento espelhadas no sync: total gravadas
+   * (inclui resgatadas) e ativas contáveis. null = não gravado
+   * (busca falhou ou tabela ausente) — a UI não finge que veio.
+   */
+  investments?: { total: number; active: number } | null;
   lastSyncAt?: string;
   error?: string;
 }

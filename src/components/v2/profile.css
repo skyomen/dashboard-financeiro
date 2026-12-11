@@ -303,7 +303,7 @@
   border: 0;
   outline: none;
   color: #fff;
-  font-size: 16px; /* tarefa 9: sem zoom automático do iOS ao focar */
+  font-size: 17px; /* §8.9 tarefa 3: margem anti-zoom ao focar (overlay em escala) */
   width: 100%;
   min-height: 40px;
 }

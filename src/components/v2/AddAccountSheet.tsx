@@ -150,13 +150,13 @@ export default function AddAccountSheet({ open, onClose, onCreated, onToast }: A
                 placeholder="10"
               />
               <p style={{ fontSize: '13px', color: 'var(--ink-55)', marginTop: 8, lineHeight: 1.5 }}>
-                O que você gastar neste mês entra no Total a pagar do mês seguinte, vencendo
-                nesse dia.
+                O que você gastar neste mês entra nas despesas deste mês, vencendo nesse
+                dia do mês seguinte.
               </p>
             </div>
           ) : (
             <p style={{ fontSize: '13px', color: 'var(--ink-55)', lineHeight: 1.5 }}>
-              Pix e débito saem na hora: entram no Total a pagar do próprio mês do lançamento.
+              Pix e débito saem na hora: entram nas despesas do próprio mês do lançamento.
             </p>
           )}
         </div>

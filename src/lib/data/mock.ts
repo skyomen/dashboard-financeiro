@@ -32,6 +32,7 @@ import {
   projectionFor,
   summaryFor,
   todayISODate,
+  transactionsForExpenseMonth,
   type FinanceDataset,
   type ManualAccountKind,
 } from '@/lib/data/engine';
@@ -345,9 +346,9 @@ export class MockFinanceProvider implements FinanceProvider {
   async getBootstrap(month: MonthKey): Promise<BootstrapData> {
     const ds = await this.loadDataset(month, 66);
     const dashboard = await this.dashboardFrom(ds, month, 66);
-    const transactions = ds.transactions
-      .filter((t) => t.date.startsWith(month))
-      .sort((a, b) => b.date.localeCompare(a.date));
+    const transactions = transactionsForExpenseMonth(ds, month).sort((a, b) =>
+      b.date.localeCompare(a.date),
+    );
     const suggestions = (await this.getRecurrenceSuggestions(month)).filter(
       (sug) =>
         !ds.dismissedSuggestions.includes(sug.id) && !ds.confirmedSuggestions.includes(sug.id),

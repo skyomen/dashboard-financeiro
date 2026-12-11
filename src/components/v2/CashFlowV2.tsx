@@ -284,8 +284,9 @@ export default function CashFlowV2(props: CashFlowV2Props) {
                 })}
               </div>
               <p style={{ fontSize: '12.5px', color: 'var(--ink-55)', lineHeight: 1.55, marginTop: 10 }}>
-                Mês atual e próximos 12 meses · saídas com as faturas no ciclo de cada cartão, as parcelas
-                abertas e as contas fixas.
+                Mês atual e próximos 12 meses · “Sai” é o Total despesas do mês de consumo (cartão
+                pelo ciclo que vence no mês seguinte, conta/manuais e fixas do mês) — o mesmo número
+                da Home e do Comprometido de Parcelas.
               </p>
             </>
           )}

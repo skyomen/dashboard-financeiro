@@ -51,6 +51,10 @@
 
 html {
   scroll-behavior: smooth;
+  /* §8.9 tarefa 3 (zoom): sem inflação automática de texto do iOS
+     (rotação/heurística de legibilidade mexia na escala percebida). */
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
   /* Tarefa 5 (rolagem, 2026-12-10): o documento nunca rola (só o
      `.scroll` interno de cada tela) — sem isto o iOS Safari aplica
      rubber-band na página inteira quando o gesto começa fora de um
@@ -78,6 +82,36 @@ body {
   overscroll-behavior: none;
   transition: background-color 0.35s ease, color 0.35s ease;
   -webkit-tap-highlight-color: transparent;
+  /* §8.9 tarefa 3 (zoom): manipulation = pan + pinch, SEM double-tap
+     zoom. Sem isto, dois toques rápidos em botão/sheet/login davam
+     zoom na página inteira (o .scroll já tinha pan-y, mas sheet,
+     overlay e login estavam em `auto`). Pinch continua liberado
+     (acessibilidade); gestos próprios (carousel pan-y, month-strip
+     pan-x pan-y, slider none, cromo none) vencem pela interseção
+     de touch-action com os ancestrais. Não remover. */
+  touch-action: manipulation;
+}
+
+/* §8.9 tarefa 3 (zoom): piso de fonte de TODO campo que abre teclado,
+   inclusive fora do `.v2` (portal, host do widget de conexão). 17px,
+   não 16px cravados: com 16px exatos, qualquer ancestral em escala
+   <1 durante uma animação (overlay abrindo, fade de tela) derruba o
+   tamanho EFETIVO abaixo dos 16px e o iOS Safari dá zoom ao focar —
+   foi assim que a correção da §8.7 (16px, tela assentada) não segurou
+   o zoom no aparelho. 17px dá margem até escala 0,941 e é o tamanho
+   nativo de campo do iOS (login já usava 17px). Regras específicas
+   (.field, buscas, select.chip) declaram os mesmos 17px por cima. */
+input,
+select,
+textarea,
+[contenteditable] {
+  font-size: 17px;
+  touch-action: manipulation;
+}
+button,
+a,
+label {
+  touch-action: manipulation;
 }
 
 :root[data-theme='light'] body {

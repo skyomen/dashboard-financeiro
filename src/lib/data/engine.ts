@@ -11,22 +11,51 @@
  * Agora o provedor carrega o dataset base UMA vez (uma consulta por
  * tabela, intervalo limitado) e este motor calcula summary, faturas,
  * categorias, timeline, checklist, histórico e projeção em memória.
- * Todas as telas derivam da MESMA definição de "a pagar no mês":
  *
- *   Total a pagar(M) = faturas vencendo em M
- *                    + contas fixas fora do cartão vencendo em M
- *                    + débitos de conta/órfãos vencendo em M
+ * DEFINIÇÃO ÚNICA (§8.9, modelo fechado do Meykson): ele recebe perto
+ * do dia 05 e paga o consumo do mês anterior. O mês M é o mês de
+ * CONSUMO; o cartão dele fecha dia 03 e vence dia 10, então o que
+ * consome a partir do fechamento de dezembro entra na fatura que
+ * vence em janeiro. Todas as telas derivam da mesma definição:
  *
- * e o `committed` da projeção (Fluxo de Caixa e "Comprometido 6 meses"
- * de Parcelas) é exatamente esse total, mês a mês.
+ *   Total despesas(M) = faturas que VENCEM em M+1 (o ciclo consumido
+ *                       em M, pago no vencimento do mês seguinte)
+ *                     + contas fixas fora do cartão do mês M
+ *                     + débitos de conta/manuais/órfãos LANÇADOS em M
  *
- * Vencimento de débito fora do cartão (modelo do Meykson: gasto do mês
- * pago no mês seguinte):
+ * Janela exata por cartão: a fatura que vence em M+1, ou seja o ciclo
+ * (closeDay+1 do mês anterior ao fechamento) até o closeDay do mês de
+ * fechamento — para fecha 03/vence 10, despesas de dezembro = ciclo
+ * 04/dez–03/jan, vencido 10/jan. Cartões com fechamentos diferentes:
+ * cada um contribui a sua fatura que vence em M+1 (ex.: fecha 28/
+ * vence 05 → ciclo 29/nov–28/dez vencido 05/jan também é despesa de
+ * dezembro). Compra NO dia do fechamento (03/dez) entra na fatura que
+ * fecha nesse dia (vence 10/dez, despesa de novembro): é a regra que
+ * os dados do banco indicam — o fechamento é o último dia do ciclo
+ * que fecha (billClosingDate/billForecast da conexão), e o ciclo novo
+ * começa no dia seguinte. Parcela de cartão entra no ciclo da fatura
+ * (transação ou definição, sem dobrar); fixa fora de cartão entra no
+ * mês M; fixa no cartão não soma de novo (já está na fatura quando
+ * cobrada). Débito "Pagamento de fatura" na conta NÃO soma: a fatura
+ * já contou pelo ciclo (critério em isInvoicePaymentDebit).
+ *
+ * O `committed` da projeção (Fluxo de Caixa e "Comprometido 6 meses"
+ * de Parcelas), as categorias/"Gasto do mês" da Home, o histórico e a
+ * Análise usam exatamente esse total, mês a mês — nenhum número dobra
+ * e nenhum some: cada compra cai em exatamente um ciclo e cada ciclo
+ * em exatamente um mês de despesas.
+ *
+ * A timeline "Próximos vencimentos" mantém, por desenho, a base de
+ * CAIXA (o que vence em M: fatura vencida em M = despesas de M−1 no
+ * cartão) e é rotulada assim na Home/Análise para não parecer
+ * divergência. Vencimento de débito fora do cartão nessa base:
  *   - conta manual com dia fixo (dueDay 1–31): esse dia no mês seguinte
  *     ao lançamento, com clamp no fim do mês;
  *   - conta manual "na hora", conta conectada e órfão legado (sem
  *     cartão nem conta): a própria data do lançamento — nunca um
  *     vencimento futuro inventado.
+ * No Total despesas, porém, conta/manual conta no mês do LANÇAMENTO
+ * (consumo), tenha ou não dia fixo de vencimento.
  *
  * Conta manual sem migração: o cadastro vive na tabela `accounts`
  * (pluggyId NULL, type BANK, balance = saldo inicial) e o tipo/dia de
@@ -73,6 +102,7 @@ import type { RecurrenceRule, TxFlag } from '@/lib/db/repository';
 import { normalizeDescription } from '@/lib/data/recurrence';
 import {
   canonicalCategory,
+  isInvoicePaymentDebit,
   isLearnableDescriptionKey,
   PENDING_CATEGORY,
   resolveCategory,
@@ -299,7 +329,18 @@ export function accountDebitDueDate(
   return tx.date.slice(0, 10);
 }
 
-/** Débitos de conta/órfãos vencendo no mês, com a data de vencimento. */
+/**
+ * Pagamento de fatura na conta conectada: só é excluído dos totais
+ * quando existe cartão no app (a fatura já conta pelo ciclo). Sem
+ * cartão, é despesa de verdade e conta normalmente.
+ */
+export function isCountedInvoicePayment(ds: FinanceDataset, tx: Transaction): boolean {
+  return ds.cards.length > 0 && isInvoicePaymentDebit(tx);
+}
+
+/** Débitos de conta/órfãos vencendo no mês, com a data de vencimento.
+ * Pagamento de fatura fica fora: a fatura já é evento próprio na
+ * timeline (somar os dois dobraria o vencimento). */
 export function accountDebitsDueIn(
   ds: FinanceDataset,
   month: MonthKey,
@@ -307,10 +348,24 @@ export function accountDebitsDueIn(
   const byName = accountsByName(ds);
   const out: { tx: Transaction; dueDate: string }[] = [];
   for (const tx of ds.transactions) {
+    if (isCountedInvoicePayment(ds, tx)) continue;
     const dueDate = accountDebitDueDate(tx, byName);
     if (dueDate && dueDate.startsWith(month)) out.push({ tx, dueDate });
   }
   return out;
+}
+
+/**
+ * Débitos de conta/manuais/órfãos LANÇADOS no mês (mês de consumo do
+ * Total despesas), sem o pagamento de fatura. Conta manual com dia
+ * fixo conta aqui no mês do lançamento; o vencimento dela continua
+ * existindo na base de caixa da timeline (accountDebitsDueIn).
+ */
+export function accountDebitsLaunchedIn(ds: FinanceDataset, month: MonthKey): Transaction[] {
+  return ds.transactions.filter(
+    (tx) =>
+      isAccountDebit(tx) && tx.date.startsWith(month) && !isCountedInvoicePayment(ds, tx),
+  );
 }
 
 // ── Faturas e parcelas ──────────────────────────────────────────────────
@@ -412,8 +467,11 @@ export interface DueTotals {
   totalToPay: number;
 }
 
-/** Tudo que vence no mês: faturas + fixas fora do cartão + débitos de
- * conta/órfãos. É o Total a pagar da Home e o committed da projeção. */
+/** Tudo que vence no mês (base de CAIXA da timeline): faturas vencendo
+ * em M + fixas fora do cartão + débitos de conta/órfãos vencendo em M.
+ * Não é mais o número da Home (§8.9): o hero é o Total despesas do mês
+ * de consumo (expenseTotals). A fatura que vence em M é o consumo de
+ * M−1 no cartão. */
 export function dueTotals(ds: FinanceDataset, month: MonthKey): DueTotals {
   const invoicesDue = ds.cards.map((card) =>
     invoiceDetail(ds, card, invoiceMonthDueIn(card, month)),
@@ -434,6 +492,97 @@ export function dueTotals(ds: FinanceDataset, month: MonthKey): DueTotals {
   };
 }
 
+export interface ExpenseTotals {
+  /** Faturas que vencem em M+1 (ciclo consumido em M), uma por cartão. */
+  invoices: InvoiceDetail[];
+  totalCards: number;
+  /** Fixas fora do cartão do mês (as pagas no cartão já estão na fatura). */
+  fixed: FixedBill[];
+  totalFixed: number;
+  /** Débitos de conta/manuais/órfãos lançados em M, sem pagamento de fatura. */
+  accountDebits: Transaction[];
+  totalAccount: number;
+  /** Total despesas do mês de consumo — o 1º valor do carrossel. */
+  totalExpenses: number;
+}
+
+/**
+ * Total despesas do mês de consumo M (§8.9, definição única):
+ * faturas que vencem em M+1 + fixas fora do cartão + débitos de
+ * conta/manuais lançados em M. É o hero da Home, o committed da
+ * projeção (Fluxo de Caixa / Comprometido 6 meses), a base das
+ * categorias e do histórico. Ver a janela exata no topo do arquivo.
+ */
+export function expenseTotals(ds: FinanceDataset, month: MonthKey): ExpenseTotals {
+  const dueMonth = addMonths(month, 1);
+  const invoices = ds.cards.map((card) =>
+    invoiceDetail(ds, card, invoiceMonthDueIn(card, dueMonth)),
+  );
+  const totalCards = round2(invoices.reduce((a, i) => a + i.invoiceTotal, 0));
+  const fixed = ds.fixedBills.filter((b) => b.isFixed && b.paymentMethod !== 'cartao');
+  const totalFixed = round2(fixed.reduce((a, b) => a + b.amount, 0));
+  const accountDebits = accountDebitsLaunchedIn(ds, month);
+  const totalAccount = round2(accountDebits.reduce((a, tx) => a + tx.amount, 0));
+  return {
+    invoices,
+    totalCards,
+    fixed,
+    totalFixed,
+    accountDebits,
+    totalAccount,
+    totalExpenses: round2(totalCards + totalFixed + totalAccount),
+  };
+}
+
+export interface ExpenseCycleWindow {
+  cardId: string;
+  cardName: string;
+  cycleStart: string;
+  cycleEnd: string;
+  dueDate: string;
+}
+
+/** Janela do ciclo de cada cartão dentro do Total despesas de M
+ * (a fatura que vence em M+1) — para o rótulo discreto em
+ * Movimentações ("ciclo 04/dez–03/jan"). */
+export function expenseCycleWindows(ds: FinanceDataset, month: MonthKey): ExpenseCycleWindow[] {
+  return expenseTotals(ds, month).invoices.map((inv) => ({
+    cardId: inv.card.id,
+    cardName: inv.card.name,
+    cycleStart: inv.cycleStart,
+    cycleEnd: inv.cycleEnd,
+    dueDate: inv.dueDate,
+  }));
+}
+
+/**
+ * Lançamentos do mês de consumo M para Movimentações (§8.9 tarefa 4),
+ * MESMA janela do Total despesas — fonte única, sem segunda regra:
+ * - despesa de cartão: só a do ciclo da fatura que vence em M+1
+ *   (compra 02/dez fora de dezembro; 04/dez e 02/jan dentro, no
+ *   cartão fecha 03/vence 10);
+ * - receita (inclusive crédito/estorno de cartão) e lançamento de
+ *   conta/manual/órfão: mês do lançamento, sem ciclo.
+ * O débito "Pagamento de fatura" continua LISTADO no mês do
+ * lançamento (não some da tela), mas fora dos totais — a fatura já
+ * conta pelo ciclo. Ordenação: data desc, como o restante do app.
+ * Soma das despesas listadas (sem pagamento de fatura) + fixas fora
+ * do cartão + parcelas sem transação = Total despesas de M.
+ */
+export function transactionsForExpenseMonth(ds: FinanceDataset, month: MonthKey): Transaction[] {
+  const windows = new Map(
+    expenseCycleWindows(ds, month).map((w) => [w.cardId, w]),
+  );
+  return ds.transactions.filter((tx) => {
+    if (tx.type === 'DEBIT' && tx.cardId) {
+      const w = windows.get(tx.cardId);
+      if (!w) return tx.date.startsWith(month);
+      return tx.date >= w.cycleStart && tx.date <= w.cycleEnd;
+    }
+    return tx.date.startsWith(month);
+  });
+}
+
 /**
  * Receita do mês: tabela revenues (sync da Pluggy agrega créditos de
  * contas conectadas) + créditos lançados em conta manual ou órfãos
@@ -451,6 +600,84 @@ export function revenueForMonth(ds: FinanceDataset, month: MonthKey): number {
   return round2((ds.revenues.get(month) ?? 0) + extra);
 }
 
+/**
+ * Receita prevista AINDA A RECEBER no mês (§8.9), só de dado real
+ * cadastrado: crédito sem cartão marcado como fixo/recorrente
+ * (flag em Movimentações). Sem cadastro, zero honesto — nunca estima
+ * a partir da receita passada sem marcação.
+ *
+ * Por padrão de descrição (normalizada), como uma fixa de despesa:
+ * - crédito fixo/recorrente lançado no mês com data futura: é o valor
+ *   cadastrado a receber;
+ * - já recebido no mês (data <= hoje): zero — já está no saldo atual,
+ *   somar de novo dobraria no Saldo previsto;
+ * - padrão cadastrado em mês anterior e ainda sem crédito neste mês:
+ *   prevê o total do mês mais recente do padrão (fixa se repete);
+ * - mês passado ou anterior ao primeiro cadastro: zero.
+ */
+export function expectedRevenueForMonth(
+  ds: FinanceDataset,
+  month: MonthKey,
+  todayISO: string = todayISODate(),
+): number {
+  if (month < todayISO.slice(0, 7)) return 0;
+  const patterns = new Map<string, Transaction[]>();
+  for (const tx of ds.transactions) {
+    if (tx.type !== 'CREDIT' || tx.cardId || !(tx.isFixed || tx.isRecurring)) continue;
+    const key = normalizeDescription(tx.description);
+    if (!key) continue;
+    const list = patterns.get(key) ?? [];
+    list.push(tx);
+    patterns.set(key, list);
+  }
+  let total = 0;
+  for (const list of patterns.values()) {
+    const sorted = [...list].sort((a, b) => a.date.localeCompare(b.date));
+    if (month < sorted[0].date.slice(0, 7)) continue;
+    const inMonth = sorted.filter((tx) => tx.date.startsWith(month));
+    if (inMonth.length > 0) {
+      if (inMonth.some((tx) => tx.date.slice(0, 10) <= todayISO)) continue;
+      total += inMonth.reduce((a, tx) => a + tx.amount, 0);
+      continue;
+    }
+    const before = sorted.filter((tx) => tx.date.slice(0, 7) < month);
+    if (before.length === 0) continue;
+    const lastMonth = before[before.length - 1].date.slice(0, 7);
+    total += before
+      .filter((tx) => tx.date.startsWith(lastMonth))
+      .reduce((a, tx) => a + tx.amount, 0);
+  }
+  return round2(total);
+}
+
+/**
+ * Receita esperada TOTAL do mês para a projeção: o maior entre a
+ * receita registrada do mês e o padrão fixo/recorrente do mês
+ * (recebido + ainda a receber). Antes do salário cair, projeta o
+ * padrão; depois que cai, vale o registrado — sem somar os dois.
+ */
+export function projectedRevenueForMonth(
+  ds: FinanceDataset,
+  month: MonthKey,
+  todayISO: string = todayISODate(),
+): number {
+  const actual = revenueForMonth(ds, month);
+  const flaggedInMonth = round2(
+    ds.transactions
+      .filter(
+        (tx) =>
+          tx.type === 'CREDIT' &&
+          !tx.cardId &&
+          (tx.isFixed || tx.isRecurring) &&
+          tx.date.startsWith(month) &&
+          tx.date.slice(0, 10) <= todayISO,
+      )
+      .reduce((a, tx) => a + tx.amount, 0),
+  );
+  const patternTotal = round2(flaggedInMonth + expectedRevenueForMonth(ds, month, todayISO));
+  return Math.max(actual, patternTotal);
+}
+
 // ── Categorias e gasto do mês ───────────────────────────────────────────
 
 export interface CategoryResult {
@@ -460,12 +687,14 @@ export interface CategoryResult {
 }
 
 /**
- * Gasto por categoria do mês, na mesma base do "Gasto este mês":
- * débitos de cartão no ciclo que fecha no mês + débitos de conta/órfão
- * lançados no mês + fixas fora do cartão (agrupadas em "Contas fixas",
- * pois a fixa não tem categoria própria) + parcelas sem transação
- * correspondente ("Compras parceladas"). Fixa paga no cartão não entra
- * de novo; parcela com transação já está no débito do cartão.
+ * Gasto por categoria do mês, na MESMA base do Total despesas (§8.9):
+ * débitos de cartão no ciclo da fatura que vence em M+1 + débitos de
+ * conta/órfão lançados no mês (sem pagamento de fatura) + fixas fora
+ * do cartão (agrupadas em "Contas fixas", pois a fixa não tem
+ * categoria própria) + parcelas sem transação correspondente
+ * ("Compras parceladas"). Fixa paga no cartão não entra de novo;
+ * parcela com transação já está no débito do cartão. Por construção,
+ * spendTotal === expenseTotals(M).totalExpenses.
  */
 export function categoriesFor(ds: FinanceDataset, month: MonthKey): CategoryResult {
   const byCat = new Map<string, number>();
@@ -480,7 +709,9 @@ export function categoriesFor(ds: FinanceDataset, month: MonthKey): CategoryResu
     !tx.isRecurring && !tx.isFixed && tx.paymentType !== 'INSTALLMENT' && !tx.totalInstallments;
 
   for (const card of ds.cards) {
-    const { start, end } = cycleRange(card, month);
+    // Mesmo ciclo do Total despesas: a fatura que vence em M+1.
+    const invoiceMonth = invoiceMonthDueIn(card, addMonths(month, 1));
+    const { start, end } = cycleRange(card, invoiceMonth);
     const cycleTxs = ds.transactions.filter(
       (tx) => tx.cardId === card.id && tx.type === 'DEBIT' && tx.date >= start && tx.date <= end,
     );
@@ -488,15 +719,14 @@ export function categoriesFor(ds: FinanceDataset, month: MonthKey): CategoryResu
     let instTotal = 0;
     for (const def of ds.installmentDefs) {
       if (def.cardId !== card.id) continue;
-      const amount = installmentAmountInInvoice(card, def, month);
+      const amount = installmentAmountInInvoice(card, def, invoiceMonth);
       if (amount <= 0) continue;
       if (cycleTxs.some((tx) => isInstallmentTxOf(tx, def))) continue;
       instTotal += amount;
     }
     if (instTotal > 0) add('Compras parceladas', round2(instTotal), false);
   }
-  for (const tx of ds.transactions) {
-    if (!isAccountDebit(tx) || !tx.date.startsWith(month)) continue;
+  for (const tx of accountDebitsLaunchedIn(ds, month)) {
     add(tx.category, tx.amount, isOneOff(tx));
   }
   const fixedTotal = round2(
@@ -640,17 +870,26 @@ export function historyFor(ds: FinanceDataset, month: MonthKey): HistoryPoint[] 
       month: m,
       label: monthShort(m),
       revenue: revenueForMonth(ds, m),
-      expense: dueTotals(ds, m).totalToPay,
+      expense: expenseTotals(ds, m).totalExpenses,
     });
   }
   return points;
 }
 
-export function summaryFor(ds: FinanceDataset, month: MonthKey): MonthSummary {
+export function summaryFor(
+  ds: FinanceDataset,
+  month: MonthKey,
+  todayISO: string = todayISODate(),
+): MonthSummary {
   const revenue = revenueForMonth(ds, month);
+  const expectedRevenue = expectedRevenueForMonth(ds, month, todayISO);
   const cycleInvoices = ds.cards.map((card) => invoiceDetail(ds, card, month));
+  const expenses = expenseTotals(ds, month);
   const due = dueTotals(ds, month);
-  const projectedBalance = round2(revenue - due.totalToPay);
+  // Saldo do mês (receita registrada − despesas do mês de consumo).
+  // O Saldo previsto do carrossel é outra conta, feita na Home:
+  // saldo atual + receita prevista a receber − total despesas.
+  const projectedBalance = round2(revenue - expenses.totalExpenses);
   const installments = installmentsForMonth(ds, month);
   const installmentsMonthly = round2(installments.reduce((a, b) => a + b.monthlyAmount, 0));
   const installmentsOpenTotal = round2(
@@ -674,10 +913,13 @@ export function summaryFor(ds: FinanceDataset, month: MonthKey): MonthSummary {
     revenue,
     revenueDelta,
     revenueDeltaUp: revenue >= prevRevenue,
-    totalCards: due.totalCardsDue,
-    totalFixed: due.totalFixed,
-    totalAccount: due.totalAccount,
-    totalToPay: due.totalToPay,
+    totalCards: expenses.totalCards,
+    totalFixed: expenses.totalFixed,
+    totalAccount: expenses.totalAccount,
+    totalExpenses: expenses.totalExpenses,
+    // Alias de compatibilidade: mesmo valor do Total despesas (§8.9).
+    totalToPay: expenses.totalExpenses,
+    expectedRevenue,
     spendTotal,
     spendOneOff,
     projectedBalance,
@@ -686,6 +928,13 @@ export function summaryFor(ds: FinanceDataset, month: MonthKey): MonthSummary {
     installmentsMonthly,
     installmentsCount: installments.length,
     categories,
+    expenseCycles: expenses.invoices.map((inv) => ({
+      cardId: inv.card.id,
+      cardName: inv.card.name,
+      cycleStart: inv.cycleStart,
+      cycleEnd: inv.cycleEnd,
+      dueDate: inv.dueDate,
+    })),
     cards: cycleInvoices.map((inv) => {
       // Limite: mesma visão da lista/detalhe/anel (cardLimitView).
       // Conectado: consumido real do banco sobre o limite AJUSTADO
@@ -724,26 +973,27 @@ export function summaryFor(ds: FinanceDataset, month: MonthKey): MonthSummary {
 }
 
 /**
- * Projeção: committed(M) é EXATAMENTE o Total a pagar de M (mesma
- * definição da Home), para passado e futuro. Antes o committed era
- * "faturas por ciclo + fixas", que não conversava com a Home nem
- * incluía débitos de conta. `actual` (meses passados) é o mesmo total
- * realizado — planejado e realizado agora falam a mesma língua.
- * expectedRevenue é a receita registrada do mês (0 sem registro, sem
- * jitter inventado); startsNegative = committed > expectedRevenue.
+ * Projeção: committed(M) é EXATAMENTE o Total despesas de M (mês de
+ * consumo, §8.9 — mesma definição da Home), para passado e futuro.
+ * `actual` (meses passados) é o mesmo total realizado.
+ * expectedRevenue é a receita esperada total do mês (registrada ou
+ * padrão fixo/recorrente cadastrado, o maior dos dois — nunca a soma;
+ * 0 sem registro nem cadastro, sem jitter inventado);
+ * startsNegative = committed > expectedRevenue.
  */
 export function projectionFor(
   ds: FinanceDataset,
   fromMonth: MonthKey,
   months: number,
+  todayISO: string = todayISODate(),
 ): ProjectionMonth[] {
   const count = Math.max(1, Math.min(120, months));
   const past = Math.min(PROJECTION_PAST_MONTHS, count - 1);
   const out: ProjectionMonth[] = [];
   for (let i = -past; i < count - past; i++) {
     const m = addMonths(fromMonth, i);
-    const committed = dueTotals(ds, m).totalToPay;
-    const expectedRevenue = revenueForMonth(ds, m);
+    const committed = expenseTotals(ds, m).totalExpenses;
+    const expectedRevenue = projectedRevenueForMonth(ds, m, todayISO);
     out.push({
       month: m,
       label: monthLabel(m, true),
@@ -821,7 +1071,7 @@ export function checklistFor(
  * Saldo atual da conta manual: saldo inicial + créditos até hoje −
  * débitos com vencimento até hoje. Débito agendado (dia fixo no mês
  * seguinte) ainda não derruba o saldo atual — derruba o Saldo previsto
- * via Total a pagar do mês do vencimento.
+ * via Total despesas do mês do lançamento.
  */
 export function manualAccountBalance(
   account: AccountSummary,

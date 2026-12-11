@@ -36,6 +36,20 @@
  * previsto") continua fora — só Total a pagar e Saldo em contas.
  * Logos de banco/bandeira continuam como texto (nada de data-URIs).
  *
+ * Rodada 3.9 (tarefa 2): cartão conectado gravado antes da migração
+ * das colunas de limite (total/ajustado/consumido/disponível nulos)
+ * dispara UMA atualização automática ao abrir Cartões — qualquer
+ * campo novo ausente conta, não só limite zerado. Enquanto o sync
+ * não conclui, a UI diz "atualizando…"/"ainda não sincronizado",
+ * nunca "não informado pelo banco" (o banco informou; o app ainda
+ * não gravou). Essa frase só aparece depois de um sync concluído
+ * nesta sessão com os campos ainda ausentes, uma vez por contexto
+ * (tile: só na célula do limite; detalhe: só na linha do limite).
+ * Falha do sync automático não é mais silenciosa nem bloqueia a
+ * sessão: reabrir Cartões tenta de novo uma vez, e o botão
+ * Sincronizar do detalhe resolve na hora. Disponível aparece no
+ * tile, no detalhe e no anel, sempre do mesmo cardLimitView.
+ *
  * Sync por cartão: o cartão gerado pelo sync tem id = pluggyId da conta
  * de origem (ver src/lib/pluggy/sync.ts); a conta (GET /api/accounts)
  * dá o itemId da conexão → POST /api/pluggy/sync { itemId } atualiza o
@@ -56,7 +70,12 @@ import { createCard,
 import PluggyConnectLauncher from '@/components/PluggyConnectLauncher';
 import { OpenFinanceLogo, OpenFinanceSymbol } from './OpenFinanceLogo';
 import { BankMark, brandLogo, cardPresentation } from './cardLogos';
-import { cardLimitView } from '@/lib/card-limits';
+import {
+  cardLimitView,
+  connectedCardNeedsLimitSync,
+  connectedLimitState,
+  type ConnectedLimitState,
+} from '@/lib/card-limits';
 import { IconCheck, IconClose } from './icons';
 import { parseBRLInput } from '@/lib/money';
 import MoneyInput from './MoneyInput';
@@ -151,6 +170,7 @@ function LimitRing({
   totalUsed,
   usedNoLimit,
   dataReady,
+  limitSyncPending = false,
 }: {
   cardsCount: number;
   totalLimit: number;
@@ -158,6 +178,8 @@ function LimitRing({
   usedNoLimit: number;
   /** summary.cards do mês já chegou (senão o consumido é desconhecido). */
   dataReady: boolean;
+  /** Cartão conectado ainda sem limites gravados, sync a caminho/falho. */
+  limitSyncPending?: boolean;
 }) {
   const available = totalLimit - totalUsed;
   const hasLimit = totalLimit > 0;
@@ -171,25 +193,31 @@ function LimitRing({
       ? 'aguardando dados'
       : pct !== null || cardsCount === 0
         ? 'consumido'
-        : 'sem limite informado';
+        : limitSyncPending
+          ? 'atualizando limites'
+          : 'sem limite informado';
   const money = (v: number) => (!dataReady && cardsCount > 0 ? '—' : formatBRL(v));
   const note =
     cardsCount === 0
       ? 'Adicione ou conecte um cartão para acompanhar seu limite aqui.'
       : !dataReady
         ? 'Aguardando os dados do mês para calcular o consumo.'
-        : !hasLimit && totalUsed === 0
-          ? 'Informe o limite dos seus cartões para acompanhar o consumo aqui.'
-          : usedNoLimit > 0 || available < 0
-            ? [
-                usedNoLimit > 0
-                  ? `Inclui ${formatBRL(usedNoLimit)} de cartão sem limite informado.`
-                  : null,
-                available < 0 ? 'Consumido acima do limite informado.' : null,
-              ]
-                .filter(Boolean)
-                .join(' ')
-            : null;
+        : limitSyncPending && !hasLimit
+          ? 'Atualizando os limites dos cartões conectados…'
+          : !hasLimit && totalUsed === 0
+            ? 'Informe o limite dos seus cartões para acompanhar o consumo aqui.'
+            : usedNoLimit > 0 || available < 0
+              ? [
+                  usedNoLimit > 0
+                    ? limitSyncPending
+                      ? `Inclui ${formatBRL(usedNoLimit)} de cartão com limite ainda não sincronizado.`
+                      : `Inclui ${formatBRL(usedNoLimit)} de cartão sem limite informado.`
+                    : null,
+                  available < 0 ? 'Consumido acima do limite informado.' : null,
+                ]
+                  .filter(Boolean)
+                  .join(' ')
+              : null;
   return (
     <div className="card limit-ring-card" data-testid="limit-ring">
       <div className="limit-ring-head">
@@ -348,7 +376,12 @@ export default function CardsV2(props: CardsV2Props) {
   // Último cartão aberto: o detalhe não esvazia durante a saída.
   const lastSelectedRef = useRef<Card | null>(null);
   if (selected) lastSelectedRef.current = selected;
-  const detailCard = selected ?? lastSelectedRef.current;
+  // Detalhe lê o cartão FRESCO da lista: se o sync (automático ou
+  // manual) concluir com o detalhe aberto, limites/ciclo atualizam
+  // na hora — antes ele ficava com o objeto capturado no clique.
+  const detailCard = selected
+    ? cards.find((c) => c.id === selected.id) ?? selected
+    : lastSelectedRef.current;
   const closeSheets = useCallback(() => {
     setSheet(null);
     setSelected(null);
@@ -371,6 +404,12 @@ export default function CardsV2(props: CardsV2Props) {
   /* ── Sync por cartão ── */
   const [syncingId, setSyncingId] = useState<string | null>(null);
   const [syncedId, setSyncedId] = useState<string | null>(null);
+  // Estado do sync de limites por conexão nesta sessão (rodada 3.9
+  // tarefa 2): é o que separa "ainda não sincronizado" de "o banco
+  // não informou" na UI. 'done' = sync concluiu nesta sessão.
+  const [limitSync, setLimitSync] = useState<
+    Record<string, 'syncing' | 'failed' | 'done'>
+  >({});
   const syncedTimer = useRef<number | null>(null);
   useEffect(
     () => () => {
@@ -380,10 +419,11 @@ export default function CardsV2(props: CardsV2Props) {
   );
 
   const handleSync = useCallback(
-    async (card: Card, silent = false) => {
+    async (card: Card, silent = false): Promise<boolean> => {
       const itemId = accountByCardId.get(card.id)?.itemId;
-      if (!itemId || syncingId) return;
+      if (!itemId || syncingId) return false;
       setSyncingId(card.id);
+      setLimitSync((prev) => ({ ...prev, [itemId]: 'syncing' }));
       try {
         const res = await syncPluggyItem(itemId);
         if (!res.ok)
@@ -394,9 +434,22 @@ export default function CardsV2(props: CardsV2Props) {
         if (syncedTimer.current) window.clearTimeout(syncedTimer.current);
         syncedTimer.current = window.setTimeout(() => setSyncedId(null), 2200);
         await Promise.all([loadAll(), onRefresh()]);
-        if (!silent) onToast('Cartão sincronizado.');
+        setLimitSync((prev) => ({ ...prev, [itemId]: 'done' }));
+        if (!silent) {
+          onToast(
+            res.investments === null
+              ? 'Cartão sincronizado, mas não foi possível atualizar os investimentos.'
+              : 'Cartão sincronizado.',
+          );
+        }
+        return true;
       } catch (err) {
+        // Falha nunca é silenciosa no estado: a UI passa a dizer
+        // "ainda não sincronizado" (não "não informado pelo banco")
+        // e reabrir Cartões tenta de novo. Toast só no manual.
+        setLimitSync((prev) => ({ ...prev, [itemId]: 'failed' }));
         if (!silent) onToast(friendlyError(err, 'Falha na sincronização.'));
+        return false;
       } finally {
         setSyncingId(null);
       }
@@ -404,26 +457,53 @@ export default function CardsV2(props: CardsV2Props) {
     [accountByCardId, syncingId, loadAll, onRefresh, onToast],
   );
 
-  // Cartão conectado sincronizado antes da rodada 3.7 (sem limite/
-  // banco gravados): atualiza UMA vez ao abrir Cartões, sem pedir
-  // nada manual. Depois do sync os campos existem e isto não repete.
-  const autoSyncedRef = useRef<Set<string>>(new Set());
+  // Estado honesto dos limites de um cartão conectado (ver
+  // connectedLimitState): sem sync concluído nesta sessão, campo
+  // ausente é "ainda não sincronizado", nunca culpa do banco.
+  const limitStateFor = useCallback(
+    (card: Card, account?: AccountSummary): ConnectedLimitState => {
+      const needsSync = connectedCardNeedsLimitSync(card);
+      if (!account?.itemId) return needsSync ? 'not-informed' : 'known';
+      const st = limitSync[account.itemId];
+      return connectedLimitState({
+        needsSync,
+        syncing: st === 'syncing' || syncingId === card.id,
+        syncFailed: st === 'failed',
+        syncedThisSession: st === 'done',
+      });
+    },
+    [limitSync, syncingId],
+  );
+
+  // Cartão conectado gravado antes da migração das colunas de limite
+  // (ou com qualquer campo novo ausente): atualiza UMA vez ao abrir
+  // Cartões, sem pedir nada manual e sem polling. Sync concluído
+  // nesta sessão não repete (campos gravados, ou o banco realmente
+  // não informou). Falha não bloqueia a sessão: fechar e reabrir
+  // Cartões tenta de novo uma vez — antes, o item ficava marcado
+  // como tentado para sempre (este componente nunca desmonta) e a
+  // falha silenciosa deixava o "não informado" indevido na tela.
+  const autoAttemptedRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    if (!visible) autoAttemptedRef.current.clear();
+  }, [visible]);
   useEffect(() => {
     if (!visible || syncingId) return;
     const stale = cards.find((c) => {
       const account = accountByCardId.get(c.id);
       return (
         account?.itemId &&
-        !autoSyncedRef.current.has(account.itemId) &&
-        (c.limit <= 0 || !c.bankKey)
+        !autoAttemptedRef.current.has(account.itemId) &&
+        limitSync[account.itemId] !== 'done' &&
+        connectedCardNeedsLimitSync(c)
       );
     });
     const itemId = stale ? accountByCardId.get(stale.id)?.itemId : undefined;
     if (stale && itemId) {
-      autoSyncedRef.current.add(itemId);
+      autoAttemptedRef.current.add(itemId);
       void handleSync(stale, true);
     }
-  }, [visible, cards, accountByCardId, syncingId, handleSync]);
+  }, [visible, cards, accountByCardId, syncingId, handleSync, limitSync]);
 
   /* ── Detalhe: edição de fechamento/vencimento (só cartão manual) ── */
   const [editClose, setEditClose] = useState('');
@@ -625,18 +705,38 @@ export default function CardsV2(props: CardsV2Props) {
               // Limite da grade: total do banco quando existe (ajustado
               // vira sublinha); só ajustado → ele é o limite exibido,
               // rotulado como ajustado; manual → o limite cadastrado.
-              // Sem limite: estado honesto, nenhum número inventado.
+              // Sem limite gravado: UMA mensagem honesta, pelo estado
+              // do sync — "atualizando…"/"ainda não sincronizado"
+              // enquanto não houve sync concluído nesta sessão;
+              // "não informado pelo banco" só depois dele (rodada
+              // 3.9 tarefa 2). Nenhum número inventado.
+              const limitState = pres.connected
+                ? limitStateFor(card, account)
+                : 'known';
+              const limitAbsentText =
+                limitState === 'pending' || limitState === 'syncing'
+                  ? 'atualizando…'
+                  : limitState === 'failed'
+                    ? 'ainda não sincronizado'
+                    : pres.connected
+                      ? 'não informado pelo banco'
+                      : 'não informado';
               const limitCell = view.totalLimit
                 ? { label: 'Limite total', value: formatBRL(view.totalLimit), muted: false }
                 : view.adjustedLimit
                   ? { label: 'Limite ajustado', value: formatBRL(view.adjustedLimit), muted: false }
-                  : view.hasLimit
+                  : view.hasLimit && limitState === 'known'
                     ? { label: 'Limite total', value: formatBRL(view.limit), muted: false }
-                    : {
-                        label: 'Limite total',
-                        value: pres.connected ? 'não informado pelo banco' : 'não informado',
-                        muted: true,
-                      };
+                    : view.hasLimit
+                      ? // Efetivo gravado, total/ajustado ainda não:
+                        // mostra o número que existe, sem rotulá-lo
+                        // de total do banco.
+                        { label: 'Limite', value: formatBRL(view.limit), muted: false }
+                      : {
+                          label: 'Limite total',
+                          value: limitAbsentText,
+                          muted: true,
+                        };
               const cycleCell = (known: boolean, day: number) =>
                 known
                   ? { value: `dia ${day}`, muted: false }
@@ -650,11 +750,12 @@ export default function CardsV2(props: CardsV2Props) {
               ]
                 .filter(Boolean)
                 .join(' · ');
+              // Sem limite, nada aqui: a mensagem única fica na
+              // célula do limite (antes eram duas "não informado"
+              // no mesmo tile). Com limite: % + disponível.
               const pctSub = view.hasLimit
                 ? `${view.pct}% do ${view.adjustedLimit ? 'ajustado' : 'limite'}`
-                : pres.connected
-                  ? 'limite não informado'
-                  : 'sem limite informado';
+                : '';
               return (
                 <button
                   type="button"
@@ -686,7 +787,12 @@ export default function CardsV2(props: CardsV2Props) {
                     <span className="ct-stat">
                       <span className="ct-k">Consumido</span>
                       <span className="ct-big val">{formatBRL(view.used)}</span>
-                      <span className="amt-sub">{pctSub}</span>
+                      {pctSub && <span className="amt-sub">{pctSub}</span>}
+                      {view.hasLimit && (
+                        <span className="amt-sub val">
+                          disponível {formatBRL(view.available)}
+                        </span>
+                      )}
                     </span>
                     <span className="ct-stat">
                       <span className="ct-k">{limitCell.label}</span>
@@ -725,9 +831,20 @@ export default function CardsV2(props: CardsV2Props) {
                         <i className="sync-dot" aria-hidden />
                         Conectado via Open Finance
                       </span>
-                      <span className="ct-conn-line ct-sync">
-                        Última sincronização: {formatLastSync(item?.lastSyncAt)}
-                      </span>
+                      {limitState === 'pending' || limitState === 'syncing' ? (
+                        <span className="ct-conn-line ct-sync">
+                          Atualizando limites…
+                        </span>
+                      ) : limitState === 'failed' ? (
+                        <span className="ct-conn-line ct-sync ct-warn">
+                          Não foi possível atualizar os limites — toque no
+                          cartão e sincronize.
+                        </span>
+                      ) : (
+                        <span className="ct-conn-line ct-sync">
+                          Última sincronização: {formatLastSync(item?.lastSyncAt)}
+                        </span>
+                      )}
                     </span>
                   ) : !view.hasLimit || !closeKnown || !dueKnown ? (
                     <span className="ct-note">Toque para ver e editar o ciclo</span>
@@ -747,6 +864,12 @@ export default function CardsV2(props: CardsV2Props) {
               totalUsed={limitTotals.totalUsed}
               usedNoLimit={limitTotals.usedNoLimit}
               dataReady={data !== null}
+              limitSyncPending={cards.some((c) => {
+                const account = accountByCardId.get(c.id);
+                if (!account?.itemId) return false;
+                const st = limitStateFor(c, account);
+                return st === 'pending' || st === 'syncing' || st === 'failed';
+              })}
             />
           )}
 
@@ -906,6 +1029,20 @@ export default function CardsV2(props: CardsV2Props) {
             const isSyncing = syncingId === selected.id;
             const isSynced = syncedId === selected.id;
             const closeKnown = selected.closeDay > 0 && selected.closeDayKnown !== false;
+            // Estado dos limites (rodada 3.9 tarefa 2): campo ausente
+            // sem sync concluído nesta sessão é "ainda não
+            // sincronizado", nunca "não informado pelo banco".
+            const limitState = connected
+              ? limitStateFor(selected, account)
+              : 'known';
+            const absentText =
+              limitState === 'pending' || limitState === 'syncing'
+                ? 'atualizando…'
+                : limitState === 'failed'
+                  ? 'ainda não sincronizado'
+                  : connected
+                    ? 'não informado pelo banco'
+                    : 'a definir';
             return (
               <>
                 <div className="sheet-scroll">
@@ -929,20 +1066,26 @@ export default function CardsV2(props: CardsV2Props) {
                     )}
                   </div>
 
-                  <div className="kv">
-                    <span>Ciclo da fatura</span>
-                    <strong>{closeKnown ? formatCycleRange(range.start, range.end) : 'não informado pelo banco'}</strong>
-                  </div>
+                  {/* Ciclo só quando o fechamento é conhecido: sem
+                      ele, a linha do fechamento diz o estado uma
+                      única vez (antes ciclo+fechamento repetiam o
+                      mesmo "não informado pelo banco"). */}
+                  {closeKnown && (
+                    <div className="kv">
+                      <span>Ciclo da fatura</span>
+                      <strong>{formatCycleRange(range.start, range.end)}</strong>
+                    </div>
+                  )}
                   <div className="kv">
                     <span>Dia de fechamento</span>
-                    <strong>{closeKnown ? `dia ${selected.closeDay}` : 'não informado pelo banco'}</strong>
+                    <strong>{closeKnown ? `dia ${selected.closeDay}` : absentText}</strong>
                   </div>
                   <div className="kv">
                     <span>Vencimento</span>
                     <strong>
                       {selected.dueDay > 0
                         ? `dia ${selected.dueDay}${inv ? ` · ${dateBR(inv.dueDate)}` : ''}`
-                        : 'não informado pelo banco'}
+                        : absentText}
                     </strong>
                   </div>
                   {/* Limites (tarefa 4): conectado mostra Limite total e,
@@ -963,8 +1106,14 @@ export default function CardsV2(props: CardsV2Props) {
                   ) : null}
                   {!connected || (!view.totalLimit && !view.adjustedLimit) ? (
                     <div className="kv">
-                      <span>Limite</span>
-                      <strong>{view.hasLimit ? formatBRL(view.limit) : 'não informado'}</strong>
+                      <span>{connected ? 'Limite total' : 'Limite'}</span>
+                      <strong>
+                        {view.hasLimit
+                          ? formatBRL(view.limit)
+                          : connected
+                            ? absentText
+                            : 'não informado'}
+                      </strong>
                     </div>
                   ) : null}
                   <div className="kv">
@@ -973,10 +1122,14 @@ export default function CardsV2(props: CardsV2Props) {
                       {view.hasLimit ? `${formatBRL(view.used)} · ${view.pct}%` : formatBRL(view.used)}
                     </strong>
                   </div>
-                  <div className="kv">
-                    <span>Disponível</span>
-                    <strong>{view.hasLimit ? formatBRL(view.available) : '—'}</strong>
-                  </div>
+                  {/* Disponível só quando há limite: sem limite, a
+                      linha do limite já disse o estado uma vez. */}
+                  {view.hasLimit && (
+                    <div className="kv">
+                      <span>Disponível</span>
+                      <strong>{formatBRL(view.available)}</strong>
+                    </div>
+                  )}
                   {connected && selected.minimumPayment ? (
                     <div className="kv">
                       <span>Pagamento mínimo</span>
@@ -1009,7 +1162,11 @@ export default function CardsV2(props: CardsV2Props) {
                       <div className="sync-text">
                         <p className="sync-title">Conectado via Open Finance</p>
                         <p className="sync-sub">
-                          Última sincronização: {formatLastSync(item?.lastSyncAt)}
+                          {limitState === 'pending' || limitState === 'syncing'
+                            ? 'Atualizando limites…'
+                            : limitState === 'failed'
+                              ? 'Não foi possível atualizar os limites. Toque em Sincronizar para tentar de novo.'
+                              : `Última sincronização: ${formatLastSync(item?.lastSyncAt)}`}
                         </p>
                       </div>
                       <button

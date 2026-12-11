@@ -21,15 +21,29 @@
  * saldo, aplicado, rendimento, impostos, líquido, taxa e vencimento;
  * contas INVESTMENT de itens sem posições continuam listadas pelo
  * saldo. Sem dupla contagem e mesmo total da Home/Análise
- * (computeWealth único). Sem nada, o cartão explica que as posições
- * virão da conexão e oferece conectar — a conexão em si vive na tela
- * de Cartões, aberta por `onOpenCards`.
+ * (computeWealth único).
+ *
+ * Rodada 3.9 (tarefa 5): as posições só são gravadas num sync, e o
+ * último sync tinha sido antes da migração da tabela — abrir
+ * Patrimônio com banco conectado e nenhuma posição dispara UMA
+ * sincronização automática (sem polling; falha tenta de novo ao
+ * reabrir, e há botão manual). Sem reconectar nada. O estado vazio
+ * distingue conectado-sem-posições ("nenhuma posição ativa na
+ * conexão", após sync concluído) de não conectado (oferece
+ * conectar em Cartões, via `onOpenCards`) — antes dizia "A
+ * CONECTAR" mesmo com o banco já conectado e sem ação de sync.
  */
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { formatBRL } from '@/lib/month';
 import type { AccountSummary, InvestmentPosition, PhysicalAsset } from '@/lib/types';
 import { isCreditCardAccount } from '@/lib/types';
-import { createPhysicalAsset, deletePhysicalAsset, friendlyError } from '@/lib/v2/api';
+import {
+  createPhysicalAsset,
+  deletePhysicalAsset,
+  friendlyError,
+  isFriendlyErrorMessage,
+  syncPluggyItem,
+} from '@/lib/v2/api';
 import { computeWealth } from '@/lib/v2/analysis';
 import {
   countablePositions,
@@ -149,6 +163,71 @@ export default function WealthV2(props: WealthV2Props) {
     [accounts],
   );
 
+  /* ── Sync das posições (rodada 3.9 tarefa 5) ──
+     Posição só entra num sync; se o último foi antes da migração da
+     tabela, a lista fica vazia mesmo com o banco conectado. Abrir
+     Patrimônio conectado e sem posições sincroniza UMA vez (sem
+     polling, free tier); falha não bloqueia a sessão — reabrir tenta
+     de novo, e o botão manual resolve na hora. Sem reconectar. */
+  const connectedItemIds = useMemo(
+    () =>
+      Array.from(
+        new Set(
+          accounts
+            .filter((a) => a.pluggyId && a.itemId)
+            .map((a) => a.itemId as string),
+        ),
+      ),
+    [accounts],
+  );
+  const [posSync, setPosSync] = useState<'idle' | 'syncing' | 'failed' | 'done'>(
+    'idle',
+  );
+  const posSyncAttemptedRef = useRef(false);
+  useEffect(() => {
+    if (!visible) posSyncAttemptedRef.current = false;
+  }, [visible]);
+
+  const syncPositions = useCallback(
+    async (silent = false): Promise<boolean> => {
+      if (connectedItemIds.length === 0 || posSync === 'syncing') return false;
+      setPosSync('syncing');
+      try {
+        for (const itemId of connectedItemIds) {
+          const res = await syncPluggyItem(itemId);
+          if (!res.ok)
+            throw new Error(
+              isFriendlyErrorMessage(res.error ?? '')
+                ? res.error!
+                : 'Falha na sincronização.',
+            );
+          // investments null = posições não gravadas neste sync
+          // (busca falhou/tabela ausente): não finge sucesso.
+          if (res.investments === null)
+            throw new Error('Não foi possível atualizar os investimentos agora.');
+        }
+        await onRefresh();
+        setPosSync('done');
+        if (!silent) onToast('Investimentos sincronizados.');
+        return true;
+      } catch (err) {
+        setPosSync('failed');
+        if (!silent)
+          onToast(friendlyError(err, 'Não foi possível sincronizar os investimentos.'));
+        return false;
+      }
+    },
+    [connectedItemIds, posSync, onRefresh, onToast],
+  );
+
+  useEffect(() => {
+    if (!visible || posSyncAttemptedRef.current) return;
+    if (connectedItemIds.length === 0 || positions.length > 0) return;
+    if (posSync === 'done' || posSync === 'syncing') return;
+    posSyncAttemptedRef.current = true;
+    void syncPositions(true);
+  }, [visible, connectedItemIds, positions.length, posSync, syncPositions]);
+
   /* ── Cadastro de bem físico ── */
   const [assetName, setAssetName] = useState('');
   const [assetType, setAssetType] = useState<PhysicalAsset['type']>('IMOVEL');
@@ -249,7 +328,11 @@ export default function WealthV2(props: WealthV2Props) {
                   : investments.length > 0
                     ? investments.map((a) => accountDisplayName(a)).slice(0, 2).join(' · ') +
                       (investments.length > 2 ? ` e mais ${investments.length - 2}` : '')
-                    : 'BTG e XP'}
+                    : connectedItemIds.length > 0
+                      ? posSync === 'done'
+                        ? 'Nenhuma posição ativa na conexão'
+                        : 'Buscando posições da conexão…'
+                      : 'Posições virão da conexão com o banco'}
               </p>
             </div>
             <p style={{ fontWeight: 700 }}>{formatBRL(wealth.investments)}</p>
@@ -301,20 +384,41 @@ export default function WealthV2(props: WealthV2Props) {
         </div>
         <div className="card">
           {positions.length === 0 && investments.length === 0 ? (
-            <>
-              <div className="minirow" style={{ paddingTop: 2 }}>
-                <div className="grow">
-                  <p className="t1">BTG Pactual e XP</p>
-                  <p className="t2">Posições e saldos virão da conexão com o banco, como os cartões</p>
+            connectedItemIds.length > 0 ? (
+              <>
+                <p style={{ fontSize: '14.5px', color: 'var(--ink-55)', lineHeight: 1.5 }}>
+                  {posSync === 'failed'
+                    ? 'Não foi possível buscar suas posições agora. Toque em Sincronizar para tentar de novo — não precisa reconectar o banco.'
+                    : posSync === 'done'
+                      ? 'Nenhuma posição ativa encontrada na sua conexão. Posições resgatadas ou zeradas não aparecem aqui.'
+                      : 'Buscando suas posições na conexão com o banco…'}
+                </p>
+                <button
+                  type="button"
+                  className="cta ghosty"
+                  style={{ marginTop: 12 }}
+                  onClick={() => void syncPositions()}
+                  disabled={posSync === 'syncing'}
+                >
+                  {posSync === 'syncing' ? 'Sincronizando…' : 'Sincronizar investimentos'}
+                </button>
+              </>
+            ) : (
+              <>
+                <div className="minirow" style={{ paddingTop: 2 }}>
+                  <div className="grow">
+                    <p className="t1">Investimentos do banco</p>
+                    <p className="t2">Posições e saldos virão da conexão com o banco, como os cartões</p>
+                  </div>
+                  <span className="badge" style={{ background: 'rgba(242,184,75,.25)', color: '#ffd98a' }}>
+                    A CONECTAR
+                  </span>
                 </div>
-                <span className="badge" style={{ background: 'rgba(242,184,75,.25)', color: '#ffd98a' }}>
-                  A CONECTAR
-                </span>
-              </div>
-              <button type="button" className="cta ghosty" style={{ marginTop: 12 }} onClick={onOpenCards}>
-                Conectar via Open Finance
-              </button>
-            </>
+                <button type="button" className="cta ghosty" style={{ marginTop: 12 }} onClick={onOpenCards}>
+                  Conectar via Open Finance
+                </button>
+              </>
+            )
           ) : (
             <>
               {positions.map((pos) => {
@@ -371,6 +475,17 @@ export default function WealthV2(props: WealthV2Props) {
                   </div>
                   <p style={{ fontWeight: 800 }}>{formatBRL(wealth.investments)}</p>
                 </div>
+              )}
+              {connectedItemIds.length > 0 && (
+                <button
+                  type="button"
+                  className="cta ghosty"
+                  style={{ marginTop: 12 }}
+                  onClick={() => void syncPositions()}
+                  disabled={posSync === 'syncing'}
+                >
+                  {posSync === 'syncing' ? 'Sincronizando…' : 'Sincronizar investimentos'}
+                </button>
               )}
             </>
           )}

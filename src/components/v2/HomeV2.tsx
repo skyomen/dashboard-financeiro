@@ -15,13 +15,15 @@
  * estados vazios honestos. O modelo de faturamento vive em
  * src/lib/billing.ts — nunca nos arrays da prévia.
  *
- * O 3º slide do carousel ("Saldo previsto") é derivado dos dois valores
- * confirmados: saldo em contas (BRL) − total a pagar do mês. O fundo
+ * O 1º slide é o "Total despesas [mês]" (§8.9): ciclo do cartão que
+ * vence no mês seguinte + conta/manuais lançados no mês. O 3º slide
+ * ("Saldo previsto") = saldo atual + receita prevista a receber −
+ * total despesas do mês, com as parcelas rotuladas no slide. O fundo
  * segue o sinal como na prévia: positivo mantém o azul (bg-all),
  * negativo vira vinho avermelhado (bg-redwine).
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { currentMonthKey, formatBRL, monthLabel, monthShort, parseMonthKey, toMonthKey } from '@/lib/month';
+import { addMonths, currentMonthKey, formatBRL, monthLabel, monthShort, parseMonthKey, toMonthKey } from '@/lib/month';
 import type {
   AccountSummary,
   Card,
@@ -167,6 +169,7 @@ export default function HomeV2(props: HomeV2Props) {
   const isEmpty = data?.isEmpty ?? true;
   const currentKey = currentMonthKey();
   const monthName = monthLabel(month).split(' de ')[0].toLowerCase();
+  const nextMonthName = monthLabel(addMonths(month, 1)).split(' de ')[0].toLowerCase();
 
   /* ── Derivados dos dados reais ── */
   // Patrimônio pela definição ÚNICA (computeWealth, tarefa 11): saldo
@@ -187,17 +190,19 @@ export default function HomeV2(props: HomeV2Props) {
     [transactions],
   );
   const recentTx = sortedTx.slice(0, 4);
-  // Gasto do mês na MESMA base das categorias (servidor): ciclo dos
-  // cartões + débitos de conta/órfão do mês + fixas fora do cartão.
-  // Antes era só a soma dos lançamentos do mês-calendário, que não
-  // conversava com categorias nem com o Total a pagar.
+  // Gasto do mês na MESMA base das categorias e do Total despesas
+  // (servidor, §8.9): ciclo do cartão que vence no mês seguinte +
+  // débitos de conta/órfão lançados no mês + fixas fora do cartão.
   const totalDebit = summary?.spendTotal ?? 0;
   const oneOff = summary?.spendOneOff ?? 0;
   const revenue = summary?.revenue ?? 0;
-  const totalToPay = summary?.totalToPay ?? 0;
-  /** Saldo previsto = saldo em contas (BRL) − total a pagar do mês. Sem
-   *  dados, ambos são 0 e o previsto é 0 — nunca um número inventado. */
-  const projectedBalance = balanceBRL - totalToPay;
+  const totalExpenses = summary?.totalExpenses ?? summary?.totalToPay ?? 0;
+  /** Receita fixa/recorrente cadastrada ainda a receber no mês
+   *  (0 sem cadastro ou já recebida — nunca inventada). */
+  const expectedRevenue = summary?.expectedRevenue ?? 0;
+  /** Saldo previsto = saldo atual + receita prevista − total despesas
+   *  do mês. Sem dados, tudo é 0 — nunca um número inventado. */
+  const projectedBalance = balanceBRL + expectedRevenue - totalExpenses;
   const categories = useMemo(
     () => [...(summary?.categories ?? [])].sort((a, b) => b.amount - a.amount),
     [summary],
@@ -217,7 +222,7 @@ export default function HomeV2(props: HomeV2Props) {
   const trackRef = useRef<HTMLDivElement>(null);
 
   /** Fundo segue o slide e o sinal do valor (como na prévia):
-   *  0 = Total a pagar (bg-brl); 1 = Saldo em contas (verde/vermelho
+   *  0 = Total despesas (bg-brl); 1 = Saldo em contas (verde/vermelho
    *  escuro); 2 = Saldo previsto (azul bg-all / vinho bg-redwine). */
   const bgForSlide = useCallback(
     (s: number) =>
@@ -247,7 +252,7 @@ export default function HomeV2(props: HomeV2Props) {
     onBgChange(bgForSlide(slide));
   }, [bgForSlide, slide, onBgChange]);
 
-  const totalToPayShown = useCountUp(totalToPay);
+  const totalExpensesShown = useCountUp(totalExpenses);
   const balanceShown = useCountUp(balanceBRL);
   const projectedShown = useCountUp(projectedBalance);
 
@@ -507,15 +512,18 @@ export default function HomeV2(props: HomeV2Props) {
               <div className="slide" aria-hidden={slide !== 0}>
                 <div className="hero">
                   <p className="acct-label">
-                    Total a pagar · <span>{monthName}</span>
+                    Total despesas · <span>{monthName}</span>
                   </p>
                   <p className="balance">
-                    <small>R$</small> <span>{fmtNum(totalToPayShown)}</span>
+                    <small>R$</small> <span>{fmtNum(totalExpensesShown)}</span>
                   </p>
                   <button type="button" className="contas-pill" onClick={() => onSwitchTab('moves')}>
                     Contas <span style={{ color: 'var(--ink-55)' }}>›</span>
                   </button>
-                  <p className="hero-sub">Faturas e contas fixas até o último vencimento do mês</p>
+                  <p className="hero-sub" style={{ lineHeight: 1.55 }}>
+                    Cartão do ciclo que vence em {nextMonthName}
+                    <br />+ conta, manuais e fixas de {monthName}
+                  </p>
                 </div>
               </div>
               <div className="slide" aria-hidden={slide !== 1}>
@@ -539,7 +547,11 @@ export default function HomeV2(props: HomeV2Props) {
                   <button type="button" className="contas-pill" onClick={() => onSwitchTab('moves')}>
                     Contas <span style={{ color: 'var(--ink-55)' }}>›</span>
                   </button>
-                  <p className="hero-sub">Saldo atual menos o total a pagar do mês</p>
+                  <p className="hero-sub" style={{ lineHeight: 1.55 }}>
+                    Saldo atual {formatBRL(balanceBRL)}
+                    <br />+ receita prevista {formatBRL(expectedRevenue)}
+                    <br />− total despesas de {monthName} {formatBRL(totalExpenses)}
+                  </p>
                 </div>
               </div>
             </div>
@@ -619,6 +631,9 @@ export default function HomeV2(props: HomeV2Props) {
                   Ver tudo
                 </button>
               </div>
+              <p style={{ fontSize: '12.5px', color: 'var(--ink-55)', margin: '-4px 2px 10px', lineHeight: 1.5 }}>
+                O que vence em {monthName} — a fatura deste mês é o consumo do mês anterior no cartão.
+              </p>
               <div className="card">
                 {timeline.length === 0 ? (
                   <p style={{ fontSize: '14.5px', color: 'var(--ink-55)', lineHeight: 1.5 }}>
@@ -924,7 +939,7 @@ export default function HomeV2(props: HomeV2Props) {
                 </div>
                 <p style={{ fontSize: '13.5px', color: 'var(--ink-55)', marginTop: 10, lineHeight: 1.5 }}>
                   Só lançamentos pontuais — parcelas e gastos recorrentes ficam de fora, porque já estão
-                  contados no total a pagar. <span>{gastoPct}% das despesas do mês</span>
+                  contados no total despesas do mês. <span>{gastoPct}% das despesas do mês</span>
                 </p>
               </div>
             </div>

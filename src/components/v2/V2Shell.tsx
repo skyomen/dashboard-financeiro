@@ -769,6 +769,7 @@ export default function V2Shell() {
               month={month}
               onMonthChange={setMonth}
               transactions={transactions}
+              summary={data?.summary ?? null}
               suggestions={suggestions}
               cards={cards}
               accounts={accounts}

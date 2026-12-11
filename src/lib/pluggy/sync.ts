@@ -61,7 +61,12 @@ import {
   identifyBank,
   type BankIdentity,
 } from '@/lib/banks';
-import { deriveCycleDays, type DerivedCycle } from '@/lib/card-limits';
+import {
+  creditDataInformedLimits,
+  deriveCycleDays,
+  mergeSyncedCardLimits,
+  type DerivedCycle,
+} from '@/lib/card-limits';
 import { getRepository } from '@/lib/db/memory';
 import type { FinanceRepository } from '@/lib/db/repository';
 import { installmentInMonth } from '@/lib/db/repository';
@@ -241,15 +246,21 @@ export async function syncItem(itemId: string, userId = 'default'): Promise<Sync
     const base = mapPluggyAccountToCard(account, itemBank);
     const cycle = await cardCycleDays(account);
     const prev = existingCards.get(account.id);
+    // Limites vêm do banco (tarefas 4–5; rodada 3.9 tarefa 2): payload
+    // com limites grava total/ajustado/consumido/disponível/mínimo/
+    // adicionais como vieram (ajustado que sumiu some de verdade);
+    // payload sem limites preserva tudo o que já estava gravado —
+    // nunca zera consumido/disponível nem apaga mínimo/adicionais.
+    // É este sync que popula as colunas da migração do cartão
+    // conectado num cartão gravado antes dela, sem reconectar.
+    const limits = mergeSyncedCardLimits(
+      base,
+      prev,
+      creditDataInformedLimits(account.creditData),
+    );
     const card: Card = {
       ...base,
-      // Limites/cor/nome vêm do banco (tarefas 4–5): o sync atualiza
-      // sempre que o banco informa. Só preserva o já salvo quando o
-      // banco silencia (limite 0 / banco desconhecido) — nunca zera
-      // um limite conhecido nem apaga uma identificação anterior.
-      limit: base.limit > 0 ? base.limit : prev?.limit ?? 0,
-      totalLimit: base.totalLimit ?? prev?.totalLimit,
-      adjustedLimit: base.adjustedLimit ?? prev?.adjustedLimit,
+      ...limits,
       gradient:
         base.gradient !== 'default' ? base.gradient : prev?.gradient ?? base.gradient,
       bankKey: base.bankKey ?? prev?.bankKey,

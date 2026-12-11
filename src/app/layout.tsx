@@ -8,6 +8,7 @@ import '@/components/v2/parcels.css';
 import '@/components/v2/analysis.css';
 import '@/components/v2/profile.css';
 import '@/components/v2/phase7.css';
+import ViewportGuard from '@/components/v2/ViewportGuard';
 
 export const metadata: Metadata = {
   title: 'Settle',
@@ -19,6 +20,12 @@ export const viewport: Viewport = {
   width: 'device-width',
   initialScale: 1,
   viewportFit: 'cover',
+  // §8.9 tarefa 3: SEM maximumScale/userScalable de propósito. Travar
+  // a escala impediria o pinch de acessibilidade (e o iOS moderno o
+  // ignora para pinch de qualquer forma). O zoom involuntário é
+  // eliminado nas causas: campo >=17px, touch-action manipulation
+  // (sem double-tap), foco só após a animação de escala assentar e
+  // blur/restauração ao fechar o teclado (ViewportGuard).
 };
 
 /**
@@ -39,7 +46,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         />
         <script dangerouslySetInnerHTML={{ __html: THEME_SCRIPT }} />
       </head>
-      <body className="min-h-screen">{children}</body>
+      <body className="min-h-screen"><ViewportGuard />{children}</body>
     </html>
   );
 }

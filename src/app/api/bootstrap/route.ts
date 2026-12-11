@@ -14,7 +14,7 @@ import { requireSession } from '@/lib/auth/sessions';
  * timeouts de 300s em produção). Agora é uma chamada só: o provedor
  * carrega o dataset base uma vez (uma consulta por tabela) e calcula
  * dashboard + movimentações + contas + metas + patrimônio + conexões
- * em memória, com a mesma definição de Total a pagar em tudo.
+ * em memória, com a mesma definição de Total despesas em tudo.
  *
  * As rotas individuais continuam existindo para as outras telas/refresh.
  * Protegida pelo middleware (assinatura) + requireSession (registro por

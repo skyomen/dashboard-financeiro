@@ -314,3 +314,134 @@ export function cardLimitView(input: {
     hasLimit: limit > 0,
   };
 }
+
+// ── Cartão legado / estado dos limites (rodada 3.9, tarefa 2) ──────────
+//
+// Relato pós-§8.8: o Ultravioleta conectado mostrava "limite total não
+// informado pelo banco" (duas vezes no tile) e nenhum disponível, embora
+// o payload real traga creditLimit/availableCreditLimit/customized.
+// O cartão tinha sido gravado ANTES da migração 20261211_connected_card
+// (colunas totalLimit/adjustedLimit/usedLimit/availableLimit/bankKey
+// nulas; limite efetivo possivelmente 0). A atualização automática ao
+// abrir Cartões só disparava com `limit <= 0 || !bankKey`, falhava em
+// silêncio (toast suprimido + item marcado como tentado para a sessão
+// inteira, e o CardsV2 nunca desmonta) e a UI afirmava "não informado
+// pelo banco" mesmo sem nenhum sync pós-migração ter acontecido —
+// afirmação falsa: o banco informou, o app é que ainda não gravou.
+
+export interface ConnectedCardLimitFields {
+  limit: number;
+  bankKey?: string;
+  totalLimit?: number;
+  adjustedLimit?: number;
+  usedLimit?: number;
+  availableLimit?: number;
+  minimumPayment?: number;
+  additionalLast4?: string[];
+}
+
+/**
+ * O cartão conectado está incompleto e precisa de um sync para os
+ * limites aparecerem? Qualquer campo novo ausente conta — não só
+ * limite zerado/sem banco: cartão gravado pré-migração pode ter o
+ * limite efetivo (> 0) e mesmo assim não ter total/ajustado/
+ * consumido/disponível gravados. Ajustado sozinho (sem total) e
+ * total sozinho (sem ajustado) são estados completos e válidos.
+ */
+export function connectedCardNeedsLimitSync(
+  card: ConnectedCardLimitFields,
+): boolean {
+  return (
+    !(card.limit > 0) ||
+    !card.bankKey ||
+    (pos(card.totalLimit) === undefined &&
+      pos(card.adjustedLimit) === undefined) ||
+    nonNeg(card.usedLimit) === undefined ||
+    nonNeg(card.availableLimit) === undefined
+  );
+}
+
+/**
+ * Estado honesto dos limites de um cartão conectado para a UI:
+ * - 'known': campos gravados, mostra os números;
+ * - 'pending': incompleto e ainda sem sync nesta sessão — a UI diz
+ *   "atualizando…", NUNCA "não informado pelo banco";
+ * - 'syncing': sync em andamento;
+ * - 'failed': sync tentado e falhou — diz que ainda não sincronizou
+ *   e que o botão Sincronizar resolve, sem culpar o banco;
+ * - 'not-informed': sync concluiu NESTA sessão e os campos continuam
+ *   ausentes — só então o banco realmente não informou (uma vez só
+ *   por contexto na UI).
+ */
+export type ConnectedLimitState =
+  | 'known'
+  | 'pending'
+  | 'syncing'
+  | 'failed'
+  | 'not-informed';
+
+export function connectedLimitState(input: {
+  needsSync: boolean;
+  syncing: boolean;
+  syncFailed: boolean;
+  syncedThisSession: boolean;
+}): ConnectedLimitState {
+  if (!input.needsSync) return 'known';
+  if (input.syncing) return 'syncing';
+  if (input.syncFailed) return 'failed';
+  if (input.syncedThisSession) return 'not-informed';
+  return 'pending';
+}
+
+/** O payload do banco informou limites neste sync? */
+export function creditDataInformedLimits(
+  credit: CreditLimitInput | null | undefined,
+): boolean {
+  if (!credit) return false;
+  if (pos(credit.creditLimit) !== undefined) return true;
+  if (nonNeg(credit.availableCreditLimit) !== undefined) return true;
+  return (credit.disaggregatedCreditLimits ?? []).some(
+    (l) =>
+      pos(l.customizedLimitAmount) !== undefined ||
+      pos(l.limitAmount) !== undefined ||
+      nonNeg(l.usedAmount) !== undefined ||
+      nonNeg(l.availableAmount) !== undefined,
+  );
+}
+
+/**
+ * Funde os limites recém-mapeados com os já gravados.
+ * - Banco informou limites: vale o payload como veio — inclusive
+ *   ajustado que sumiu (cliente desfez a personalização) e mínimo/
+ *   adicionais novos. Preservar o ajustado antigo aqui faria o
+ *   número mentir para sempre.
+ * - Banco silenciou (sem creditData/limites neste sync): preserva
+ *   TUDO o que já estava gravado — um sync sem limites nunca apaga
+ *   total/ajustado/consumido/disponível/mínimo/adicionais conhecidos
+ *   (antes, consumido/disponível eram sobrescritos com 0 e o
+ *   mínimo/adicionais com null).
+ */
+export function mergeSyncedCardLimits(
+  base: ConnectedCardLimitFields,
+  prev: ConnectedCardLimitFields | undefined,
+  bankInformedLimits: boolean,
+): ConnectedCardLimitFields {
+  if (bankInformedLimits || !prev) {
+    // Payload informou limites mas não fechou um efetivo > 0 (só
+    // consumido, p.ex.): o efetivo já gravado continua valendo.
+    return {
+      ...base,
+      limit: base.limit > 0 ? base.limit : prev?.limit ?? base.limit,
+    };
+  }
+  return {
+    limit: prev.limit > 0 ? prev.limit : base.limit,
+    bankKey: base.bankKey ?? prev.bankKey,
+    totalLimit: prev.totalLimit ?? base.totalLimit,
+    adjustedLimit: prev.adjustedLimit ?? base.adjustedLimit,
+    usedLimit: prev.usedLimit ?? base.usedLimit,
+    availableLimit: prev.availableLimit ?? base.availableLimit,
+    minimumPayment: prev.minimumPayment ?? base.minimumPayment,
+    additionalLast4: prev.additionalLast4 ?? base.additionalLast4,
+  };
+}

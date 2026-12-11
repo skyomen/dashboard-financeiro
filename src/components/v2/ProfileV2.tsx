@@ -113,8 +113,8 @@ const FAQ: { q: string; a: string }[] = [
     a: 'Cada cartão tem um dia de fechamento: o que você gasta até esse dia entra na fatura atual; o que gasta depois vai para a próxima. O Nubank, por exemplo, fecha no dia 1 — gastos do dia 2 em diante já são do ciclo seguinte. É esse ciclo que define em qual mês cada compra é paga.',
   },
   {
-    q: 'O que é o “Total a pagar” da Home?',
-    a: 'É a soma das faturas e contas fixas com vencimento dentro do mês, até o último vencimento. Ao lado, o carrossel mostra o saldo atual de todas as contas e o saldo previsto no fim do mês (saldo atual menos o total a pagar). Na Home, a receita do dia 5 é comparada com os vencimentos dos dias 7 e 10 para mostrar se ela cobre o começo do mês.',
+    q: 'O que é o “Total despesas” da Home?',
+    a: 'É o consumo do mês selecionado: o ciclo do cartão que vence no mês seguinte (fecha dia 3, por exemplo: compras de 4/dez a 3/jan são despesas de dezembro, pagas no vencimento de janeiro) mais conta, manuais e contas fixas lançados no mês. Ao lado, o carrossel mostra o saldo atual e o saldo previsto (saldo atual + receita fixa/recorrente ainda a receber − total despesas do mês). “Próximos vencimentos” mostra o que vence dentro do mês — a fatura dele é o consumo do mês anterior.',
   },
   {
     q: 'Como funcionam as parcelas?',

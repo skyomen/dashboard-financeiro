@@ -666,3 +666,12 @@
   font-weight: 600;
   color: var(--ink-72);
 }
+
+/* Rodada 3.9 tarefa 2: aviso de limites ainda não sincronizados no
+   rodapé do tile pode quebrar em duas linhas — nunca truncar a
+   instrução de sincronizar. */
+.v2 .card-tile .ct-conn-line.ct-warn {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+}

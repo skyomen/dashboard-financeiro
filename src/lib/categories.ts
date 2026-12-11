@@ -214,6 +214,57 @@ export function filterCategories(options: string[], query: string): string[] {
 }
 
 /**
+ * Pagamento de fatura de cartão lançado como débito na conta (§8.9,
+ * risco nº 1 da auditoria de ciclo): quando a fatura vence, o banco
+ * debita a conta ("Pagamento de fatura") e credita o cartão. A fatura
+ * já conta como despesa pelo ciclo do cartão — somar esse débito de
+ * novo dobraria o valor em total, categorias e vencimentos.
+ *
+ * Critério SEGURO (só reconhece o que é inequivocamente pagamento de
+ * fatura de cartão; na dúvida, NÃO reconhece e o lançamento conta
+ * normalmente — nunca apaga despesa legítima parecida):
+ * - só débito SEM cartão (o crédito espelho no cartão já não soma);
+ * - lançamento manual nunca é reconhecido (ele lançou de propósito);
+ * - categoria crua do banco exatamente "pagamento de fatura" /
+ *   "credit card payment" (e variantes com "cartão"), OU descrição
+ *   que começa com o padrão fechado abaixo. O sufixo livre só é
+ *   aceito quando NÃO começa com de/do/da/dos/das: "Pagamento de
+ *   fatura Nubank" reconhece; "Pagamento de fatura de energia",
+ *   "fatura do celular" e "pagamento de boleto" NÃO reconhecem.
+ * Quem chama ainda exige existir cartão no app (sem cartão, a fatura
+ * não está contada em outro lugar e o débito é despesa de verdade).
+ * O lançamento continua visível em Movimentações — só sai dos totais.
+ */
+const INVOICE_PAYMENT_BANK_CATEGORIES = new Set([
+  'pagamento de fatura',
+  'pagamento fatura',
+  'pagamento de cartao',
+  'pagamento de cartao de credito',
+  'credit card payment',
+  'card payment',
+]);
+
+const INVOICE_PAYMENT_DESCRIPTION =
+  /^(?:pagamento|pagto\.?|debito automatico|deb\.? automatico|debito em conta)(?: de| do| da)? (?:fatura(?: (?:do|da|de) cartao(?: de credito)?| cartao(?: de credito)?)?|cartao(?: de credito)?)(?:\s+(?!de\b|do\b|da\b|dos\b|das\b).*)?$/;
+
+export function isInvoicePaymentDebit(tx: {
+  type: string;
+  cardId?: string;
+  description: string;
+  category?: string;
+  bankCategory?: string;
+  manual?: boolean;
+}): boolean {
+  if (tx.type !== 'DEBIT' || tx.cardId || tx.manual) return false;
+  const bank = tx.bankCategory ? normalizeText(tx.bankCategory) : '';
+  if (bank && INVOICE_PAYMENT_BANK_CATEGORIES.has(bank)) return true;
+  // Ele categorizou o lançamento numa categoria padrão: a escolha dele
+  // vence o reconhecimento por descrição (conta como ele classificou).
+  if (canonicalCategory(tx.category)) return false;
+  return INVOICE_PAYMENT_DESCRIPTION.test(normalizeText(tx.description));
+}
+
+/**
  * Regras transparentes por palavra-chave (segunda camada da sugestão,
  * depois do aprendido). Ordem importa: a primeira que casa vence.
  * Palavras comparadas sem acento/caixa, como substring da descrição.

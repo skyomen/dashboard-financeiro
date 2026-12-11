@@ -36,6 +36,7 @@ import {
   round2,
   summaryFor,
   todayISODate,
+  transactionsForExpenseMonth,
   type FinanceDataset,
   type ManualAccountKind,
 } from '@/lib/data/engine';
@@ -219,7 +220,7 @@ export class DbFinanceProvider implements FinanceProvider {
     const summary = summaryFor(ds, month);
     const installments = installmentsForMonth(ds, month);
     const fixedBills = ds.fixedBills.filter((b) => b.isFixed);
-    const monthTxs = ds.transactions.filter((t) => t.date.startsWith(month));
+    const monthTxs = transactionsForExpenseMonth(ds, month);
     const isEmpty =
       ds.cards.length === 0 &&
       ds.accounts.length === 0 &&
@@ -242,7 +243,10 @@ export class DbFinanceProvider implements FinanceProvider {
   async getBootstrap(month: MonthKey): Promise<BootstrapData> {
     const ds = await this.loadDataset(month, 66, 'all');
     const dashboard = this.dashboardFrom(ds, month, 66);
-    const transactions = ds.transactions.filter((t) => t.date.startsWith(month));
+    // Movimentações pelo ciclo (§8.9): despesa de cartão do ciclo
+    // consumido no mês; receita/conta pelo lançamento. Fonte única
+    // no motor — a soma fecha com o Total despesas da Home.
+    const transactions = transactionsForExpenseMonth(ds, month);
     const suggestions = this.suggestionsFrom(ds, month).filter(
       (s) =>
         !ds.dismissedSuggestions.includes(s.id) && !ds.confirmedSuggestions.includes(s.id),

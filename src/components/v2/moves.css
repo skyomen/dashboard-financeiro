@@ -57,6 +57,9 @@
   transition:
     transform 0.58s var(--spring),
     visibility 0s linear 0.58s;
+  /* §8.9 tarefa 3: sem double-tap zoom sobre a sheet (pan vertical
+     da própria sheet continua; pinch liberado). */
+  touch-action: manipulation;
   max-height: 86%;
   overflow-y: auto;
   scrollbar-width: none;
@@ -191,7 +194,7 @@
   border-radius: 14px;
   color: #fff;
   padding: 12px 14px;
-  font-size: 16px;
+  font-size: 17px; /* §8.9 tarefa 3: margem anti-zoom (ver tokens.css) */
   min-height: 48px;
   outline: none;
 }
@@ -281,9 +284,9 @@
   appearance: none;
   -webkit-appearance: none;
   text-align: center;
-  /* Select focável: 16px para o iOS não dar zoom (tarefa 9); o
+  /* Select focável: 17px para o iOS não dar zoom (§8.9 tarefa 3); o
      padding menor mantém a altura do chip. */
-  font-size: 16px;
+  font-size: 17px;
   padding: 7px 14px;
 }
 .v2 .count-badge {
@@ -338,9 +341,9 @@
   border: 0;
   outline: none;
   color: #fff;
-  /* 16px: abaixo disso o iOS Safari dá zoom automático ao focar e a
-     página não volta (tarefa 9). */
-  font-size: 16px;
+  /* 17px: abaixo de 16px efetivos o iOS Safari dá zoom ao focar e a
+     página não volta (§8.9 tarefa 3). */
+  font-size: 17px;
   font-weight: 500;
   font-family: inherit;
   height: 100%;
@@ -595,7 +598,7 @@
   border-radius: 12px;
   color: #fff;
   padding: 10px 12px;
-  font-size: 16px; /* tarefa 9: sem zoom automático do iOS */
+  font-size: 17px; /* §8.9 tarefa 3: sem zoom automático do iOS */
   min-height: 44px;
   outline: none;
   margin-bottom: 8px;

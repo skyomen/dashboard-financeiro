@@ -30,6 +30,7 @@ import type {
 import type { DashboardResponse } from '@/lib/v2/api';
 import {
   computeRitmo,
+  isCountedDebit,
   computeWealth,
   firstNegativeMonth,
   futureProjection,
@@ -112,8 +113,11 @@ export default function AnalysisV2(props: AnalysisV2Props) {
   }, [data]);
   const top = useMemo(() => topSpending(transactions, 5), [transactions]);
   const totalDebit = useMemo(
-    () => transactions.filter((t) => t.type === 'DEBIT').reduce((s, t) => s + t.amount, 0),
-    [transactions],
+    () =>
+      transactions
+        .filter((t) => isCountedDebit(t, (data?.cards.length ?? 0) > 0))
+        .reduce((s, t) => s + t.amount, 0),
+    [transactions, data],
   );
   const topSum = top.reduce((s, t) => s + t.amount, 0);
 
@@ -390,7 +394,7 @@ export default function AnalysisV2(props: AnalysisV2Props) {
             })}
             <p className="mg-foot">
               Os {top.length} maiores somam <strong>{formatBRL(topSum)}</strong> ·{' '}
-              {totalDebit > 0 ? Math.round((topSum / totalDebit) * 100) : 0}% dos gastos lançados no mês.
+              {totalDebit > 0 ? Math.round((topSum / totalDebit) * 100) : 0}% das despesas do mês (cartão pelo ciclo).
             </p>
           </>
         )}

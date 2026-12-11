@@ -292,11 +292,11 @@ export default function AddTransactionSheet({
     }
   }
 
-  // Conta manual com dia fixo: o débito só entra no Total a pagar do mês
-  // seguinte — avisar aqui para não parecer que o lançamento sumiu.
+  // Conta manual com dia fixo (§8.9): a despesa entra no Total despesas
+  // do mês do lançamento; o vencimento é o dia fixo do mês seguinte.
   const dueHint =
     type === 'out' && selectedAccount?.manual && (selectedAccount.dueDay ?? 0) > 0 && date
-      ? `Entra no Total a pagar de ${monthShort(addMonths(date.slice(0, 7), 1)).toLowerCase()}, vence dia ${selectedAccount.dueDay}`
+      ? `Entra nas despesas de ${monthShort(date.slice(0, 7)).toLowerCase()}, vence dia ${selectedAccount.dueDay} de ${monthShort(addMonths(date.slice(0, 7), 1)).toLowerCase()}`
       : null;
 
   return (
@@ -311,7 +311,7 @@ export default function AddTransactionSheet({
           <>
             <p style={{ fontSize: '15px', lineHeight: 1.55, margin: '4px 0 16px' }}>
               Antes do primeiro lançamento, cadastre um cartão ou uma conta. É o cartão/conta
-              que define o vencimento — sem isso, o valor não entra no Total a pagar.
+              que define o ciclo/vencimento — sem isso, o valor não entra no Total despesas.
             </p>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
               <button

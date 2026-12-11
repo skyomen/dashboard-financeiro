@@ -368,8 +368,9 @@ export default function ParcelsV2(props: ParcelsV2Props) {
             </p>
             <p style={{ fontSize: 24, fontWeight: 800, marginTop: 3 }}>{formatBRL(commit6Total)}</p>
             <p style={{ fontSize: '13.5px', color: 'var(--ink-72)', marginTop: 8, lineHeight: 1.5 }}>
-              O mesmo comprometido do Fluxo de Caixa: em cada mês, as faturas dos cartões (parcelas e
-              demais gastos do ciclo) mais as contas fixas.
+              O mesmo comprometido do Fluxo de Caixa: em cada mês, o Total despesas do mês de
+              consumo (ciclo do cartão que vence no mês seguinte, conta/manuais e contas fixas) —
+              o mesmo número da Home.
             </p>
             {commitMonths.some((p) => p.committed > 0) ? (
               <CommitChart committed={commitMonths.map((p) => p.committed)} month={month} />
@@ -385,8 +386,9 @@ export default function ParcelsV2(props: ParcelsV2Props) {
             </p>
           </div>
           <p style={{ fontSize: '13.5px', color: 'var(--ink-55)', lineHeight: 1.55, marginTop: 14 }}>
-            Cada parcela entra na fatura do ciclo do seu cartão, pelo dia de fechamento. O total restante
-            é o que ainda vai cair nas próximas faturas.
+            Cada parcela entra na fatura do ciclo do seu cartão, pelo dia de fechamento, e no Total
+            despesas do mês de consumo desse ciclo. O total do mês acima é pelo mês-calendário da
+            parcela; o total restante é o que ainda vai cair nas próximas faturas.
           </p>
 
           <div className="sec-head">

@@ -110,11 +110,26 @@ export function Sheet({
   sheetRef,
 }: SheetProps) {
   const { mounted, entered } = useSheetPresence(open);
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  // §8.9 tarefa 3 (zoom): ao fechar, desfocar o campo focado dentro da
+  // sheet ANTES de ela desmontar/sair. Sem isto o iOS Safari mantém o
+  // zoom e o deslocamento de scroll que aplicou para mostrar o campo
+  // acima do teclado — a página ficava "desregulada" mesmo após
+  // atualizar. Blur explícito fecha o teclado e o Safari restaura.
+  useEffect(() => {
+    if (open) return;
+    const root = rootRef.current;
+    const active = document.activeElement;
+    if (root && active instanceof HTMLElement && root.contains(active)) {
+      active.blur();
+    }
+  }, [open ]);
   if (!mounted && !keepMounted) return null;
   const on = keepMounted ? open : entered;
   return (
     <div
       ref={(el) => {
+        rootRef.current = el;
         // inert via propriedade: fechada/fechando, nada dentro é focável
         // ou clicável (tipos do React 18 ainda não conhecem o atributo).
         if (el) (el as HTMLElement & { inert: boolean }).inert = !open;

@@ -373,24 +373,27 @@ export interface MonthSummary {
   revenue: number;
   revenueDelta: string;
   revenueDeltaUp: boolean;
-  /** Soma das faturas que VENCEM no mês selecionado (não as do ciclo que
-   * fecha nele — ex.: a fatura de dezembro do Nubank vence em janeiro). */
+  /** Soma das faturas que vencem no mês SEGUINTE ao selecionado — o
+   * ciclo consumido no mês selecionado (§8.9; ex.: fecha 03/vence 10,
+   * dezembro soma o ciclo 04/dez–03/jan vencido 10/jan). */
   totalCards: number;
-  /** Contas fixas com vencimento no mês, fora do cartão (as pagas no cartão
-   * já estão dentro da fatura e não somam aqui, para não contar duas vezes). */
+  /** Contas fixas do mês, fora do cartão (as pagas no cartão já estão
+   * dentro da fatura e não somam aqui, para não contar duas vezes). */
   totalFixed: number;
-  /** Débitos de conta (manual/conectada) e órfãos legados (sem cartão nem
-   * conta) com vencimento no mês. Conta manual com dia fixo vence no mês
-   * seguinte ao lançamento; na hora/conectada/órfão vencem na data do
-   * lançamento. Sem isso, um lançamento sem cartão sumia do total. */
+  /** Débitos de conta (manual/conectada) e órfãos legados (sem cartão
+   * nem conta) LANÇADOS no mês, sem o débito "Pagamento de fatura"
+   * (a fatura já conta pelo ciclo). */
   totalAccount: number;
-  /** totalCards + totalFixed + totalAccount — a ÚNICA definição de
-   * "a pagar no mês", reusada pela projeção (committed) e por
-   * "Comprometido 6 meses" de Parcelas. */
+  /** totalCards + totalFixed + totalAccount — o Total despesas do mês
+   * de consumo, ÚNICA definição reusada pela projeção (committed),
+   * por "Comprometido 6 meses" de Parcelas e pelas categorias. */
+  totalExpenses: number;
+  /** Alias de totalExpenses (compatibilidade de API). */
   totalToPay: number;
-  /** Gasto do mês na mesma base das categorias (ciclo dos cartões +
-   * débitos de conta/órfão do mês + fixas fora do cartão + parcelas sem
-   * transação correspondente). */
+  /** Receita fixa/recorrente cadastrada ainda a receber no mês
+   * (0 sem cadastro ou já recebida — já está no saldo atual). */
+  expectedRevenue: number;
+  /** Gasto do mês na mesma base das categorias = totalExpenses. */
   spendTotal: number;
   /** Só os pontuais dessa base (fora parcelas, recorrentes e fixas) —
    * o "Gasto este mês" da Home. */
@@ -402,11 +405,22 @@ export interface MonthSummary {
   installmentsMonthly: number;
   installmentsCount: number;
   categories: CategorySpend[];
+  /** Janela do ciclo de cada cartão no Total despesas do mês
+   * (fatura que vence no mês seguinte) — rótulo em Movimentações. */
+  expenseCycles: {
+    cardId: string;
+    cardName: string;
+    cycleStart: string;
+    cycleEnd: string;
+    dueDate: string;
+  }[];
   cards: CardInvoice[];
   history: HistoryPoint[];
   /** Dia do mês em que a receita é recebida (dia 5 no modelo). */
   incomeDay: number;
-  /** Linha do tempo do mês: receita e depois os vencimentos em ordem. */
+  /** Linha do tempo do mês (base de CAIXA): receita e os vencimentos
+   * que caem no mês — a fatura vencida no mês é despesa do mês
+   * anterior no cartão. Rotulada assim na Home/Análise. */
   timeline: MonthTimelineEvent[];
   /** Vencimentos próximos agrupados no mesmo período de pagamento. */
   paymentPeriods: PaymentPeriod[];
@@ -439,7 +453,7 @@ export interface PaymentPeriod {
   label: string;
   startDay: number;
   endDay: number;
-  /** Total a pagar no período. */
+  /** Total que vence no período (base de caixa). */
   totalDue: number;
   /** Saldo do mês depois do último vencimento do período. */
   balanceAfter: number;
@@ -450,8 +464,9 @@ export interface PaymentPeriod {
 export interface ProjectionMonth {
   month: MonthKey;
   label: string;
-  /** Tudo já comprometido: parcelas + recorrentes + contas fixas + anuais.
-   * É o valor PLANEJADO (previsto) do mês. */
+  /** Total despesas do mês de consumo (§8.9) — exatamente o número da
+   * Home para esse mês: faturas que vencem no mês seguinte + fixas
+   * fora do cartão + débitos de conta lançados no mês. */
   committed: number;
   /** Valor REALIZADO no mês. Só existe para meses passados (antes do mês de
    * referência); o mês de referência e os meses futuros têm `null`, porque

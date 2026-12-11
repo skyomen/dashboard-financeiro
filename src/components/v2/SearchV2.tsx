@@ -102,9 +102,19 @@ export default function SearchV2(props: SearchV2Props) {
   useEffect(() => {
     if (open) {
       setQuery('');
-      const t = window.setTimeout(() => inputRef.current?.focus(), 380);
+      // §8.9 tarefa 3 (zoom): focar SÓ depois que o overlay assenta.
+      // O painel entra com transform scale(.07→1) em 0,58s a partir de
+      // ~40ms; focar aos 380ms (valor antigo) era uma corrida com a
+      // animação — num aparelho ocupado a escala ainda estava <1, o
+      // tamanho efetivo do campo caía abaixo de 16px e o iOS Safari
+      // dava zoom na página inteira, que não voltava ao fechar o
+      // teclado. 700ms = 40ms de atraso + 580ms de transition + folga.
+      const t = window.setTimeout(() => inputRef.current?.focus(), 700);
       return () => window.clearTimeout(t);
     }
+    // Fechar com o teclado aberto: desfocar ANTES de desmontar. Campo
+    // focado removido do DOM deixa o Safari com zoom/scroll presos.
+    inputRef.current?.blur();
   }, [open ]);
 
   const cardsById = useMemo(() => new Map(cards.map((c) => [c.id, c])), [cards]);

@@ -14,9 +14,11 @@
  *   (GET /api/category-goals); sem metas, não há comparação — o cartão
  *   diz isso, em vez de inventar um previsto.
  *
- * O modelo de cobrança é o de src/lib/billing.ts (fatura = gastos do
- * ciclo por closeDay; "a pagar" = faturas que vencem no mês + fixas fora
- * do cartão); aqui só se lê o que a API já calculou.
+ * O modelo é o do §8.9: o mês é o de consumo — Total despesas =
+ * faturas que vencem no mês seguinte + fixas fora do cartão + conta/
+ * manuais lançados no mês; `transactions` já vem nesse conjunto
+ * (despesa de cartão pelo ciclo, resto pelo lançamento). Aqui só se
+ * lê o que a API já calculou.
  */
 import { addMonths, currentMonthKey, monthShort, parseMonthKey } from '@/lib/month';
 import type {
@@ -33,6 +35,13 @@ import {
   countablePositions,
   itemsWithCountablePositions,
 } from '@/lib/investments';
+import { isInvoicePaymentDebit } from '@/lib/categories';
+
+/** Despesa que conta nos totais: pagamento de fatura na conta fica
+ * fora (a fatura já conta pelo ciclo do cartão). */
+export function isCountedDebit(t: Transaction, hasCards: boolean): boolean {
+  return t.type === 'DEBIT' && !(hasCards && isInvoicePaymentDebit(t));
+}
 
 /** Hoje, em ISO local ('YYYY-MM-DD') — sem depender de fuso do servidor. */
 export function todayISO(): string {
@@ -67,10 +76,12 @@ export function monthAbbr(key: string): string {
 // ── Ritmo de gastos ─────────────────────────────────────────────────────
 
 /**
- * Ritmo de gastos do mês selecionado.
+ * Ritmo de gastos do mês selecionado (conjunto do mês de consumo:
+ * despesa de cartão pelo ciclo, conta pelo lançamento).
  *
- * - Gasto "até aqui" = soma dos débitos lançados no mês até hoje (no mês
- *   vigente); no mês passado, todos os débitos do mês; no mês futuro, 0.
+ * - Gasto "até aqui" = soma das despesas do conjunto até hoje (no mês
+ *   vigente); no mês passado, todas as despesas do conjunto; no mês
+ *   futuro, 0. Pagamento de fatura não entra (já conta pelo ciclo).
  * - Média diária = gasto até aqui ÷ dias decorridos.
  * - Projeção de fim de mês = média diária × dias do mês (no mês passado
  *   é o total real; no futuro, 0 — ainda não há gasto para projetar).
@@ -94,6 +105,7 @@ export function computeRitmo(
   transactions: Transaction[],
   month: string,
   goals: CategoryGoal[],
+  hasCards = true,
 ): Ritmo {
   const relation = monthRelation(month);
   const daysInMonth = daysInMonthOf(month);
@@ -101,7 +113,7 @@ export function computeRitmo(
   const elapsed =
     relation === 'current' ? Number(today.slice(8, 10)) : relation === 'past' ? daysInMonth : 0;
 
-  const debits = transactions.filter((t) => t.type === 'DEBIT');
+  const debits = transactions.filter((t) => isCountedDebit(t, hasCards));
   const spentSoFar =
     relation === 'future'
       ? 0
@@ -129,9 +141,13 @@ export function goalForCategory(goals: CategoryGoal[], categoryName: string): nu
 // ── Maiores gastos ───────────────────────────────────────────────────────
 
 /** Os N maiores débitos do mês, do maior para o menor. */
-export function topSpending(transactions: Transaction[], n: number): Transaction[] {
+export function topSpending(
+  transactions: Transaction[],
+  n: number,
+  hasCards = true,
+): Transaction[] {
   return transactions
-    .filter((t) => t.type === 'DEBIT')
+    .filter((t) => isCountedDebit(t, hasCards))
     .sort((a, b) => b.amount - a.amount)
     .slice(0, n);
 }

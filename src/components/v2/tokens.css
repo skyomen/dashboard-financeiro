@@ -51,16 +51,31 @@
   font-family: var(--font-v2-body);
   font-variant-numeric: tabular-nums;
 }
-/* Tarefa 9 — zoom 100%: NENHUM campo focável abaixo de 16px. Abaixo
-   disso o iOS Safari dá zoom automático ao focar e a página fica
-   desregulada (não volta nem atualizando). Esta é a rede de segurança;
-   os campos específicos (.field, buscas, login) declaram 16px+ por
-   cima. Sem maximumScale/userScalable: acessibilidade preservada, a
-   correção é a fonte. */
+/* Zoom 100% (§8.7 tarefa 9 + §8.9 tarefa 3): NENHUM campo focável
+   abaixo de 17px. Abaixo de 16px EFETIVOS o iOS Safari dá zoom
+   automático ao focar e a página fica desregulada (não volta nem
+   atualizando). 16px cravados não bastaram: durante as animações de
+   entrada (overlay scale .07→1, screenIn/fadeUp) o tamanho efetivo
+   é font × escala do ancestral e caía abaixo de 16px no instante do
+   foco. 17px = margem até escala 0,941 + tamanho nativo iOS. Esta é
+   a rede de segurança; campos específicos declaram 17px por cima.
+   Sem maximumScale/userScalable: pinch de acessibilidade preservado,
+   a correção é a fonte + touch-action + foco após a animação. */
 .v2 input,
 .v2 select,
 .v2 textarea {
-  font-size: 16px;
+  font-size: 17px;
+}
+/* §8.9 tarefa 3: o toque que foca NÃO pode encolher o campo.
+   `.search-pill:active` escala .90 (home.css) e `.chip:active` .94 —
+   a pílula da Busca contém o input e o select de filtro É um chip:
+   no instante do foco o tamanho efetivo era 16×0,90=14,4px (busca) e
+   16×0,94=15,0px (select), abaixo do limiar do iOS, mesmo com a
+   fonte "correta" na auditoria assentada. Sem scale nesses dois;
+   o feedback de toque dos demais botões continua. */
+.v2 .search-pill:has(> .search-input):active,
+.v2 select.chip:active {
+  transform: none;
 }
 .v2 .bg-layer {
   position: absolute;
@@ -181,7 +196,10 @@
 @keyframes screenIn {
   from {
     opacity: 0;
-    transform: translateY(20px) scale(0.988);
+    /* §8.9 tarefa 3: sem scale — com scale(.988) um campo focado
+       durante a entrada da tela tinha 16×0,988=15,8px efetivos e o
+       iOS dava zoom. Só translateY + opacity. */
+    transform: translateY(20px);
   }
   to {
     opacity: 1;
@@ -211,7 +229,9 @@
 @keyframes fadeUp {
   from {
     opacity: 0;
-    transform: translateY(16px) scale(0.99);
+    /* §8.9 tarefa 3: sem scale (ver screenIn) — campo dentro de
+       .fade-in/.stagger focado na entrada não pode encolher. */
+    transform: translateY(16px);
   }
   to {
     opacity: 1;
@@ -374,6 +394,8 @@
   display: none;
   flex-direction: column;
   background: transparent;
+  /* §8.9 tarefa 3: sem double-tap zoom sobre o overlay. */
+  touch-action: manipulation;
 }
 .v2 .overlay.open {
   display: flex;
@@ -412,7 +434,11 @@
 }
 .v2 .overlay.in .ov-panel {
   opacity: 1;
-  transform: scale(1);
+  /* §8.9 tarefa 3: assentado é `none`, não scale(1) — ancestral com
+     transform permanente muda o bloco contenedor e a conta de zoom/
+     scroll do Safari ao abrir o teclado. A transition interpola
+     scale(.07)→none como identidade. */
+  transform: none;
   /* Assentado: sem filtro nem will-change permanentes. Um `filter`
      não-none (mesmo blur(0)) no ancestral do `.scroll` quebra a rolagem
      por toque no iOS Safari — a lista ficava "presa"/estranha no

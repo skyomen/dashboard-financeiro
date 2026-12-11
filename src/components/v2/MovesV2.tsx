@@ -9,7 +9,13 @@
  * botão "Filtros" com badge, busca, lista ordenada por data de
  * lançamento, edição em sheet (card sobre a página, nunca inline).
  *
- * Zero dados fictícios: tudo vem de GET /api/transactions (+ suggestions),
+ * Conjunto do mês pelo CICLO (§8.9 tarefa 4, fonte única no motor):
+ * despesa de cartão é a do ciclo consumido no mês selecionado (fatura
+ * que vence no mês seguinte); receita e conta/manual seguem o mês do
+ * lançamento. A soma das despesas listadas fecha com o Total despesas
+ * da Home (reconciliação exibida quando há fixa/parcela sem lançamento).
+ *
+ * Zero dados fictícios: tudo vem do bootstrap (+ suggestions),
  * GET /api/dashboard (cartões) e GET /api/accounts — as pills de
  * cartão/conta são derivadas dos cartões e contas reais do usuário (e
  * dos rótulos que de fato aparecem nos lançamentos), nunca hardcoded.
@@ -25,7 +31,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { formatBRL, monthLabel, monthShort, toMonthKey } from '@/lib/month';
-import type { AccountSummary, Card, RecurrenceSuggestion, Transaction } from '@/lib/types';
+import type { AccountSummary, Card, MonthSummary, RecurrenceSuggestion, Transaction } from '@/lib/types';
 import {
   flagTransaction,
   resolveSuggestion,
@@ -35,7 +41,7 @@ import {
 } from '@/lib/v2/api';
 import { categoryIcon, IconAdd, IconCheck } from './icons';
 import { parseBRLInput } from '@/lib/money';
-import { CANONICAL_CATEGORIES, canonicalCategory, categoryOptions } from '@/lib/categories';
+import { CANONICAL_CATEGORIES, canonicalCategory, categoryOptions, isInvoicePaymentDebit } from '@/lib/categories';
 import MoneyInput from './MoneyInput';
 import CategoryPicker from './CategoryPicker';
 import { Scrim, Sheet } from './Sheet';
@@ -46,6 +52,8 @@ export interface MovesV2Props {
   month: string;
   onMonthChange: (m: string) => void;
   transactions: Transaction[];
+  /** Resumo do mês (Total despesas + janelas de ciclo) p/ reconciliar. */
+  summary: MonthSummary | null;
   suggestions: RecurrenceSuggestion[];
   cards: Card[];
   accounts: AccountSummary[];
@@ -91,6 +99,13 @@ function dateBR(iso: string): string {
   return `${Number(d)}/${short}`;
 }
 
+/** "04/dez" — dia com zero, para o rótulo do ciclo. */
+function cycleDateBR(iso: string): string {
+  const [, m, d] = iso.split('-');
+  const short = monthShort(`2026-${m}`).toLowerCase();
+  return `${d}/${short}`;
+}
+
 function initials(desc: string): string {
   const words = desc.trim().split(/\s+/).filter(Boolean);
   return (words[0]?.[0] ?? '?').toUpperCase() + (words[1]?.[0] ?? '').toUpperCase();
@@ -130,6 +145,7 @@ export default function MovesV2(props: MovesV2Props) {
     month,
     onMonthChange,
     transactions,
+    summary,
     suggestions,
     cards,
     accounts,
@@ -324,22 +340,58 @@ export default function MovesV2(props: MovesV2Props) {
     });
   }, [sortedTx, source, typeFilter, category, period, query, accountsByName, cardsById]);
 
+  /* Pagamento de fatura na conta: listado, mas fora dos totais — a
+     fatura já conta pelo ciclo do cartão (senão dobraria). */
+  const isInvoicePayment = (t: Transaction) =>
+    cards.length > 0 && isInvoicePaymentDebit(t);
+
   /* ── Totais do período filtrado (como na prévia) ── */
   const totals = useMemo(() => {
     let tin = 0;
     let tout = 0;
     filtered.forEach((t) => {
+      if (isInvoicePayment(t)) return;
       if (t.type === 'CREDIT') tin += t.amount;
       else tout += t.amount;
     });
     return { in: tin, out: tout, total: tin + tout, net: tin - tout };
-  }, [filtered]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [filtered, cards.length]);
 
   /* ── Total do mês inteiro (linha "Todos" da folha de Filtros) ── */
   const monthTotal = useMemo(
-    () => sortedTx.reduce((s, t) => s + t.amount, 0),
-    [sortedTx],
+    () =>
+      sortedTx.reduce((sum, t) => (isInvoicePayment(t) ? sum : sum + t.amount), 0),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [sortedTx, cards.length],
   );
+
+  /* ── Reconciliação com o Total despesas da Home (sem filtros):
+     despesas listadas + fixas fora do cartão + parcelas ainda sem
+     lançamento = Total despesas do mês. ── */
+  const listedOut = useMemo(
+    () =>
+      sortedTx.reduce(
+        (sum, t) =>
+          t.type === 'DEBIT' && !isInvoicePayment(t) ? sum + t.amount : sum,
+        0,
+      ),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [sortedTx, cards.length],
+  );
+  const invoicePaymentTotal = useMemo(
+    () =>
+      sortedTx.reduce((sum, t) => (isInvoicePayment(t) ? sum + t.amount : sum), 0),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [sortedTx, cards.length],
+  );
+  const totalExpenses = summary?.totalExpenses ?? summary?.totalToPay ?? null;
+  const fixedTotal = summary?.totalFixed ?? 0;
+  const unlistedTotal =
+    totalExpenses === null
+      ? 0
+      : Math.round((totalExpenses - listedOut - fixedTotal) * 100) / 100;
+  const cycleWindows = summary?.expenseCycles ?? [];
 
   const activeFilters =
     (query.trim() ? 1 : 0) + (source ? 1 : 0) + (typeFilter ? 1 : 0) + (category ? 1 : 0) + (period ? 1 : 0);
@@ -359,11 +411,12 @@ export default function MovesV2(props: MovesV2Props) {
       const key = sourceKeyOf(tx, accountsByName);
       const cur = map.get(key) ?? { count: 0, total: 0 };
       cur.count += 1;
-      cur.total += tx.amount;
+      if (!isInvoicePayment(tx)) cur.total += tx.amount;
       map.set(key, cur);
     });
     return map;
-  }, [sortedTx, accountsByName]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sortedTx, accountsByName, cards.length]);
 
   /* ── Edição ── */
   function openEdit(tx: Transaction) {
@@ -894,9 +947,29 @@ export default function MovesV2(props: MovesV2Props) {
           </div>
 
           <p className="mv-note">
-            Lançamentos de todos os cartões e contas, ordenados por <strong>data de lançamento</strong>, como
-            chegam da conexão com o banco. Toque em uma linha para editar.
+            Despesas de cartão pelo <strong>ciclo consumido em {monthName}</strong>
+            {cycleWindows.length > 0
+              ? ` (${cycleWindows
+                  .map((w) => `${w.cardName} · ciclo ${cycleDateBR(w.cycleStart)}–${cycleDateBR(w.cycleEnd)}`)
+                  .join('; ')})`
+              : ''}
+            , pagas no vencimento do mês seguinte — por isso uma compra do começo do mês
+            seguinte pode aparecer aqui. Receitas e conta/manual pelo mês do lançamento.
+            Toque em uma linha para editar.
           </p>
+          {totalExpenses !== null && activeFilters === 0 && (
+            <p className="mv-note" style={{ marginTop: -6 }}>
+              Despesas listadas {formatBRL(listedOut)}
+              {fixedTotal > 0 ? ` + contas fixas ${formatBRL(fixedTotal)}` : ''}
+              {unlistedTotal > 0
+                ? ` + parcelas sem lançamento ${formatBRL(unlistedTotal)}`
+                : ''}{' '}
+              = <strong>Total despesas de {monthName} {formatBRL(totalExpenses)}</strong>
+              {invoicePaymentTotal > 0
+                ? `. Pagamento de fatura de ${formatBRL(invoicePaymentTotal)} aparece na lista, mas não soma: a fatura já conta pelo ciclo.`
+                : '.'}
+            </p>
+          )}
 
           {/* ── Busca ── */}
           <label className="mv-search" aria-label="Buscar lançamentos">
@@ -1058,7 +1131,7 @@ export default function MovesV2(props: MovesV2Props) {
               filtered.map((tx) => {
                 const sub = [
                   dateBR(tx.date.slice(0, 10)),
-                  tx.category,
+                  isInvoicePayment(tx) ? 'pagamento de fatura · não soma' : tx.category,
                   tx.installmentNumber && tx.totalInstallments
                     ? `${tx.installmentNumber}/${tx.totalInstallments}`
                     : null,
