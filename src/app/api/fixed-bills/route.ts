@@ -43,6 +43,8 @@ export async function POST(req: NextRequest) {
       isFixed?: boolean;
       isRecurring?: boolean;
       detail?: string;
+      startMonth?: string;
+      endMonth?: string | null;
     };
     const bill = await getFinanceProvider().createFixedBill({
       name: typeof body.name === 'string' ? body.name : '',
@@ -53,6 +55,11 @@ export async function POST(req: NextRequest) {
       isFixed: body.isFixed,
       isRecurring: body.isRecurring,
       detail: body.detail,
+      startMonth: typeof body.startMonth === 'string' ? body.startMonth : undefined,
+      endMonth:
+        body.endMonth === null || typeof body.endMonth === 'string'
+          ? body.endMonth
+          : undefined,
     });
     return NextResponse.json({ bill }, { status: 201 });
   } catch (err) {

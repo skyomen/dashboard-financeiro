@@ -58,7 +58,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { cycleRange, formatCycleRange } from '@/lib/billing';
-import { formatBRL, monthShort } from '@/lib/month';
+import { currentMonthKey, formatBRL, monthLabel, monthShort } from '@/lib/month';
 import type { AccountSummary, Card } from '@/lib/types';
 import { createCard,
   fetchCards,
@@ -1096,7 +1096,9 @@ export default function CardsV2(props: CardsV2Props) {
               invoiceTotal: inv?.invoiceTotal,
             });
             const brand = brandLogo(selected.variant);
-            const range = cycleRange(selected, month);
+            const range = inv
+              ? { start: inv.expenseCycleStart, end: inv.expenseCycleEnd }
+              : cycleRange(selected, month);
             const item = account?.itemId ? itemById.get(account.itemId) : undefined;
             const isSyncing = syncingId === selected.id;
             const isSynced = syncedId === selected.id;
@@ -1286,7 +1288,9 @@ export default function CardsV2(props: CardsV2Props) {
                   )}
 
                   <p style={{ fontSize: 15, fontWeight: 700, margin: '18px 0 2px' }}>
-                    Fatura atual:{' '}
+                    {month === currentMonthKey()
+                      ? 'Fatura atual: '
+                      : `Fatura de ${monthLabel(month).split(' de ')[0].toLowerCase()}: `}
                     <LoadingValue
                       loading={dataLoading}
                       error={dataError && !inv}
@@ -1294,12 +1298,12 @@ export default function CardsV2(props: CardsV2Props) {
                       width="4.6em"
                       className="lv-val"
                     >
-                      {formatBRL(inv ? inv.invoiceTotal : 0)}
+                      {formatBRL(inv ? inv.expensePostedTotal : 0)}
                     </LoadingValue>
                   </p>
                   <p style={{ fontSize: 13, color: 'var(--ink-55)' }}>
                     {inv
-                      ? `Vence em ${dateBR(inv.dueDate)}${closeKnown ? ` · ciclo ${formatCycleRange(range.start, range.end)}` : ''}`
+                      ? `Vence em ${dateBR(inv.expenseDueDate)}${closeKnown ? ` · ciclo ${formatCycleRange(range.start, range.end)}` : ''}`
                       : 'Sem fatura neste mês.'}
                   </p>
                 </div>

@@ -15,7 +15,7 @@
  * dentro da fatura do cartão (mesmo critério da v1 e da projeção).
  */
 import { useEffect, useState } from 'react';
-import { formatBRL } from '@/lib/month';
+import { formatBRL, monthLabel } from '@/lib/month';
 import type { Card, FixedBill, RecurrenceSuggestion } from '@/lib/types';
 import type { DashboardResponse, FixedBillsResponse } from '@/lib/v2/api';
 import FixedBillSheet from './FixedBillSheet';
@@ -35,7 +35,7 @@ export interface FixedV2Props {
 }
 
 export default function FixedV2(props: FixedV2Props) {
-  const { open, onClose, data, bills, suggestions, onRefresh, onToast, onGoToMoves } = props;
+  const { open, onClose, month, data, bills, suggestions, onRefresh, onToast, onGoToMoves } = props;
 
   /* ── Overlay: montagem + zoom de entrada / reverso ao fechar ── */
   const [visible, setVisible] = useState(false);
@@ -61,9 +61,9 @@ export default function FixedV2(props: FixedV2Props) {
   const cards: Card[] = data?.cards ?? [];
   const fixedBills = bills.fixed;
   const recurringOnly = bills.recurringOnly;
-  const fixedMonthly = fixedBills
-    .filter((b) => b.paymentMethod !== 'cartao')
-    .reduce((a, b) => a + b.amount, 0);
+  const fixedMonthly =
+    data?.summary?.totalFixed ??
+    fixedBills.filter((b) => b.paymentMethod !== 'cartao').reduce((a, b) => a + b.amount, 0);
   const cardPaidCount = fixedBills.filter((b) => b.paymentMethod === 'cartao').length;
 
   const revenue = data?.summary.revenue ?? 0;
@@ -94,6 +94,7 @@ export default function FixedV2(props: FixedV2Props) {
           <span className="t2" style={{ display: 'block' }}>
             Todo dia {b.day}
             {billDetail(b) ? ` · ${billDetail(b)}` : ''}
+            {b.endMonth ? ` · até ${monthLabel(b.endMonth, true).toLowerCase()}` : ''}
           </span>
         </span>
         <span style={{ fontWeight: 700, whiteSpace: 'nowrap' }}>{formatBRL(b.amount)}</span>
@@ -197,6 +198,7 @@ export default function FixedV2(props: FixedV2Props) {
       <FixedBillSheet
         state={editor}
         cards={cards}
+        month={month}
         onClose={() => setEditor(null)}
         onSaved={onRefresh}
         onToast={onToast}

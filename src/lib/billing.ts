@@ -83,12 +83,17 @@ export function invoiceMonthForDate(card: Card, dateISO: string): MonthKey {
   return addMonths(monthKey, 1);
 }
 
-/** Data de vencimento da fatura do mês `invoiceMonth`. */
+/** Data de vencimento da fatura do mês `invoiceMonth`. A decisão
+ * mesmo mês × mês seguinte usa os dias SEM clamp (§8.12): com clamp,
+ * cartão fecha 31/vence 30 tinha a fatura de fevereiro vencendo em
+ * fevereiro (fechamento clampado p/ 28 < 30) e a de janeiro também —
+ * duas faturas no mesmo mês de vencimento e nenhuma em março, e o
+ * Total despesas dobrava uma e perdia a outra. Sem clamp, o mês de
+ * vencimento é função fixa do par (closeDay, dueDay) do cartão. */
 export function dueDateForInvoice(card: Card, invoiceMonth: MonthKey): Date {
   const { year, monthIndex0 } = parseMonthKey(invoiceMonth);
   const calc = cycleDayForCalc(card.closeDay, card.dueDay);
-  const closeDay = clampDay(calc.closeDay, year, monthIndex0);
-  if (calc.dueDay > closeDay) return dateOf(year, monthIndex0, calc.dueDay);
+  if (calc.dueDay > calc.closeDay) return dateOf(year, monthIndex0, calc.dueDay);
   return dateOf(year, monthIndex0 + 1, calc.dueDay);
 }
 
@@ -101,9 +106,15 @@ export function dueMonthForInvoice(card: Card, invoiceMonth: MonthKey): MonthKey
 /**
  * De qual fatura (mês) é o vencimento que cai no mês `month`: a própria
  * fatura do mês (quando dueDay > closeDay) ou a do mês anterior.
+ * Deslocamento FIXO por cartão (§8.12), nunca derivado do clamp do
+ * mês: assim mês de vencimento ↔ fatura é bijeção para qualquer par
+ * fecha/vence (1–31 × 1–31) — cada fatura entra em exatamente um mês
+ * de despesas e um mês de vencimentos, nenhuma dobra nem some
+ * (conservação provada em test-r312-dois-cartoes.cjs).
  */
 export function invoiceMonthDueIn(card: Card, month: MonthKey): MonthKey {
-  return dueMonthForInvoice(card, month) === month ? month : addMonths(month, -1);
+  const calc = cycleDayForCalc(card.closeDay, card.dueDay);
+  return calc.dueDay > calc.closeDay ? month : addMonths(month, -1);
 }
 
 /** "29/nov – 28/dez" — rótulo curto do ciclo para a interface. */

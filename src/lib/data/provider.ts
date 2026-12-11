@@ -92,6 +92,10 @@ export interface FinanceProvider {
     isFixed?: boolean;
     isRecurring?: boolean;
     detail?: string;
+    /** Primeiro mês de ocorrência; omitido = mês corrente. */
+    startMonth?: MonthKey;
+    /** Último mês de ocorrência (prazo); null/omitido = sem prazo. */
+    endMonth?: MonthKey | null;
   }): Promise<FixedBill>;
   updateFixedBill(
     id: string,
@@ -104,9 +108,20 @@ export interface FinanceProvider {
       cardId?: string;
       isRecurring: boolean;
       isFixed: boolean;
+      startMonth: MonthKey;
+      /** null limpa o prazo (volta a repetir sem prazo definido). */
+      endMonth: MonthKey | null;
     }>,
   ): Promise<FixedBill>;
-  deleteFixedBill(id: string): Promise<void>;
+  /** Sem escopo: exclui o cadastro inteiro (compatibilidade). Com
+   * escopo a partir de um mês (§8.13): 'month' apaga só a ocorrência
+   * daquele mês; 'fromMonth' apaga daquele mês em diante, sem tocar
+   * nos meses passados já consolidados. */
+  deleteFixedBill(
+    id: string,
+    scope?: 'month' | 'fromMonth',
+    month?: MonthKey,
+  ): Promise<void>;
   // ── Movimentações e detecção de recorrência ──
   getTransactions(month: MonthKey): Promise<Transaction[]>;
   getRecurrenceSuggestions(month: MonthKey): Promise<RecurrenceSuggestion[]>;

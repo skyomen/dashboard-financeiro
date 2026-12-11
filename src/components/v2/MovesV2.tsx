@@ -985,7 +985,7 @@ export default function MovesV2(props: MovesV2Props) {
                 <div className="mv-invoice-row" key={inv.cardId}>
                   <span className="mv-invoice-id">
                     <span className="mv-invoice-label">
-                      {month === currentMonthKey() ? 'Fatura atual' : `Fatura de ${monthName}`}
+                      {month === currentMonthKey() ? 'Fatura atual' : `Fatura de ${monthName.split(' de ')[0]}`}
                       {' · vence '}
                       {dateBR(inv.dueDate.slice(0, 10))}
                     </span>

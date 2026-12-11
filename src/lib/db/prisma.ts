@@ -191,6 +191,12 @@ const TX_OVERRIDE_SELECT = {
 const FIXED_BILL_SELECT = {
   id: true, cardId: true, name: true, detail: true, day: true, amount: true,
   paymentMethod: true, isFixed: true, isRecurring: true,
+  startMonth: true, endMonth: true, skippedMonths: true,
+} as const;
+/** Select anterior à migração 20261211_fixed_bill_window.sql (fallback). */
+const FIXED_BILL_SELECT_LEGACY = {
+  id: true, cardId: true, name: true, detail: true, day: true, amount: true,
+  paymentMethod: true, isFixed: true, isRecurring: true,
 } as const;
 const ACCOUNT_SELECT = {
   id: true, userId: true, pluggyId: true, itemId: true, type: true,
@@ -243,7 +249,8 @@ type CardRow = Pick<PrismaCard, keyof typeof CARD_SELECT_LEGACY> &
   Partial<Pick<PrismaCard, Exclude<keyof typeof CARD_SELECT, keyof typeof CARD_SELECT_LEGACY>>>;
 type TxRow = Pick<PrismaTransaction, keyof typeof TX_SELECT>;
 type TxOverrideRow = Pick<PrismaTxOverride, keyof typeof TX_OVERRIDE_SELECT>;
-type FixedBillRow = Pick<PrismaFixedBill, keyof typeof FIXED_BILL_SELECT>;
+type FixedBillRow = Pick<PrismaFixedBill, keyof typeof FIXED_BILL_SELECT_LEGACY> &
+  Partial<Pick<PrismaFixedBill, 'startMonth' | 'endMonth' | 'skippedMonths'>>;
 type AccountRow = Pick<PrismaAccount, keyof typeof ACCOUNT_SELECT_LEGACY> &
   Partial<Pick<PrismaAccount, Exclude<keyof typeof ACCOUNT_SELECT, keyof typeof ACCOUNT_SELECT_LEGACY>>>;
 type PluggyItemRow = Pick<PrismaPluggyItem, keyof typeof PLUGGY_ITEM_SELECT>;
@@ -350,11 +357,54 @@ function toTransactionOverride(row: TxOverrideRow): Transaction {
   };
 }
 
+/**
+ * Janela da recorrência (§8.13) antes da migração das colunas: vive
+ * codificada num marcador no fim do detail, removido na leitura —
+ * mesmo espírito da conta manual no subtype. Depois da migração as
+ * colunas mandam e a primeira gravação limpa o marcador.
+ */
+const FIXED_WINDOW_RE =
+  /\n?\[settle:fixa(?: start=(\d{4}-\d{2}))?(?: end=(\d{4}-\d{2}))?(?: skip=([0-9,-]+))?\]\s*$/;
+
+export function encodeFixedWindowDetail(bill: FixedBill): string {
+  const base = (bill.detail ?? '').replace(FIXED_WINDOW_RE, '').trim();
+  const parts: string[] = [];
+  if (bill.startMonth) parts.push(`start=${bill.startMonth}`);
+  if (bill.endMonth) parts.push(`end=${bill.endMonth}`);
+  if (bill.skippedMonths && bill.skippedMonths.length > 0) {
+    parts.push(`skip=${[...bill.skippedMonths].sort().join(',')}`);
+  }
+  if (parts.length === 0) return base;
+  return `${base}\n[settle:fixa ${parts.join(' ')}]`.trim();
+}
+
+export function decodeFixedWindowDetail(detail: string | null | undefined): {
+  detail: string;
+  startMonth?: string;
+  endMonth?: string | null;
+  skippedMonths?: string[];
+} {
+  const raw = detail ?? '';
+  const m = raw.match(FIXED_WINDOW_RE);
+  if (!m) return { detail: raw };
+  return {
+    detail: raw.replace(FIXED_WINDOW_RE, '').trim(),
+    startMonth: m[1] || undefined,
+    endMonth: m[2] || null,
+    skippedMonths: m[3] ? m[3].split(',').filter(Boolean) : [],
+  };
+}
+
 function toFixedBill(row: FixedBillRow, paid: boolean): FixedBill {
+  const decoded = decodeFixedWindowDetail(row.detail);
+  // Colunas (pós-migração) vencem; marcador cobre o pré-migração e a
+  // transição (conta criada antes, ainda não regravada).
+  const hasColumns =
+    row.startMonth !== undefined || row.endMonth !== undefined || row.skippedMonths !== undefined;
   return {
     id: row.id,
     name: row.name,
-    detail: row.detail ?? '',
+    detail: decoded.detail,
     day: row.day,
     amount: num(row.amount),
     paid,
@@ -363,6 +413,13 @@ function toFixedBill(row: FixedBillRow, paid: boolean): FixedBill {
     isFixed: row.isFixed,
     isRecurring: row.isRecurring,
     source: 'manual',
+    startMonth: hasColumns ? row.startMonth ?? decoded.startMonth : decoded.startMonth,
+    endMonth: hasColumns ? row.endMonth ?? decoded.endMonth ?? null : decoded.endMonth ?? null,
+    skippedMonths: hasColumns
+      ? row.skippedMonths
+        ? row.skippedMonths.split(',').filter(Boolean)
+        : decoded.skippedMonths ?? []
+      : decoded.skippedMonths ?? [],
   };
 }
 
@@ -847,9 +904,28 @@ export class PrismaFinanceRepository implements FinanceRepository {
 
   // ── Contas fixas ───────────────────────────────────────────────────────
 
+  private async fixedBillRows(userId: string): Promise<FixedBillRow[]> {
+    try {
+      return await this.db.fixedBill.findMany({
+        where: { userId },
+        orderBy: { day: 'asc' },
+        select: FIXED_BILL_SELECT,
+      });
+    } catch (err) {
+      // Migração 20261211_fixed_bill_window.sql ainda não aplicada:
+      // lê sem as colunas (janela vem do marcador no detail).
+      if (!isConnectedCardColumnsMissing(err)) throw err;
+      return this.db.fixedBill.findMany({
+        where: { userId },
+        orderBy: { day: 'asc' },
+        select: FIXED_BILL_SELECT_LEGACY,
+      });
+    }
+  }
+
   async listFixedBills(userId: string, month: string): Promise<FixedBill[]> {
     const [rows, paid] = await Promise.all([
-      this.db.fixedBill.findMany({ where: { userId }, orderBy: { day: 'asc' }, select: FIXED_BILL_SELECT }),
+      this.fixedBillRows(userId),
       this.db.fixedBillPayment.findMany({
         where: { userId, month },
         select: { fixedBillId: true },
@@ -861,24 +937,48 @@ export class PrismaFinanceRepository implements FinanceRepository {
 
   async upsertFixedBill(userId: string, bill: FixedBill): Promise<FixedBill> {
     await this.ensureDefaultUser();
-    const data = {
+    const base = {
       userId,
       cardId: bill.cardId ?? null,
       name: bill.name,
-      detail: bill.detail || null,
       day: bill.day,
       amount: dec(bill.amount),
       paymentMethod: bill.paymentMethod,
       isFixed: bill.isFixed,
       isRecurring: bill.isRecurring,
     };
-    const row = await this.db.fixedBill.upsert({
-      where: { id: bill.id },
-      update: data,
-      create: { id: bill.id, ...data },
-      select: FIXED_BILL_SELECT,
-    });
-    return toFixedBill(row, bill.paid ?? false);
+    try {
+      const data = {
+        ...base,
+        // Pós-migração: janela nas colunas, detail limpo do marcador.
+        detail: decodeFixedWindowDetail(bill.detail).detail || null,
+        startMonth: bill.startMonth ?? null,
+        endMonth: bill.endMonth ?? null,
+        skippedMonths:
+          bill.skippedMonths && bill.skippedMonths.length > 0
+            ? [...bill.skippedMonths].sort().join(',')
+            : null,
+      };
+      const row = await this.db.fixedBill.upsert({
+        where: { id: bill.id },
+        update: data,
+        create: { id: bill.id, ...data },
+        select: FIXED_BILL_SELECT,
+      });
+      return toFixedBill(row, bill.paid ?? false);
+    } catch (err) {
+      // Pré-migração: grava sem as colunas, janela codificada no
+      // detail — prazo/exclusão com escopo funcionam antes dela.
+      if (!isConnectedCardColumnsMissing(err)) throw err;
+      const data = { ...base, detail: encodeFixedWindowDetail(bill) || null };
+      const row = await this.db.fixedBill.upsert({
+        where: { id: bill.id },
+        update: data,
+        create: { id: bill.id, ...data },
+        select: FIXED_BILL_SELECT_LEGACY,
+      });
+      return toFixedBill(row, bill.paid ?? false);
+    }
   }
 
   async deleteFixedBill(userId: string, id: string): Promise<void> {
@@ -906,11 +1006,7 @@ export class PrismaFinanceRepository implements FinanceRepository {
   }
 
   async listFixedBillOverrides(userId: string): Promise<FixedBill[]> {
-    const rows = await this.db.fixedBill.findMany({
-      where: { userId },
-      orderBy: { day: 'asc' },
-      select: FIXED_BILL_SELECT,
-    });
+    const rows = await this.fixedBillRows(userId);
     // No banco não há contas do "modelo": tudo aqui é criação/edição do
     // usuário (ou gerado ao confirmar uma sugestão).
     return rows.map((row) => toFixedBill(row, false));

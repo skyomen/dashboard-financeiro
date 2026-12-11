@@ -358,6 +358,10 @@ export interface FixedBillInput {
   isFixed?: boolean;
   isRecurring?: boolean;
   detail?: string;
+  /** Primeiro mês de ocorrência ('YYYY-MM'). */
+  startMonth?: string;
+  /** Último mês (prazo); null = sem prazo definido. */
+  endMonth?: string | null;
 }
 
 export async function createFixedBill(input: FixedBillInput): Promise<FixedBill> {
@@ -379,8 +383,15 @@ export async function updateFixedBill(
   return bill;
 }
 
-export async function deleteFixedBill(id: string): Promise<void> {
-  await apiFetch<{ ok: boolean }>(`/api/fixed-bills/${encodeURIComponent(id)}`, {
+export async function deleteFixedBill(
+  id: string,
+  scope?: 'month' | 'fromMonth',
+  month?: string,
+): Promise<void> {
+  const qs = scope
+    ? `?scope=${scope}&month=${encodeURIComponent(month ?? '')}`
+    : '';
+  await apiFetch<{ ok: boolean }>(`/api/fixed-bills/${encodeURIComponent(id)}${qs}`, {
     method: 'DELETE',
   });
 }

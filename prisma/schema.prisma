@@ -162,6 +162,14 @@ model FixedBill {
   isFixed       Boolean            @default(true)
   // true quando a cobrança se repete todo mês (assinatura, plano)
   isRecurring   Boolean            @default(false)
+  // §8.13: janela da recorrência em meses de consumo ('YYYY-MM').
+  // startMonth nulo = legado (vale desde sempre); endMonth nulo = sem
+  // prazo; skippedMonths = meses excluídos um a um (CSV 'YYYY-MM,...').
+  // Migração supabase/migrations/20261211_fixed_bill_window.sql; o
+  // código funciona antes dela (janela codificada no detail).
+  startMonth    String?
+  endMonth      String?
+  skippedMonths String?
   payments      FixedBillPayment[]
   createdAt     DateTime           @default(now())
   updatedAt     DateTime           @updatedAt

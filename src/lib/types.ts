@@ -100,6 +100,15 @@ export interface CardInvoice {
   dueMonth: MonthKey;
   /** true quando o vencimento cai no mês selecionado. */
   dueInSelectedMonth: boolean;
+  /** Fatura do ciclo de CONSUMO do mês selecionado (§8.13): a que vence
+   * no mês seguinte, até o momento (lançado − estornos) — o mesmo valor
+   * da Home/Movimentações para este cartão, em qualquer mês navegável.
+   * É o que o detalhe do cartão mostra como "Fatura atual/de {mês}";
+   * `invoiceTotal` acima é o ciclo que FECHA no mês (base de limite). */
+  expensePostedTotal: number;
+  expenseCycleStart: string;
+  expenseCycleEnd: string;
+  expenseDueDate: string;
 }
 
 export interface CategorySpend {
@@ -334,6 +343,18 @@ export interface FixedBill {
   /** De onde veio o registro: do modelo, criado pelo usuário, ou gerado ao
    * confirmar uma sugestão de recorrência. */
   source?: 'mock' | 'manual' | 'suggestion';
+  /** Primeiro mês de ocorrência ('YYYY-MM', mês de CONSUMO — o mês em
+   * que ela entra no Total despesas; no cartão, o ciclo cuja fatura
+   * vence no mês seguinte). Ausente = cadastro legado, vale desde
+   * sempre (não reescreve meses passados). Cadastro novo nasce com o
+   * mês selecionado. */
+  startMonth?: MonthKey;
+  /** Último mês de ocorrência (prazo final), inclusive. null/ausente =
+   * sem prazo definido, repete até ele cancelar. */
+  endMonth?: MonthKey | null;
+  /** Meses de ocorrência excluídos um a um ("apagar só a deste mês"),
+   * sem afetar os demais. */
+  skippedMonths?: MonthKey[];
 }
 
 /**
@@ -409,6 +430,9 @@ export interface MonthSummary {
       /** Parcelas do ciclo ainda sem lançamento — FORA do total;
        * compromisso futuro (Parcelas/projeção), nunca do hero. */
       installmentsTotal: number;
+      /** Fixas/recorrentes do cartão ainda sem lançamento no ciclo —
+       * FORA do total; compromisso futuro (projeção), como parcelas. */
+      fixedToPostTotal: number;
       /** Fatura atual até o momento: launchedTotal − creditsTotal. */
       total: number;
     }[];
@@ -417,6 +441,9 @@ export interface MonthSummary {
     accountCount: number;
     fixedTotal: number;
     fixedCount: number;
+    /** Fixas/recorrentes ainda a lançar no mês (cartão + recorrente
+     * fora do cartão) — só compromisso/projeção, fora do hero. */
+    fixedToPostTotal: number;
     totalExpenses: number;
   };
   /** Alias de totalExpenses (compatibilidade de API). */

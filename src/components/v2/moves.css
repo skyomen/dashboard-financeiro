@@ -206,6 +206,15 @@
   grid-template-columns: 1fr 1fr;
   gap: 12px;
 }
+/* §8.13: campo de mês (type=month) tem largura mínima própria e
+   estourava a coluna do grid, cortando o campo da direita. */
+.v2 .frow > * {
+  min-width: 0;
+}
+.v2 .field input {
+  box-sizing: border-box;
+  min-width: 0;
+}
 .v2 .cta {
   width: 100%;
   position: relative;

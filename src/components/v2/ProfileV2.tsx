@@ -110,11 +110,11 @@ const FAQ: { q: string; a: string }[] = [
   },
   {
     q: 'Como funciona o ciclo de fatura?',
-    a: 'Cada cartão tem um dia de fechamento: o que você gasta até esse dia entra na fatura atual; o que gasta depois vai para a próxima. O Nubank, por exemplo, fecha no dia 1 — gastos do dia 2 em diante já são do ciclo seguinte. É esse ciclo que define em qual mês cada compra é paga.',
+    a: 'Cada cartão tem o seu próprio dia de fechamento e de vencimento, vindos do banco: o que você gasta até o dia do fechamento entra na fatura atual; o que gasta depois vai para a próxima. Por exemplo, num cartão que fecha dia 20 e vence dia 27, compras de 21/dez a 20/jan são a fatura que vence em 27/jan. É esse ciclo, cartão a cartão, que define em qual mês cada compra conta — conectar um cartão novo não muda a conta dos outros.',
   },
   {
     q: 'O que é o “Total despesas” da Home?',
-    a: 'É o consumo do mês selecionado: o ciclo do cartão que vence no mês seguinte (fecha dia 3, por exemplo: compras de 4/dez a 3/jan são despesas de dezembro, pagas no vencimento de janeiro) mais conta, manuais e contas fixas lançados no mês. Ao lado, o carrossel mostra o saldo atual e o saldo previsto (saldo atual + receita fixa/recorrente ainda a receber − total despesas do mês). “Próximos vencimentos” mostra o que vence dentro do mês — a fatura dele é o consumo do mês anterior.',
+    a: 'É o consumo do mês selecionado, até o momento: de cada cartão, a fatura do ciclo que vence no mês seguinte, só com o que já foi lançado até agora (compras menos estornos, igual ao banco — conforme novas compras entram, o valor muda); mais conta, manuais e contas fixas lançados no mês. Parcelas ainda a lançar não entram aqui: elas aparecem em Parcelas e nas projeções. Ao lado, o carrossel mostra o saldo atual e o saldo previsto (saldo atual + receita fixa/recorrente ainda a receber − total despesas do mês). “Próximos vencimentos” mostra o que vence dentro do mês — a fatura dele é o consumo do mês anterior.',
   },
   {
     q: 'Como funcionam as parcelas?',

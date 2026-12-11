@@ -109,6 +109,7 @@ import {
   cycleRange,
   daysInMonth,
   dueDateForInvoice,
+  dueMonthForInvoice,
   invoiceMonthDueIn,
   invoiceMonthForDate,
   isoDate,
@@ -393,6 +394,187 @@ export function accountDebitsLaunchedIn(ds: FinanceDataset, month: MonthKey): Tr
   );
 }
 
+// ── Fixas/recorrentes com prazo e exclusão com escopo (§8.13) ───────────
+
+/**
+ * Ocorrência mensal de uma fixa/recorrente no mês de CONSUMO M (o mês
+ * em que ela entra no Total despesas — no cartão, o ciclo cuja fatura
+ * vence em M+1). A recorrência tem início (startMonth; legado sem
+ * início vale desde sempre), prazo final opcional (endMonth, inclusive;
+ * sem prazo repete até cancelar) e meses excluídos um a um
+ * (skippedMonths). Fora dessa janela a ocorrência simplesmente não
+ * existe naquele mês — passado consolidado nunca é reescrito por um
+ * cancelamento "deste mês em diante".
+ */
+export function fixedBillActiveInMonth(bill: FixedBill, month: MonthKey): boolean {
+  if (bill.startMonth && month < bill.startMonth) return false;
+  if (bill.endMonth && month > bill.endMonth) return false;
+  if (bill.skippedMonths?.includes(month)) return false;
+  return true;
+}
+
+export function billsActiveInMonth(bills: FixedBill[], month: MonthKey): FixedBill[] {
+  return bills.filter((b) => fixedBillActiveInMonth(b, month));
+}
+
+/** Valida início/prazo de uma fixa/recorrente (mensagem amigável). */
+export function validateFixedBillWindow(
+  startMonth: MonthKey | undefined,
+  endMonth: MonthKey | null | undefined,
+): void {
+  const valid = (m: unknown): m is MonthKey =>
+    typeof m === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(m);
+  if (startMonth !== undefined && !valid(startMonth)) {
+    throw new Error('O mês de início precisa ser um mês válido.');
+  }
+  if (endMonth !== undefined && endMonth !== null && !valid(endMonth)) {
+    throw new Error('O último mês precisa ser um mês válido, ou deixe sem prazo.');
+  }
+  if (startMonth && endMonth && endMonth < startMonth) {
+    throw new Error('O último mês não pode ser antes do mês de início.');
+  }
+}
+
+export type FixedBillDeleteScope = 'month' | 'fromMonth';
+
+/**
+ * Exclusão com escopo a partir de um mês (ex.: Netflix cancelada):
+ * - 'month': apaga só a ocorrência daquele mês (skippedMonths); os
+ *   meses seguintes continuam.
+ * - 'fromMonth': apaga daquele mês em diante (endMonth = mês anterior);
+ *   meses passados já consolidados ficam intactos.
+ * Devolve a conta atualizada, ou null quando não sobra ocorrência
+ * nenhuma (excluir a partir do primeiro mês) — aí o registro some.
+ */
+export function applyFixedBillDeletion(
+  bill: FixedBill,
+  scope: FixedBillDeleteScope,
+  month: MonthKey,
+): FixedBill | null {
+  if (scope === 'month') {
+    if (bill.startMonth === month && bill.endMonth === month) return null;
+    const skipped = [...new Set([...(bill.skippedMonths ?? []), month])].sort();
+    return { ...bill, skippedMonths: skipped };
+  }
+  const newEnd = addMonths(month, -1);
+  if (bill.startMonth && newEnd < bill.startMonth) return null;
+  return {
+    ...bill,
+    endMonth: newEnd,
+    skippedMonths: (bill.skippedMonths ?? []).filter((m) => m < month),
+  };
+}
+
+/**
+ * Data em que a cobrança da ocorrência do mês de consumo M cai.
+ * Fora do cartão: dia `day` do próprio mês (clamp). No cartão: o dia
+ * `day` do mês-calendário cuja cobrança cai no ciclo de M — ex.:
+ * fecha 03/vence 10, Netflix dia 02: a ocorrência de dezembro cobra
+ * 02/jan (ciclo 04/dez–03/jan); dia 15 cobra 15/dez. Cada mês de
+ * consumo tem exatamente uma data de cobrança (bijeção mês-calendário
+ * ↔ mês de consumo, como nas parcelas).
+ */
+export function fixedChargeDate(bill: FixedBill, card: Card | undefined, month: MonthKey): string {
+  const dateIn = (calMonth: MonthKey) => {
+    const { year, monthIndex0 } = parseMonthKey(calMonth);
+    const day = clampDay(bill.day, year, monthIndex0);
+    return `${calMonth}-${String(day).padStart(2, '0')}`;
+  };
+  if (!card || bill.paymentMethod !== 'cartao') return dateIn(month);
+  for (const calMonth of [addMonths(month, -1), month, addMonths(month, 1)]) {
+    const date = dateIn(calMonth);
+    const expenseMonth = addMonths(
+      dueMonthForInvoice(card, invoiceMonthForDate(card, date)),
+      -1,
+    );
+    if (expenseMonth === month) return date;
+  }
+  return dateIn(month);
+}
+
+/** O lançamento é a cobrança desta conta? Nome equivalente (um contendo
+ * o outro, como nas parcelas) e valor próximo (preço de assinatura
+ * muda um pouco; compra diferente do mesmo estabelecimento, não). */
+function isFixedBillTx(bill: FixedBill, tx: Transaction): boolean {
+  if (tx.type !== 'DEBIT') return false;
+  if (!installmentNamesMatch(bill.name, tx.description)) return false;
+  const tolerance = Math.max(2, bill.amount * 0.25);
+  return Math.abs(tx.amount - bill.amount) <= tolerance;
+}
+
+export interface FixedOccurrence {
+  bill: FixedBill;
+  /** Data da cobrança da ocorrência (no cartão, dentro do ciclo de M). */
+  chargeDate: string;
+  /** Lançamento real que já cobrou esta ocorrência, quando existe. */
+  postedTxId?: string;
+  /** Quanto entra no Total despesas até o momento por esta ocorrência:
+   * fixa fora do cartão ainda sem lançamento (o lançamento, quando
+   * existe, já conta como débito de conta — somar os dois dobraria).
+   * No cartão o hero é a fatura lançada: ocorrência sem lançamento
+   * não inventa valor no hero. */
+  heroAmount: number;
+  /** Quanto é compromisso futuro (projeção/Comprometido): ocorrência
+   * ainda sem lançamento no cartão (fixa ou recorrente) ou recorrente
+   * fora do cartão. Já lançada = 0 (já está na fatura/débito). */
+  toPostAmount: number;
+}
+
+/**
+ * Ocorrências ativas do mês M com o destino de cada valor — fonte
+ * única para Home, categorias, timeline, projeção e fatura do cartão.
+ * Sem dupla contagem: cobrança já lançada conta uma vez só, onde ela
+ * realmente caiu (fatura do ciclo ou débito de conta do mês).
+ */
+export function fixedOccurrencesForMonth(
+  ds: FinanceDataset,
+  month: MonthKey,
+): FixedOccurrence[] {
+  const usedTxIds = new Set<string>();
+  const accountDebits = accountDebitsLaunchedIn(ds, month);
+  const out: FixedOccurrence[] = [];
+  for (const bill of ds.fixedBills) {
+    if (!fixedBillActiveInMonth(bill, month)) continue;
+    const card =
+      bill.paymentMethod === 'cartao'
+        ? ds.cards.find((c) => c.id === bill.cardId)
+        : undefined;
+    let posted: Transaction | undefined;
+    if (bill.paymentMethod === 'cartao' && card) {
+      const invoiceMonth = invoiceMonthDueIn(card, addMonths(month, 1));
+      const { start, end } = cycleRange(card, invoiceMonth);
+      posted = ds.transactions.find(
+        (tx) =>
+          tx.cardId === card.id &&
+          tx.date >= start &&
+          tx.date <= end &&
+          !usedTxIds.has(tx.id) &&
+          isFixedBillTx(bill, tx),
+      );
+    } else if (bill.paymentMethod !== 'cartao') {
+      posted = accountDebits.find(
+        (tx) => !usedTxIds.has(tx.id) && isFixedBillTx(bill, tx),
+      );
+    }
+    if (posted) usedTxIds.add(posted.id);
+    const heroAmount =
+      bill.paymentMethod !== 'cartao' && bill.isFixed && !posted ? bill.amount : 0;
+    const toPostAmount = posted
+      ? 0
+      : bill.paymentMethod === 'cartao' || !bill.isFixed
+        ? bill.amount
+        : 0;
+    out.push({
+      bill,
+      chargeDate: fixedChargeDate(bill, card, month),
+      postedTxId: posted?.id,
+      heroAmount: round2(heroAmount),
+      toPostAmount: round2(toPostAmount),
+    });
+  }
+  return out;
+}
+
 // ── Faturas e parcelas ──────────────────────────────────────────────────
 
 export interface InvoiceDetail {
@@ -414,6 +596,11 @@ export interface InvoiceDetail {
    * txTotal — somar a definição também contaria duas vezes; o sync da
    * Pluggy cria a definição a partir da própria transação). */
   instTotal: number;
+  /** Fixas/recorrentes deste cartão cuja ocorrência do mês de consumo
+   * desta fatura ainda não foi lançada no ciclo (§8.13): compromisso
+   * futuro, entra no invoiceTotal e na projeção — nunca no hero.
+   * Cobrança já lançada está no txTotal e não soma de novo. */
+  fixedToPostTotal: number;
   cycleStart: string;
   cycleEnd: string;
   dueDate: string;
@@ -531,13 +718,22 @@ export function invoiceDetail(
     instTotal += amount;
   }
   const due = dueDateForInvoice(card, invoiceMonth);
+  const dueMonth = isoDate(due).slice(0, 7);
+  // Mês de consumo desta fatura = mês anterior ao vencimento (§8.9):
+  // é nele que a ocorrência da fixa/recorrente do cartão vive.
+  const fixedToPostTotal = round2(
+    fixedOccurrencesForMonth(ds, addMonths(dueMonth, -1))
+      .filter((o) => o.bill.paymentMethod === 'cartao' && o.bill.cardId === card.id)
+      .reduce((a, o) => a + o.toPostAmount, 0),
+  );
   return {
     card,
     postedTotal: round2(txTotal - creditsTotal),
-    invoiceTotal: round2(txTotal - creditsTotal + instTotal),
+    invoiceTotal: round2(txTotal - creditsTotal + instTotal + fixedToPostTotal),
     txTotal,
     creditsTotal,
     instTotal: round2(instTotal),
+    fixedToPostTotal,
     cycleStart: start,
     cycleEnd: end,
     dueDate: isoDate(due),
@@ -577,7 +773,11 @@ export function dueTotals(ds: FinanceDataset, month: MonthKey): DueTotals {
     invoiceDetail(ds, card, invoiceMonthDueIn(card, month)),
   );
   const totalCardsDue = round2(invoicesDue.reduce((a, i) => a + i.invoiceTotal, 0));
-  const fixed = ds.fixedBills.filter((b) => b.isFixed && b.paymentMethod !== 'cartao');
+  // Ocorrências ativas do mês (§8.13): fixa fora do cartão ainda sem
+  // lançamento; a já lançada aparece como débito de conta, sem dobrar.
+  const fixed = fixedOccurrencesForMonth(ds, month)
+    .filter((o) => o.heroAmount > 0)
+    .map((o) => o.bill);
   const totalFixed = round2(fixed.reduce((a, b) => a + b.amount, 0));
   const accountDebits = accountDebitsDueIn(ds, month);
   const totalAccount = round2(accountDebits.reduce((a, d) => a + d.tx.amount, 0));
@@ -600,8 +800,12 @@ export interface ExpenseTotals {
   /** Parcelas do ciclo ainda a lançar — FORA do hero; compromisso
    * futuro visível em Parcelas e na projeção/Comprometido. */
   installmentsToPostTotal: number;
-  /** Base de compromisso: totalExpenses + parcelas a lançar.
-   * É o committed da projeção (Fluxo/Comprometido 6 meses). */
+  /** Fixas/recorrentes do mês ainda sem lançamento (cartão segue o
+   * ciclo; recorrente fora do cartão pelo mês) — FORA do hero,
+   * compromisso futuro na projeção/Comprometido (§8.13). */
+  fixedToPostTotal: number;
+  /** Base de compromisso: totalExpenses + parcelas a lançar +
+   * fixas/recorrentes a lançar. É o committed da projeção. */
   committedTotal: number;
   /** Fixas fora do cartão do mês (as pagas no cartão já estão na fatura). */
   fixed: FixedBill[];
@@ -629,8 +833,12 @@ export function expenseTotals(ds: FinanceDataset, month: MonthKey): ExpenseTotal
   );
   const totalCards = round2(invoices.reduce((a, i) => a + i.postedTotal, 0));
   const installmentsToPostTotal = round2(invoices.reduce((a, i) => a + i.instTotal, 0));
-  const fixed = ds.fixedBills.filter((b) => b.isFixed && b.paymentMethod !== 'cartao');
-  const totalFixed = round2(fixed.reduce((a, b) => a + b.amount, 0));
+  // Ocorrências do mês (§8.13): prazo/início/exceções valem em qualquer
+  // mês navegável; cobrança já lançada não soma de novo em lugar nenhum.
+  const occurrences = fixedOccurrencesForMonth(ds, month);
+  const fixed = occurrences.filter((o) => o.heroAmount > 0).map((o) => o.bill);
+  const totalFixed = round2(occurrences.reduce((a, o) => a + o.heroAmount, 0));
+  const fixedToPostTotal = round2(occurrences.reduce((a, o) => a + o.toPostAmount, 0));
   const accountDebits = accountDebitsLaunchedIn(ds, month);
   const totalAccount = round2(accountDebits.reduce((a, tx) => a + tx.amount, 0));
   const totalExpenses = round2(totalCards + totalFixed + totalAccount);
@@ -638,7 +846,8 @@ export function expenseTotals(ds: FinanceDataset, month: MonthKey): ExpenseTotal
     invoices,
     totalCards,
     installmentsToPostTotal,
-    committedTotal: round2(totalExpenses + installmentsToPostTotal),
+    fixedToPostTotal,
+    committedTotal: round2(totalExpenses + installmentsToPostTotal + fixedToPostTotal),
     fixed,
     totalFixed,
     accountDebits,
@@ -847,9 +1056,7 @@ export function categoriesFor(ds: FinanceDataset, month: MonthKey): CategoryResu
     add(tx.category, tx.amount, isOneOff(tx));
   }
   const fixedTotal = round2(
-    ds.fixedBills
-      .filter((b) => b.isFixed && b.paymentMethod !== 'cartao')
-      .reduce((a, b) => a + b.amount, 0),
+    fixedOccurrencesForMonth(ds, month).reduce((a, o) => a + o.heroAmount, 0),
   );
   if (fixedTotal > 0) add('Contas fixas', fixedTotal, false);
 
@@ -1047,6 +1254,7 @@ export function summaryFor(
         launchedTotal: inv.txTotal,
         creditsTotal: inv.creditsTotal,
         installmentsTotal: inv.instTotal,
+        fixedToPostTotal: inv.fixedToPostTotal,
         // Fatura atual até o momento (§8.11): lançado − estornos.
         // installmentsTotal fica exposto só como compromisso futuro
         // (Parcelas/projeção) — fora deste total e do hero.
@@ -1057,6 +1265,7 @@ export function summaryFor(
       accountCount: expenses.accountDebits.length,
       fixedTotal: expenses.totalFixed,
       fixedCount: expenses.fixed.length,
+      fixedToPostTotal: expenses.fixedToPostTotal,
       totalExpenses: expenses.totalExpenses,
     },
     // Alias de compatibilidade: mesmo valor do Total despesas (§8.9).
@@ -1092,6 +1301,9 @@ export function summaryFor(
         connectedBalance: account?.balance,
         invoiceTotal: inv.invoiceTotal,
       });
+      // Fatura do ciclo de consumo do mês selecionado (§8.13) — a
+      // mesma da Home/Movimentações, em qualquer mês navegável.
+      const expenseInv = expenses.invoices.find((i) => i.card.id === inv.card.id);
       return {
         cardId: inv.card.id,
         invoiceTotal: inv.invoiceTotal,
@@ -1103,6 +1315,10 @@ export function summaryFor(
         dueDate: inv.dueDate,
         dueMonth: inv.dueMonth,
         dueInSelectedMonth: inv.dueMonth === month,
+        expensePostedTotal: expenseInv?.postedTotal ?? 0,
+        expenseCycleStart: expenseInv?.cycleStart ?? inv.cycleStart,
+        expenseCycleEnd: expenseInv?.cycleEnd ?? inv.cycleEnd,
+        expenseDueDate: expenseInv?.dueDate ?? inv.dueDate,
       };
     }),
     history: historyFor(ds, month),
@@ -1158,7 +1374,7 @@ export function checklistFor(
   month: MonthKey,
   currentMonth: MonthKey,
 ): ClosingChecklistItem[] {
-  const fixed = ds.fixedBills.filter((b) => b.isFixed);
+  const fixed = billsActiveInMonth(ds.fixedBills, month).filter((b) => b.isFixed);
   const paidCount = fixed.filter((b) => ds.paidFixedIds.includes(b.id)).length;
   const revenue = revenueForMonth(ds, month);
   const activePluggy = ds.pluggyItems.filter((p) => p.status === 'ACTIVE');

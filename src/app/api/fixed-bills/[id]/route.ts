@@ -23,6 +23,8 @@ export async function PUT(req: NextRequest, { params }: { params: { id: string }
       cardId?: string;
       isRecurring: boolean;
       isFixed: boolean;
+      startMonth: string;
+      endMonth: string | null;
     }> = {};
     if (typeof body.name === 'string') patch.name = body.name;
     if (typeof body.amount === 'number') patch.amount = body.amount;
@@ -32,6 +34,10 @@ export async function PUT(req: NextRequest, { params }: { params: { id: string }
     if (body.cardId === undefined || typeof body.cardId === 'string') patch.cardId = body.cardId;
     if (typeof body.isRecurring === 'boolean') patch.isRecurring = body.isRecurring;
     if (typeof body.isFixed === 'boolean') patch.isFixed = body.isFixed;
+    if (typeof body.startMonth === 'string') patch.startMonth = body.startMonth;
+    if (body.endMonth === null || typeof body.endMonth === 'string') {
+      patch.endMonth = body.endMonth;
+    }
     const bill = await getFinanceProvider().updateFixedBill(params.id, patch);
     return NextResponse.json({ bill });
   } catch (err) {
@@ -46,7 +52,14 @@ export async function DELETE(req: NextRequest, { params }: { params: { id: strin
   const auth = await requireSession(req);
   if (!auth.ok) return auth.response;
   try {
-    await getFinanceProvider().deleteFixedBill(params.id);
+    const scopeParam = req.nextUrl.searchParams.get('scope');
+    const scope =
+      scopeParam === 'month' || scopeParam === 'fromMonth' ? scopeParam : undefined;
+    const monthParam = req.nextUrl.searchParams.get('month') || undefined;
+    if (scope && monthParam && !/^\d{4}-(0[1-9]|1[0-2])$/.test(monthParam)) {
+      return NextResponse.json({ error: 'Mês inválido.' }, { status: 400 });
+    }
+    await getFinanceProvider().deleteFixedBill(params.id, scope, monthParam);
     return NextResponse.json({ ok: true });
   } catch (err) {
     logApiError('[api/fixed-bills] DELETE falhou:', err);

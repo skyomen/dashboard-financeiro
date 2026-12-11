@@ -22,6 +22,9 @@ import { addMonths, currentMonthKey } from '@/lib/month';
 import { getRepository } from '@/lib/db/memory';
 import {
   accountsForDisplay,
+  applyFixedBillDeletion,
+  billsActiveInMonth,
+  validateFixedBillWindow,
   cardsWithRecurringCost,
   CATEGORY_COLORS,
   checklistFor,
@@ -219,7 +222,7 @@ export class DbFinanceProvider implements FinanceProvider {
   ): DashboardData & { isEmpty: boolean } {
     const summary = summaryFor(ds, month);
     const installments = installmentsForMonth(ds, month);
-    const fixedBills = ds.fixedBills.filter((b) => b.isFixed);
+    const fixedBills = billsActiveInMonth(ds.fixedBills, month).filter((b) => b.isFixed);
     const monthTxs = transactionsForExpenseMonth(ds, month);
     const isEmpty =
       ds.cards.length === 0 &&
@@ -270,8 +273,10 @@ export class DbFinanceProvider implements FinanceProvider {
       investmentPositions: ds.investmentPositions,
       pluggyCount: ds.pluggyItems.length,
       bills: {
-        fixed: ds.fixedBills.filter((b) => b.isFixed),
-        recurringOnly: ds.fixedBills.filter((b) => b.isRecurring && !b.isFixed),
+        fixed: billsActiveInMonth(ds.fixedBills, month).filter((b) => b.isFixed),
+        recurringOnly: billsActiveInMonth(ds.fixedBills, month).filter(
+          (b) => b.isRecurring && !b.isFixed,
+        ),
       },
       goals: ds.goals,
       descriptionHints: hints,
@@ -405,11 +410,13 @@ export class DbFinanceProvider implements FinanceProvider {
   }
 
   async getFixedBills(month: MonthKey): Promise<FixedBill[]> {
-    return (await this.repo.listFixedBills(USER_ID, month)).filter((b) => b.isFixed);
+    return billsActiveInMonth(await this.repo.listFixedBills(USER_ID, month), month).filter(
+      (b) => b.isFixed,
+    );
   }
 
   async listBills(month: MonthKey): Promise<{ fixed: FixedBill[]; recurringOnly: FixedBill[] }> {
-    const all = await this.repo.listFixedBills(USER_ID, month);
+    const all = billsActiveInMonth(await this.repo.listFixedBills(USER_ID, month), month);
     return {
       fixed: all.filter((b) => b.isFixed),
       recurringOnly: all.filter((b) => b.isRecurring && !b.isFixed),
@@ -425,9 +432,15 @@ export class DbFinanceProvider implements FinanceProvider {
     isFixed?: boolean;
     isRecurring?: boolean;
     detail?: string;
+    startMonth?: MonthKey;
+    endMonth?: MonthKey | null;
   }): Promise<FixedBill> {
     const name = input.name.trim();
     if (!name) throw new Error('Dê um nome para a conta (ex.: Aluguel).');
+    // Cadastro novo nasce no mês informado (o selecionado na tela) e
+    // não reescreve meses anteriores; prazo é opcional (§8.13).
+    const startMonth = input.startMonth ?? currentMonthKey();
+    validateFixedBillWindow(startMonth, input.endMonth ?? null);
     if (!Number.isFinite(input.amount) || input.amount <= 0) {
       throw new Error('O valor precisa ser maior que zero.');
     }
@@ -456,6 +469,9 @@ export class DbFinanceProvider implements FinanceProvider {
       isFixed: input.isFixed ?? true,
       isRecurring: input.isRecurring ?? false,
       source: 'manual',
+      startMonth,
+      endMonth: input.endMonth ?? null,
+      skippedMonths: [],
     };
     await this.repo.upsertFixedBill(USER_ID, bill);
     return bill;
@@ -472,6 +488,8 @@ export class DbFinanceProvider implements FinanceProvider {
       cardId?: string;
       isRecurring: boolean;
       isFixed: boolean;
+      startMonth: MonthKey;
+      endMonth: MonthKey | null;
     }>,
   ): Promise<FixedBill> {
     const all = await this.repo.listFixedBills(USER_ID, currentMonthKey());
@@ -485,6 +503,7 @@ export class DbFinanceProvider implements FinanceProvider {
     if (patch.day !== undefined && (!Number.isInteger(next.day) || next.day < 1 || next.day > 31)) {
       throw new Error('O dia do vencimento precisa ser de 1 a 31.');
     }
+    validateFixedBillWindow(next.startMonth, next.endMonth ?? null);
     next.name = next.name.trim();
     next.amount = Math.round(next.amount * 100) / 100;
     if (next.paymentMethod !== 'cartao') next.cardId = undefined;
@@ -492,10 +511,25 @@ export class DbFinanceProvider implements FinanceProvider {
     return next;
   }
 
-  async deleteFixedBill(id: string): Promise<void> {
+  async deleteFixedBill(
+    id: string,
+    scope?: 'month' | 'fromMonth',
+    month?: MonthKey,
+  ): Promise<void> {
     const all = await this.repo.listFixedBills(USER_ID, currentMonthKey());
-    if (!all.some((b) => b.id === id)) throw new Error('Conta não encontrada.');
-    await this.repo.deleteFixedBill(USER_ID, id);
+    const current = all.find((b) => b.id === id);
+    if (!current) throw new Error('Conta não encontrada.');
+    if (!scope) {
+      await this.repo.deleteFixedBill(USER_ID, id);
+      return;
+    }
+    // Exclusão com escopo (§8.13): só o mês, ou dele em diante sem
+    // tocar nos passados. Sem ocorrência restante, o registro some.
+    const fromMonth = month ?? currentMonthKey();
+    validateFixedBillWindow(fromMonth, null);
+    const next = applyFixedBillDeletion(current, scope, fromMonth);
+    if (!next) await this.repo.deleteFixedBill(USER_ID, id);
+    else await this.repo.upsertFixedBill(USER_ID, next);
   }
 
   // ── Movimentações e recorrência ────────────────────────────────────────
@@ -915,6 +949,18 @@ export class DbFinanceProvider implements FinanceProvider {
         const card = suggestion.cardId
           ? cards.find((c) => c.id === suggestion.cardId)
           : undefined;
+        // Dia da fixa (§8.12): o dia em que a cobrança realmente cai
+        // nos lançamentos que geraram a sugestão (modal) — nunca um
+        // dia fixo inventado (antes: ?? 10, o vencimento de um cartão
+        // específico). Sem lançamento casando, o vencimento do cartão.
+        const dayCounts = new Map<number, number>();
+        for (const t of txs) {
+          if (normalizeDescription(t.description) !== normalizeDescription(suggestion.description)) continue;
+          if ((t.cardId ?? undefined) !== (suggestion.cardId ?? undefined)) continue;
+          const d = Number(t.date.slice(8, 10));
+          if (d >= 1 && d <= 31) dayCounts.set(d, (dayCounts.get(d) ?? 0) + 1);
+        }
+        const modalDay = [...dayCounts.entries()].sort((a, b) => b[1] - a[1] || a[0] - b[0])[0]?.[0];
         bill = {
           id: `bill-${normalizeDescription(name).replace(/\s+/g, '-')}`,
           name,
@@ -922,13 +968,18 @@ export class DbFinanceProvider implements FinanceProvider {
             suggestion.channel === 'cartao'
               ? `Cartão · ${card?.name ?? ''}`.trim()
               : PAYMENT_METHOD_LABELS[suggestion.channel],
-          day: card?.dueDay ?? 10,
+          day: modalDay ?? (card && card.dueDay > 0 ? card.dueDay : 1),
           amount: suggestion.amount,
           paymentMethod: suggestion.channel,
           cardId: suggestion.cardId,
           isFixed: true,
           isRecurring: true,
           source: 'suggestion',
+          // A cobrança já existia nos meses detectados: a ocorrência
+          // nasce ali (lançamento real casa e não dobra), sem prazo.
+          startMonth: [...suggestion.months].sort()[0] ?? ref,
+          endMonth: null,
+          skippedMonths: [],
         };
         await this.repo.upsertFixedBill(USER_ID, bill);
       }

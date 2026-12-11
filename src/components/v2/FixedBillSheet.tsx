@@ -21,6 +21,7 @@ import type { Card, FixedBill, PaymentMethod } from '@/lib/types';
 import { PAYMENT_METHOD_LABELS } from '@/lib/types';
 import { createFixedBill, deleteFixedBill, updateFixedBill, friendlyError } from '@/lib/v2/api';
 import { parseBRLInput } from '@/lib/money';
+import { monthLabel } from '@/lib/month';
 import MoneyInput from './MoneyInput';
 import { Scrim, Sheet } from './Sheet';
 
@@ -28,13 +29,16 @@ export interface FixedBillSheetProps {
   /** null = fechado; { bill: null } = nova conta; { bill } = editar. */
   state: { bill: FixedBill | null } | null;
   cards: Card[];
+  /** Mês selecionado no app: início padrão do cadastro e mês a partir
+   * do qual a exclusão com escopo vale (§8.13). */
+  month: string;
   onClose: () => void;
   /** Recarrega os dados (dashboard + fixas) depois de salvar/excluir. */
   onSaved: () => Promise<void>;
   onToast: (msg: string) => void;
 }
 
-export default function FixedBillSheet({ state, cards, onClose, onSaved, onToast }: FixedBillSheetProps) {
+export default function FixedBillSheet({ state, cards, month, onClose, onSaved, onToast }: FixedBillSheetProps) {
   // Último estado aberto: durante a animação de saída o conteúdo não
   // pode trocar/vanish (state já voltou a null).
   const lastStateRef = useRef(state);
@@ -46,15 +50,17 @@ export default function FixedBillSheet({ state, cards, onClose, onSaved, onToast
   const [kind, setKind] = useState<'fixa' | 'recor'>('fixa');
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('pix');
   const [cardId, setCardId] = useState('');
+  const [startMonth, setStartMonth] = useState(month);
+  const [endMonth, setEndMonth] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
-  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [deleteScopeOpen, setDeleteScopeOpen] = useState(false);
 
   useEffect(() => {
     if (!state) return;
     setError(null);
     setSaving(false);
-    setConfirmDelete(false);
+    setDeleteScopeOpen(false);
     if (bill) {
       setName(bill.name);
       setAmount(String(bill.amount).replace('.', ','));
@@ -62,6 +68,8 @@ export default function FixedBillSheet({ state, cards, onClose, onSaved, onToast
       setKind(bill.isFixed ? 'fixa' : 'recor');
       setPaymentMethod(bill.paymentMethod);
       setCardId(bill.cardId ?? '');
+      setStartMonth(bill.startMonth ?? month);
+      setEndMonth(bill.endMonth ?? '');
     } else {
       setName('');
       setAmount('');
@@ -69,8 +77,10 @@ export default function FixedBillSheet({ state, cards, onClose, onSaved, onToast
       setKind('fixa');
       setPaymentMethod('pix');
       setCardId(cards[0]?.id ?? '');
+      setStartMonth(month);
+      setEndMonth('');
     }
-  }, [state, bill, cards]);
+  }, [state, bill, cards, month]);
 
 
   async function handleSave() {
@@ -89,6 +99,10 @@ export default function FixedBillSheet({ state, cards, onClose, onSaved, onToast
       setError('O dia do vencimento precisa ser de 1 a 31.');
       return;
     }
+    if (endMonth && endMonth < startMonth) {
+      setError('O último mês não pode ser antes do mês de início.');
+      return;
+    }
     setSaving(true);
     setError(null);
     try {
@@ -100,6 +114,8 @@ export default function FixedBillSheet({ state, cards, onClose, onSaved, onToast
         cardId: paymentMethod === 'cartao' ? cardId || undefined : undefined,
         isFixed: kind === 'fixa',
         isRecurring: true,
+        startMonth,
+        endMonth: endMonth || null,
       };
       if (bill) await updateFixedBill(bill.id, payload);
       else await createFixedBill(payload);
@@ -113,17 +129,22 @@ export default function FixedBillSheet({ state, cards, onClose, onSaved, onToast
     }
   }
 
-  async function handleDelete() {
+  async function handleDelete(scope: 'month' | 'fromMonth') {
     if (!bill) return;
     setSaving(true);
     setError(null);
     try {
-      await deleteFixedBill(bill.id);
+      await deleteFixedBill(bill.id, scope, month);
       await onSaved();
       onClose();
-      onToast('Conta excluída');
+      onToast(
+        scope === 'month'
+          ? `Excluída só em ${monthLabel(month).split(' de ')[0].toLowerCase()}`
+          : `Cancelada de ${monthLabel(month).split(' de ')[0].toLowerCase()} em diante`,
+      );
     } catch (err) {
       setError(friendlyError(err, 'Falha ao excluir conta.'));
+      setDeleteScopeOpen(false);
     } finally {
       setSaving(false);
     }
@@ -134,6 +155,53 @@ export default function FixedBillSheet({ state, cards, onClose, onSaved, onToast
       <Scrim open={!!state} onClick={onClose} />
       <Sheet open={!!state} ariaLabel={bill ? 'Editar conta' : 'Nova conta'}>
         <div className="grab" />
+        {deleteScopeOpen && bill ? (
+          <>
+            <h3>Excluir {bill.name}</h3>
+            <p className="sub">Apagar só a de {monthLabel(month).split(' de ')[0].toLowerCase()} ou a deste mês e todas as seguintes?</p>
+            {error && (
+              <p role="alert" style={{ fontSize: '13.5px', color: '#ff8a80', margin: '0 0 12px' }}>
+                {error}
+              </p>
+            )}
+            <div>
+              <button
+                type="button"
+                className="sheet-row"
+                disabled={saving}
+                onClick={() => void handleDelete('month')}
+              >
+                <span className="grow">
+                  <span className="t1">Só a de {monthLabel(month).split(' de ')[0].toLowerCase()}</span>
+                  <br />
+                  <span className="t2">Os outros meses continuam como estão.</span>
+                </span>
+              </button>
+              <button
+                type="button"
+                className="sheet-row"
+                disabled={saving}
+                onClick={() => void handleDelete('fromMonth')}
+              >
+                <span className="grow">
+                  <span className="t1">A de {monthLabel(month).split(' de ')[0].toLowerCase()} e todas as seguintes</span>
+                  <br />
+                  <span className="t2">Cancela daqui em diante; meses passados ficam.</span>
+                </span>
+              </button>
+            </div>
+            <button
+              type="button"
+              className="cta ghosty"
+              style={{ width: '100%', marginTop: 10 }}
+              disabled={saving}
+              onClick={() => setDeleteScopeOpen(false)}
+            >
+              Voltar
+            </button>
+          </>
+        ) : (
+          <>
         <h3>{bill ? 'Editar conta' : 'Nova conta'}</h3>
         <p className="sub">Entra no total recorrente do mês e na projeção.</p>
 
@@ -205,6 +273,32 @@ export default function FixedBillSheet({ state, cards, onClose, onSaved, onToast
             </select>
           </div>
         )}
+        <div className="frow">
+          <div className="field">
+            <label htmlFor="fx-start">Começa em</label>
+            <input
+              id="fx-start"
+              type="month"
+              value={startMonth}
+              onChange={(e) => setStartMonth(e.target.value)}
+            />
+          </div>
+          <div className="field">
+            <label htmlFor="fx-end">Último mês · opcional</label>
+            <input
+              id="fx-end"
+              type="month"
+              value={endMonth}
+              min={startMonth || undefined}
+              onChange={(e) => setEndMonth(e.target.value)}
+            />
+          </div>
+        </div>
+        <p style={{ fontSize: '13px', color: 'var(--ink-55)', margin: '-4px 0 14px' }}>
+          {endMonth
+            ? `Repete todo mês até ${monthLabel(endMonth).toLowerCase()}.`
+            : 'Sem prazo: repete todo mês até você cancelar.'}
+        </p>
 
         <div style={{ display: 'flex', gap: 10 }}>
           {bill && (
@@ -213,9 +307,9 @@ export default function FixedBillSheet({ state, cards, onClose, onSaved, onToast
               className="cta ghosty"
               style={{ flex: 1, color: '#ff8a80' }}
               disabled={saving}
-              onClick={() => (confirmDelete ? void handleDelete() : setConfirmDelete(true))}
+              onClick={() => setDeleteScopeOpen(true)}
             >
-              {confirmDelete ? 'Confirmar?' : 'Excluir'}
+              Excluir
             </button>
           )}
           <button type="button" className="cta ghosty" style={{ flex: 1 }} onClick={onClose}>
@@ -225,6 +319,8 @@ export default function FixedBillSheet({ state, cards, onClose, onSaved, onToast
             {saving ? 'Salvando…' : 'Salvar'}
           </button>
         </div>
+          </>
+        )}
       </Sheet>
     </>
   );

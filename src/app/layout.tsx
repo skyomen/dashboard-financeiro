@@ -20,13 +20,21 @@ export const metadata: Metadata = {
 export const viewport: Viewport = {
   width: 'device-width',
   initialScale: 1,
+  // §8.13 tarefa C (decisão do Meykson, pedida repetidamente): escala
+  // travada em 100%. Diagnóstico: viewport já era device-width/1 e o
+  // quadro é fluido (100%, máx. 430px) — o zoom de ~120% que voltava
+  // a qualquer ação é o zoom automático do Safari (foco/double-tap/
+  // heurística), não a rolagem interna nem overflow. maximumScale=1
+  // + userScalable=false é o que impede o Safari de reaplicar esse
+  // zoom. Trade-off de acessibilidade documentado no plano (§8.13):
+  // pinch de ampliação fica limitado no Safari (o iOS moderno ainda
+  // permite pinch em alguns casos); quem precisa ampliar usa o zoom
+  // do próprio Safari (menu aA) ou o Zoom do iOS. As causas da §8.9
+  // seguem tratadas (campo >=17px, touch-action manipulation, foco
+  // após a animação, ViewportGuard).
+  maximumScale: 1,
+  userScalable: false,
   viewportFit: 'cover',
-  // §8.9 tarefa 3: SEM maximumScale/userScalable de propósito. Travar
-  // a escala impediria o pinch de acessibilidade (e o iOS moderno o
-  // ignora para pinch de qualquer forma). O zoom involuntário é
-  // eliminado nas causas: campo >=17px, touch-action manipulation
-  // (sem double-tap), foco só após a animação de escala assentar e
-  // blur/restauração ao fechar o teclado (ViewportGuard).
 };
 
 /**

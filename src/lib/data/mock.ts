@@ -21,6 +21,9 @@ import { validateProfilePatch } from '@/lib/profile';
 import { addMonths, currentMonthKey, monthSeed } from '@/lib/month';
 import {
   accountsForDisplay,
+  applyFixedBillDeletion,
+  billsActiveInMonth,
+  validateFixedBillWindow,
   CATEGORY_COLORS,
   decorateAccount,
   descriptionHints,
@@ -260,7 +263,7 @@ export function installmentsFor(
  * resumo e a projeção. Recorrentes sem valor fixo (Netflix, Spotify)
  * ficam de fora daqui; aparecem em listBills(). */
 async function fixedBillsFor(month: MonthKey): Promise<FixedBill[]> {
-  return (await allBillsFor(month)).filter((b) => b.isFixed);
+  return billsActiveInMonth(await allBillsFor(month), month).filter((b) => b.isFixed);
 }
 
 export class MockFinanceProvider implements FinanceProvider {
@@ -336,7 +339,7 @@ export class MockFinanceProvider implements FinanceProvider {
       summary,
       cards: ds.cards,
       installments: installmentsForMonth(ds, month),
-      fixedBills: ds.fixedBills.filter((b) => b.isFixed),
+      fixedBills: billsActiveInMonth(ds.fixedBills, month).filter((b) => b.isFixed),
       projection: projectionFor(ds, month, projectionMonths),
       checklist: await this.getClosingChecklist(month),
       isEmpty: false,
@@ -363,8 +366,10 @@ export class MockFinanceProvider implements FinanceProvider {
       investmentPositions: ds.investmentPositions,
       pluggyCount: ds.pluggyItems.length,
       bills: {
-        fixed: ds.fixedBills.filter((b) => b.isFixed),
-        recurringOnly: ds.fixedBills.filter((b) => b.isRecurring && !b.isFixed),
+        fixed: billsActiveInMonth(ds.fixedBills, month).filter((b) => b.isFixed),
+        recurringOnly: billsActiveInMonth(ds.fixedBills, month).filter(
+          (b) => b.isRecurring && !b.isFixed,
+        ),
       },
       goals: ds.goals,
       descriptionHints: descriptionHints(transactions, 50),
@@ -449,7 +454,7 @@ export class MockFinanceProvider implements FinanceProvider {
 
   /** Contas fixas + recorrentes sem valor fixo, para a página de Contas. */
   async listBills(month: MonthKey): Promise<{ fixed: FixedBill[]; recurringOnly: FixedBill[] }> {
-    const all = await allBillsFor(month);
+    const all = billsActiveInMonth(await allBillsFor(month), month);
     return {
       fixed: all.filter((b) => b.isFixed),
       recurringOnly: all.filter((b) => b.isRecurring && !b.isFixed),
@@ -465,9 +470,13 @@ export class MockFinanceProvider implements FinanceProvider {
     isFixed?: boolean;
     isRecurring?: boolean;
     detail?: string;
+    startMonth?: MonthKey;
+    endMonth?: MonthKey | null;
   }): Promise<FixedBill> {
     const name = input.name.trim();
     if (!name) throw new Error('Dê um nome para a conta (ex.: Aluguel).');
+    const startMonth = input.startMonth ?? currentMonthKey();
+    validateFixedBillWindow(startMonth, input.endMonth ?? null);
     if (!Number.isFinite(input.amount) || input.amount <= 0) {
       throw new Error('O valor precisa ser maior que zero.');
     }
@@ -493,6 +502,9 @@ export class MockFinanceProvider implements FinanceProvider {
       isFixed: input.isFixed ?? true,
       isRecurring: input.isRecurring ?? false,
       source: 'manual',
+      startMonth,
+      endMonth: input.endMonth ?? null,
+      skippedMonths: [],
     };
     await getRepository().upsertFixedBill(USER_ID, bill);
     return bill;
@@ -509,6 +521,8 @@ export class MockFinanceProvider implements FinanceProvider {
       cardId?: string;
       isRecurring: boolean;
       isFixed: boolean;
+      startMonth: MonthKey;
+      endMonth: MonthKey | null;
     }>,
   ): Promise<FixedBill> {
     const all = await allBillsFor(currentMonthKey());
@@ -522,6 +536,7 @@ export class MockFinanceProvider implements FinanceProvider {
     if (patch.day !== undefined && (!Number.isInteger(next.day) || next.day < 1 || next.day > 31)) {
       throw new Error('O dia do vencimento precisa ser de 1 a 31.');
     }
+    validateFixedBillWindow(next.startMonth, next.endMonth ?? null);
     next.name = next.name.trim();
     next.amount = Math.round(next.amount * 100) / 100;
     if (next.paymentMethod !== 'cartao') next.cardId = undefined;
@@ -529,8 +544,31 @@ export class MockFinanceProvider implements FinanceProvider {
     return next;
   }
 
-  async deleteFixedBill(id: string): Promise<void> {
+  async deleteFixedBill(
+    id: string,
+    scope?: 'month' | 'fromMonth',
+    month?: MonthKey,
+  ): Promise<void> {
     const repo = getRepository();
+    const current = (await allBillsFor(currentMonthKey())).find((b) => b.id === id);
+    if (!current) throw new Error('Conta não encontrada.');
+    if (scope) {
+      // Exclusão com escopo (§8.13): vira override com prazo/exceção —
+      // inclusive conta do modelo, sem apagar meses passados.
+      const fromMonth = month ?? currentMonthKey();
+      validateFixedBillWindow(fromMonth, null);
+      const next = applyFixedBillDeletion(current, scope, fromMonth);
+      if (!next) {
+        if (FIXED_BILLS_DEF.some((d) => d.id === id)) {
+          await repo.markFixedBillDeleted(USER_ID, id);
+        } else {
+          await repo.deleteFixedBill(USER_ID, id);
+        }
+      } else {
+        await repo.upsertFixedBill(USER_ID, next);
+      }
+      return;
+    }
     if (FIXED_BILLS_DEF.some((d) => d.id === id)) {
       // Conta do modelo: marca como excluída (não volta a aparecer).
       await repo.markFixedBillDeleted(USER_ID, id);
@@ -838,6 +876,18 @@ export class MockFinanceProvider implements FinanceProvider {
         const card = suggestion.cardId
           ? cards.find((c) => c.id === suggestion.cardId)
           : undefined;
+        // Dia da fixa (§8.12): o dia em que a cobrança realmente cai
+        // nos lançamentos que geraram a sugestão (modal) — nunca um
+        // dia fixo inventado (antes: ?? 10, o vencimento de um cartão
+        // específico). Sem lançamento casando, o vencimento do cartão.
+        const dayCounts = new Map<number, number>();
+        for (const t of txs) {
+          if (normalizeDescription(t.description) !== normalizeDescription(suggestion.description)) continue;
+          if ((t.cardId ?? undefined) !== (suggestion.cardId ?? undefined)) continue;
+          const d = Number(t.date.slice(8, 10));
+          if (d >= 1 && d <= 31) dayCounts.set(d, (dayCounts.get(d) ?? 0) + 1);
+        }
+        const modalDay = [...dayCounts.entries()].sort((a, b) => b[1] - a[1] || a[0] - b[0])[0]?.[0];
         bill = {
           id: `bill-${normalizeDescription(name).replace(/\s+/g, '-')}`,
           name,
@@ -845,13 +895,16 @@ export class MockFinanceProvider implements FinanceProvider {
             suggestion.channel === 'cartao'
               ? `Cartão · ${card?.name ?? ''}`.trim()
               : PAYMENT_METHOD_LABELS[suggestion.channel],
-          day: card?.dueDay ?? 10,
+          day: modalDay ?? (card && card.dueDay > 0 ? card.dueDay : 1),
           amount: suggestion.amount,
           paymentMethod: suggestion.channel,
           cardId: suggestion.cardId,
           isFixed: true,
           isRecurring: true,
           source: 'suggestion',
+          startMonth: [...suggestion.months].sort()[0] ?? ref,
+          endMonth: null,
+          skippedMonths: [],
         };
         await repo.upsertFixedBill(USER_ID, bill);
       }

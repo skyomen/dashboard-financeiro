@@ -201,9 +201,9 @@ export default function ParcelsV2(props: ParcelsV2Props) {
      dentro da fatura). Mesmo critério de summary.totalFixed e da v1. ── */
   const fixedBills = bills.fixed;
   const recurringOnly = bills.recurringOnly;
-  const fixedMonthly = fixedBills
-    .filter((b) => b.paymentMethod !== 'cartao')
-    .reduce((a, b) => a + b.amount, 0);
+  const fixedMonthly =
+    data?.summary?.totalFixed ??
+    fixedBills.filter((b) => b.paymentMethod !== 'cartao').reduce((a, b) => a + b.amount, 0);
   const cardPaidFixed = fixedBills.filter((b) => b.paymentMethod === 'cartao');
   /* ── "Comprometido · próximos 6 meses": o committed TOTAL da projeção
      (item 9 da finalização) — a mesma fonte e a mesma definição do Fluxo
@@ -437,6 +437,7 @@ export default function ParcelsV2(props: ParcelsV2Props) {
                     <span className="t2" style={{ display: 'block' }}>
                       Todo dia {b.day}
                       {billDetail(b) ? ` · ${billDetail(b)}` : ''}
+                      {b.endMonth ? ` · até ${monthLabel(b.endMonth, true).toLowerCase()}` : ''}
                     </span>
                   </span>
                   <span style={{ fontWeight: 700, whiteSpace: 'nowrap' }}>{formatBRL(b.amount)}</span>
@@ -511,6 +512,7 @@ export default function ParcelsV2(props: ParcelsV2Props) {
       <FixedBillSheet
         state={editor}
         cards={cards}
+        month={month}
         onClose={() => setEditor(null)}
         onSaved={onRefresh}
         onToast={onToast}

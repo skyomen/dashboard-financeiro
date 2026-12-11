@@ -61,6 +61,10 @@ html {
      scroller (ex.: na topbar/tabbar). Segunda camada, junto com o
      `touch-action: none` do cromo fixo em tokens.css. Não remover. */
   overscroll-behavior: none;
+  /* §8.13 tarefa C: nenhum elemento pode alargar o documento além da
+     tela (overflow horizontal faz o Safari escalar para caber). */
+  overflow-x: clip;
+  max-width: 100%;
 }
 
 body {
@@ -80,6 +84,8 @@ body {
   /* Tarefa 5 (rolagem, 2026-12-10): ver o comentário em `html` — o
      documento não encadeia rolagem nem rubber-band. */
   overscroll-behavior: none;
+  overflow-x: clip;
+  max-width: 100%;
   transition: background-color 0.35s ease, color 0.35s ease;
   -webkit-tap-highlight-color: transparent;
   /* §8.9 tarefa 3 (zoom): manipulation = pan + pinch, SEM double-tap
