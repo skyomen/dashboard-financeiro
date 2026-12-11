@@ -138,6 +138,12 @@
 .v2 button.card:active, .v2 button.ccard:active {transform:scale(.975);opacity:.88}
 .v2 .tx, .v2 .menu-row, .v2 .sheet-row, .v2 .minirow {transition:transform .28s var(--spring),opacity .2s,background .25s}
 .v2 .card + .card {margin-top:14px}
+/* Banner de erro de carregamento (Home): respiro igual ao da prévia.
+   Sozinho após as ações rápidas, ocupa o lugar do .promo (18px);
+   depois do .promo, segue o ritmo card→card (14px). Sem isto ele
+   colava no card da Pluggy (relato do usuário, 2026-12-11). */
+.v2 .load-error {margin-top:18px}
+.v2 .promo + .load-error {margin-top:14px}
 .v2 .sec-head {display:flex;align-items:baseline;justify-content:space-between;margin:26px 2px 12px}
 .v2 .sec-head h3 {font-size:20px;font-weight:700;letter-spacing:-.01em}
 .v2 .sec-head button {color:var(--blue);font-size:15px;font-weight:600;min-height:36px;padding:0 4px}

@@ -610,7 +610,7 @@ export default function HomeV2(props: HomeV2Props) {
 
           {/* ── Erro de carregamento (banco inacessível) ── */}
           {loadError && (
-            <div className="card" role="alert" style={{ borderColor: 'rgba(255,107,94,.4)' }}>
+            <div className="card load-error" role="alert" style={{ borderColor: 'rgba(255,107,94,.4)' }}>
               <p style={{ fontSize: '15px', fontWeight: 700, lineHeight: 1.35 }}>
                 Não consegui carregar seus dados
               </p>
