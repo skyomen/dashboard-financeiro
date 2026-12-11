@@ -83,7 +83,11 @@ export default function V2Shell() {
   const [suggestions, setSuggestions] = useState<RecurrenceSuggestion[]>([]);
   const [accounts, setAccounts] = useState<AccountSummary[]>([]);
   const [physicalAssets, setPhysicalAssets] = useState<PhysicalAsset[]>([]);
-  const [pluggyCount, setPluggyCount] = useState(0);
+  // null = ainda não sabemos (carregando ou falha): o card da Pluggy só
+  // aparece com ZERO conexões conhecidas; havendo conexão, nunca aparece
+  // (regra do usuário, 2026-12-11). Antes o inicial era 0 e o card
+  // piscava/aparecia mesmo com conexão quando o carregamento falhava.
+  const [pluggyCount, setPluggyCount] = useState<number | null>(null);
   const [bills, setBills] = useState<FixedBillsResponse>({ fixed: [], recurringOnly: [] });
   const [goals, setGoals] = useState<CategoryGoal[]>([]);
   const [loading, setLoading] = useState(true);

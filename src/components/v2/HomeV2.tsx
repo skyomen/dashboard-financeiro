@@ -47,7 +47,8 @@ export interface HomeV2Props {
   transactions: Transaction[];
   accounts: AccountSummary[];
   physicalAssets: PhysicalAsset[];
-  pluggyCount: number;
+  /** Conexões Pluggy; null = ainda não carregado (card não aparece). */
+  pluggyCount: number | null;
   loading: boolean;
   loadError: string | null;
   onRefresh: () => Promise<void>;
@@ -421,7 +422,10 @@ export default function HomeV2(props: HomeV2Props) {
     };
   }, [onRefresh, onPtrPulling]);
 
-  /* ── Promo Pluggy (só quando não há conexões; dispensável) ── */
+  /* ── Promo Pluggy ──
+     Só aparece quando NÃO existe nenhuma conexão (pluggyCount === 0
+     conhecido). Com conexão, ou enquanto não sabemos (null:
+     carregando/falha), não aparece. Dispensável pelo X. */
   const [promoDismissed, setPromoDismissed] = useState(false);
   const showPromo = pluggyCount === 0 && !promoDismissed;
 

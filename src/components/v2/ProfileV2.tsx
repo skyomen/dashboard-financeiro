@@ -68,7 +68,8 @@ export interface ProfileV2Props {
   onProfileChange: (p: ProfileData) => Promise<void>;
   prefs: V2Prefs;
   onPrefsChange: (p: V2Prefs) => void;
-  pluggyCount: number;
+  /** Conexões Pluggy; null = ainda não carregado. */
+  pluggyCount: number | null;
   onToast: (msg: string) => void;
 }
 
@@ -444,7 +445,7 @@ export default function ProfileV2(props: ProfileV2Props) {
                   <span className="grow">
                     <span className="t1">Plano</span>
                     <span className="t2">
-                      Contas em BRL · até 5 conexões Pluggy · {pluggyCount} em uso
+                      Contas em BRL · até 5 conexões Pluggy · {pluggyCount ?? '—'} em uso
                     </span>
                   </span>
                 </div>
