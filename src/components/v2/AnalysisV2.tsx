@@ -97,7 +97,9 @@ export default function AnalysisV2(props: AnalysisV2Props) {
   const relation = monthRelation(month);
   const monthName = monthLabel(month).toLowerCase();
 
-  // Fonte única (§8.14): gasto do mês = Total despesas do motor.
+  // Fonte única (§8.15): número principal = hero da Home (faturas
+  // do ciclo); total geral (com conta/manual e fixas) é secundário
+  // rotulado e base do fluxo entrou × saiu.
   const cardNames = useMemo(
     () => (data?.cards ?? []).flatMap((c) => [c.name, c.bankName ?? '']),
     [data],
@@ -109,7 +111,7 @@ export default function AnalysisV2(props: AnalysisV2Props) {
         month,
         goals,
         (data?.cards.length ?? 0) > 0,
-        summary?.totalExpenses,
+        summary?.heroTotal ?? summary?.totalCards,
         cardNames,
       ),
     [transactions, month, goals, data, summary, cardNames],
@@ -130,8 +132,9 @@ export default function AnalysisV2(props: AnalysisV2Props) {
     () => topSpending(transactions, 5, (data?.cards.length ?? 0) > 0, cardNames),
     [transactions, data, cardNames],
   );
-  // Denominador dos maiores gastos: o Total despesas do motor (§8.14).
-  const totalDebit = summary?.totalExpenses ?? ritmo.spentSoFar;
+  // Denominador dos maiores gastos: total geral do mês (§8.15).
+  const generalTotal = summary?.generalTotal ?? summary?.totalExpenses ?? ritmo.spentSoFar;
+  const totalDebit = generalTotal;
   const topSum = top.reduce((s, t) => s + t.amount, 0);
 
   const upcoming = useMemo(() => upcomingFromTimeline(summary, month), [summary, month]);
@@ -158,9 +161,10 @@ export default function AnalysisV2(props: AnalysisV2Props) {
   const barsFlow = barsFor((h) => Math.max(0, h.revenue - h.expense));
 
   const revenue = summary?.revenue ?? 0;
-  const kept = revenue - ritmo.spentSoFar;
+  // Fluxo na base do total geral: conta/manual/fixas também saíram.
+  const kept = revenue - generalTotal;
   const keptPct = revenue > 0 ? Math.round((kept / revenue) * 100) : 0;
-  const spentPctOfRevenue = revenue > 0 ? Math.min(100, Math.round((ritmo.spentSoFar / revenue) * 100)) : 0;
+  const spentPctOfRevenue = revenue > 0 ? Math.min(100, Math.round((generalTotal / revenue) * 100)) : 0;
 
   const introVerb = relation === 'current' ? 'até aqui' : relation === 'past' ? '— o mês, fechado' : '— o mês, projetado';
   const flowNote =
@@ -205,11 +209,7 @@ export default function AnalysisV2(props: AnalysisV2Props) {
             ))}
           </div>
           <p className="foot">
-            {relation === 'current'
-              ? 'Total despesas até o momento · igual à Home'
-              : relation === 'past'
-                ? 'Total do mês fechado · igual à Home'
-                : 'Lançado até o momento · igual à Home'}
+            {`Fatura do ciclo até o momento · igual à Home · total geral ${formatBRL(generalTotal)}`}
           </p>
         </div>
         <div className="metric">
@@ -245,7 +245,7 @@ export default function AnalysisV2(props: AnalysisV2Props) {
         </div>
         <div className="story-flow-lbls">
           <span>
-            Saiu · <span>{formatBRL(ritmo.spentSoFar)}</span>
+            Saiu (total geral) · <span>{formatBRL(generalTotal)}</span>
           </span>
           <span>
             Ficou · <span>{formatBRL(kept)}</span>
@@ -331,8 +331,8 @@ export default function AnalysisV2(props: AnalysisV2Props) {
               : `${monthName} · mês futuro`}
         </p>
         <p className="story-txt">
-          Até aqui foram <strong>{formatBRL(ritmo.spentSoFar)}</strong> gastos (o Total despesas da
-          Home), uma média de <strong>{formatBRL(Math.round(ritmo.dailyAvg * 100) / 100)}</strong> por
+          Até aqui a fatura do ciclo está em <strong>{formatBRL(ritmo.spentSoFar)}</strong> (o
+          número grande da Home), uma média de <strong>{formatBRL(Math.round(ritmo.dailyAvg * 100) / 100)}</strong> por
           dia. Projeção por ritmo, separada do total: mantendo esse ritmo até o fim, o mês fecharia
           em <strong>{formatBRL(ritmo.projectedEnd)}</strong>.
         </p>

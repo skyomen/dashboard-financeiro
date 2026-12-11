@@ -78,6 +78,7 @@ import {
 } from '@/lib/card-limits';
 import { IconCheck, IconClose } from './icons';
 import { parseBRLInput } from '@/lib/money';
+import { connectionNeedsAutoSync } from '@/lib/v2/auto-sync';
 import MoneyInput from './MoneyInput';
 import { Scrim, Sheet } from './Sheet';
 import { LoadingValue, SkeletonLine } from './LoadingValue';
@@ -97,6 +98,11 @@ export interface CardsV2Props {
   dataError?: boolean;
   onRefresh: () => Promise<void>;
   onToast: (msg: string) => void;
+  /** Auto-sync do shell em andamento (§8.15): não sincronizar em
+   *  paralelo o mesmo item; ao concluir (versão muda), recarrega a
+   *  lista para limites/última sincronização refletirem o sync. */
+  autoSyncing?: boolean;
+  autoSyncVersion?: number;
 }
 
 /** Limite de conexões do Meu Pluggy (o "de 5" da prévia). */
@@ -311,7 +317,7 @@ function LimitRing({
 }
 
 export default function CardsV2(props: CardsV2Props) {
-  const { open, onClose, initialCardId, onInitialCardConsumed, month, data, accounts, dataLoading = false, dataError = false, onRefresh, onToast } =
+  const { open, onClose, initialCardId, onInitialCardConsumed, month, data, accounts, dataLoading = false, dataError = false, onRefresh, onToast, autoSyncing = false, autoSyncVersion = 0 } =
     props;
 
   /* ── Overlay: montagem + zoom de entrada / reverso ao fechar ── */
@@ -352,6 +358,16 @@ export default function CardsV2(props: CardsV2Props) {
   useEffect(() => {
     if (visible) void loadAll();
   }, [visible, loadAll]);
+
+  // Auto-sync do shell concluiu com Cartões aberto (§8.15): a lista
+  // (limites, última sincronização) recarrega para refletir o sync —
+  // a fatura já vem fresca pelo bootstrap do shell.
+  const autoSyncVersionRef = useRef(autoSyncVersion);
+  useEffect(() => {
+    if (autoSyncVersion === autoSyncVersionRef.current) return;
+    autoSyncVersionRef.current = autoSyncVersion;
+    if (visible) void loadAll();
+  }, [autoSyncVersion, visible, loadAll]);
 
   const invoiceByCard = useMemo(
     () => new Map((data?.summary?.cards ?? []).map((i) => [i.cardId, i])),
@@ -444,7 +460,11 @@ export default function CardsV2(props: CardsV2Props) {
   );
 
   const handleSync = useCallback(
-    async (card: Card, silent = false): Promise<boolean> => {
+    async (
+      card: Card,
+      silent = false,
+      notifyFailure = false,
+    ): Promise<boolean> => {
       const itemId = accountByCardId.get(card.id)?.itemId;
       if (!itemId || syncingId) return false;
       setSyncingId(card.id);
@@ -473,7 +493,12 @@ export default function CardsV2(props: CardsV2Props) {
         // "ainda não sincronizado" (não "não informado pelo banco")
         // e reabrir Cartões tenta de novo. Toast só no manual.
         setLimitSync((prev) => ({ ...prev, [itemId]: 'failed' }));
-        if (!silent) onToast(friendlyError(err, 'Falha na sincronização.'));
+        if (!silent || notifyFailure)
+          onToast(
+            notifyFailure
+              ? 'Não consegui sincronizar agora — mostrando a última atualização.'
+              : friendlyError(err, 'Falha na sincronização.'),
+          );
         return false;
       } finally {
         setSyncingId(null);
@@ -500,35 +525,59 @@ export default function CardsV2(props: CardsV2Props) {
     [limitSync, syncingId],
   );
 
-  // Cartão conectado gravado antes da migração das colunas de limite
-  // (ou com qualquer campo novo ausente): atualiza UMA vez ao abrir
-  // Cartões, sem pedir nada manual e sem polling. Sync concluído
-  // nesta sessão não repete (campos gravados, ou o banco realmente
-  // não informou). Falha não bloqueia a sessão: fechar e reabrir
-  // Cartões tenta de novo uma vez — antes, o item ficava marcado
-  // como tentado para sempre (este componente nunca desmonta) e a
-  // falha silenciosa deixava o "não informado" indevido na tela.
+  // Auto-sync ao abrir Cartões, UMA vez por abertura e sem polling:
+  // (a) cartão conectado gravado antes da migração das colunas de
+  // limite (ou com campo novo ausente) — sync concluído nesta sessão
+  // não repete por esse motivo; (b) §8.15, conexão sem sincronizar
+  // há 15 min ou mais — a fatura atual tem que bater com o banco,
+  // sem reconectar nem tocar no botão. Falha não bloqueia a sessão:
+  // fechar e reabrir Cartões tenta de novo uma vez — antes, o item
+  // ficava marcado como tentado para sempre (este componente nunca
+  // desmonta) e a falha silenciosa deixava o "não informado"
+  // indevido na tela. No caso (b) a falha avisa: número velho não
+  // se apresenta como atual.
   const autoAttemptedRef = useRef<Set<string>>(new Set());
   useEffect(() => {
     if (!visible) autoAttemptedRef.current.clear();
   }, [visible]);
   useEffect(() => {
-    if (!visible || syncingId) return;
-    const stale = cards.find((c) => {
-      const account = accountByCardId.get(c.id);
-      return (
-        account?.itemId &&
-        !autoAttemptedRef.current.has(account.itemId) &&
-        limitSync[account.itemId] !== 'done' &&
-        connectedCardNeedsLimitSync(c)
-      );
-    });
-    const itemId = stale ? accountByCardId.get(stale.id)?.itemId : undefined;
-    if (stale && itemId) {
-      autoAttemptedRef.current.add(itemId);
-      void handleSync(stale, true);
+    // Shell sincronizando (§8.15): espera — nunca dois syncs do mesmo
+    // item em paralelo. Quando ele concluir, os itens recarregam e
+    // este efeito reavalia com o lastSyncAt fresco.
+    if (!visible || syncingId || autoSyncing) return;
+    const now = Date.now();
+    const target = cards
+      .map((c) => {
+        const account = accountByCardId.get(c.id);
+        const item = account?.itemId ? itemById.get(account.itemId) : undefined;
+        if (!account?.itemId || !item) return null;
+        if (autoAttemptedRef.current.has(account.itemId)) return null;
+        // §8.15: conexão sem sync há 15 min+ sincroniza ao abrir
+        // Cartões (a fatura tem que bater com o banco), além do caso
+        // antigo de limite ainda não gravado. Limite já tentado nesta
+        // sessão não repete; desatualização por tempo, sim, uma vez
+        // por abertura.
+        const stale = connectionNeedsAutoSync(item, now);
+        const needsLimit =
+          connectedCardNeedsLimitSync(c) &&
+          limitSync[account.itemId] !== 'done';
+        return stale || needsLimit ? { card: c, itemId: account.itemId, stale } : null;
+      })
+      .find(Boolean);
+    if (target) {
+      autoAttemptedRef.current.add(target.itemId);
+      void handleSync(target.card, true, target.stale);
     }
-  }, [visible, cards, accountByCardId, syncingId, handleSync, limitSync]);
+  }, [
+    visible,
+    cards,
+    accountByCardId,
+    itemById,
+    syncingId,
+    autoSyncing,
+    handleSync,
+    limitSync,
+  ]);
 
   /* ── Detalhe: edição de fechamento/vencimento (só cartão manual) ── */
   const [editClose, setEditClose] = useState('');

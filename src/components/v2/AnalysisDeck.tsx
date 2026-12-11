@@ -100,7 +100,7 @@ export default function AnalysisDeck(props: AnalysisDeckProps) {
         month,
         goals,
         (data?.cards.length ?? 0) > 0,
-        summary?.totalExpenses,
+        summary?.heroTotal ?? summary?.totalCards,
         cardNames,
       ),
     [transactions, month, goals, data, summary, cardNames],
@@ -111,7 +111,10 @@ export default function AnalysisDeck(props: AnalysisDeckProps) {
   );
   const totalCategories = summary?.spendTotal ?? categories.reduce((s, c) => s + c.amount, 0);
   const revenue = summary?.revenue ?? 0;
-  const kept = revenue - ritmo.spentSoFar;
+  // §8.15: principal = fatura do ciclo (ritmo.spentSoFar = hero);
+  // fluxo/donut na base do total geral rotulado.
+  const generalTotal = summary?.generalTotal ?? summary?.totalExpenses ?? ritmo.spentSoFar;
+  const kept = revenue - generalTotal;
   const keptPct = revenue > 0 ? Math.round((kept / revenue) * 100) : 0;
 
   const cardNameById = useMemo(() => {
@@ -223,24 +226,24 @@ export default function AnalysisDeck(props: AnalysisDeckProps) {
               <div className="sl-flow" aria-hidden="true">
                 <i
                   style={{
-                    width: `${revenue > 0 ? Math.min(100, Math.round((ritmo.spentSoFar / revenue) * 100)) : 0}%`,
+                    width: `${revenue > 0 ? Math.min(100, Math.round((generalTotal / revenue) * 100)) : 0}%`,
                   }}
                 />
               </div>
               <div className="sl-flow-lbls">
                 <span>
-                  Saiu · <b>{formatBRL(ritmo.spentSoFar)}</b>
+                  Saiu (total geral) · <b>{formatBRL(generalTotal)}</b>
                 </span>
                 <span>
                   Entrou · <b>{formatBRL(revenue)}</b>
                 </span>
               </div>
-              {/* §8.14: "Saiu" é o Total despesas até o momento (o
-                  mesmo da Home/Movimentações). A projeção por ritmo
-                  vive só no slide Ritmo, rotulada como projeção. */}
+              {/* §8.15: número principal = fatura do ciclo (hero da
+                  Home/Movimentações); "Saiu" é o total geral com
+                  conta/manual e fixas, rotulado. */}
               {relation === 'current' && (
                 <p style={{ fontSize: '13px', color: 'var(--ink-55)', textAlign: 'center', marginTop: 12 }}>
-                  Total despesas até o momento — o mesmo número da Home e de Movimentações.
+                  Fatura do ciclo até o momento: {formatBRL(ritmo.spentSoFar)} — o mesmo número da Home e de Movimentações.
                 </p>
               )}
             </div>
@@ -258,7 +261,7 @@ export default function AnalysisDeck(props: AnalysisDeckProps) {
                 </svg>
                 <div className="sl-donut-center">
                   <span>{formatBRL(totalCategories)}</span>
-                  <small>gasto no mês</small>
+                  <small>total geral do mês</small>
                 </div>
               </div>
               {categories.length === 0 ? (
@@ -289,7 +292,7 @@ export default function AnalysisDeck(props: AnalysisDeckProps) {
               <p className="deck-cap">
                 {relation === 'past'
                   ? 'foi o total do mês fechado'
-                  : `projeção por ritmo — até aqui foram ${formatBRL(ritmo.spentSoFar)} (Total despesas da Home)`}
+                  : `projeção por ritmo da fatura — até aqui ${formatBRL(ritmo.spentSoFar)} (número grande da Home)`}
               </p>
               <div className="sl-gauge">
                 <div className="sl-gauge-head">

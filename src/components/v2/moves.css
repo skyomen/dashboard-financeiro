@@ -892,3 +892,10 @@
   font-weight: 800;
   white-space: nowrap;
 }
+
+/* §8.15: de quando é o número — sincronizando/atualizado às HH:MM. */
+.v2 .mv-sync-label {
+  margin: 8px 0 0;
+  font-size: 12px;
+  color: var(--ink-55);
+}

@@ -76,6 +76,15 @@ export interface MovesV2Props {
   pendingCategorization: Transaction[];
   pendingCategorizationCount: number;
   onCategorize: (tx: Transaction, category: string) => Promise<CategorizeResult>;
+  /** Estado da sincronização com o banco (§8.15): o número na tela
+   *  sempre diz de quando é — sincronizando, atualizado às HH:MM ou
+   *  falha mostrando a última atualização. */
+  syncState?: {
+    syncing: boolean;
+    failed: boolean;
+    lastSyncAt: string | null;
+    hasConnection: boolean;
+  };
 }
 
 /** 24 meses do strip da Home: jan/2026 – dez/2027. */
@@ -155,6 +164,7 @@ export default function MovesV2(props: MovesV2Props) {
     pendingCategorization,
     pendingCategorizationCount,
     onCategorize,
+    syncState,
   } = props;
 
   /* ── Filtros (combinam; o badge conta quantos estão ativos) ── */
@@ -357,13 +367,15 @@ export default function MovesV2(props: MovesV2Props) {
   const activeFilters =
     (query.trim() ? 1 : 0) + (source ? 1 : 0) + (typeFilter ? 1 : 0) + (category ? 1 : 0) + (period ? 1 : 0);
 
-  /* ── Totais (§8.14, fonte única): sem filtro, o número grande é o
-     Total despesas do motor (summary) — igual à Home, centavo a
-     centavo (faturas do ciclo de todos os cartões + conta/manual
-     real + fixas). Entradas = créditos de conta que são receita;
-     Saídas = esse mesmo total. Com filtro, o número grande vira as
-     despesas que somam da lista filtrada, rotulado como filtro.
-     Nunca entradas+saídas em absoluto (os "~20 mil" de dez/2026). ── */
+  /* ── Totais (§8.15, fonte única): sem filtro, o número grande é o
+     hero da Home — soma das faturas do ciclo (summary.heroTotal),
+     igual ao banco com um cartão. Conta/manual/fixas ficam nas
+     seções abaixo e o TOTAL GERAL (hero + conta/manual + fixas)
+     aparece como linha secundária rotulada; Entradas = créditos de
+     conta que são receita, Saídas/Saldo na base do total geral.
+     Com filtro, o número grande vira as despesas que somam da lista
+     filtrada, rotulado como filtro. Nunca entradas+saídas em
+     absoluto (os "~20 mil" de dez/2026). ── */
   const totals = useMemo(() => {
     let tin = 0;
     let tout = 0;
@@ -371,16 +383,28 @@ export default function MovesV2(props: MovesV2Props) {
       tout += expenseContribution(t);
       if (t.type === 'CREDIT' && !t.cardId && !isNonSoma(t)) tin += t.amount;
     });
-    const out =
-      activeFilters === 0 && summary ? summary.totalExpenses : Math.round(tout * 100) / 100;
-    return { in: Math.round(tin * 100) / 100, out, total: out, net: tin - out };
+    const general =
+      activeFilters === 0 && summary
+        ? (summary.generalTotal ?? summary.totalExpenses)
+        : Math.round(tout * 100) / 100;
+    const hero =
+      activeFilters === 0 && summary
+        ? (summary.heroTotal ?? summary.totalCards)
+        : Math.round(tout * 100) / 100;
+    return {
+      in: Math.round(tin * 100) / 100,
+      out: general,
+      total: hero,
+      general,
+      net: tin - general,
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [filtered, cards.length, activeFilters, summary]);
 
-  /* ── Total do mês inteiro (linha "Todos" da folha de Filtros):
-     o Total despesas do motor, mesma base do número grande. ── */
+  /* ── Total geral do mês (linha "Todos" da folha de Filtros e linha
+     secundária sob o número grande): faturas + conta/manual + fixas. ── */
   const monthTotal = summary
-    ? summary.totalExpenses
+    ? (summary.generalTotal ?? summary.totalExpenses)
     : Math.round(sortedTx.reduce((sum, t) => sum + expenseContribution(t), 0) * 100) / 100;
 
   /* ── Indicador curto da fatura do ciclo (§8.10 + §8.11): fatura
@@ -432,7 +456,8 @@ export default function MovesV2(props: MovesV2Props) {
 
   /* ── Seções por origem (§8.14, pedido do Meykson): cartão × conta
      × manuais × fixas, subtotal de cada uma fechando com a
-     decomposição do motor — soma dos subtotais = Total despesas.
+     decomposição do motor — soma dos subtotais = total geral
+     (a seção do cartão, sozinha, é o número grande/hero).
      Com filtro, seções/subtotais refletem o filtrado (fixas, que não
      são lançamento da lista, só aparecem sem filtro). ── */
   const sections = useMemo(() => {
@@ -483,7 +508,7 @@ export default function MovesV2(props: MovesV2Props) {
       out.push({
         key: `account:${label}`,
         title: label ? `Conta · ${label}` : 'Sem cartão ou conta',
-        note: 'despesas que somam',
+        note: 'fora do cálculo do ciclo',
         subtotal: sumContrib(txs),
         txs,
       });
@@ -493,7 +518,7 @@ export default function MovesV2(props: MovesV2Props) {
       out.push({
         key: 'manual',
         title: 'Manuais',
-        note: 'despesas que somam',
+        note: 'fora do cálculo do ciclo',
         subtotal: sumContrib(manualTxs),
         txs: manualTxs,
       });
@@ -650,6 +675,15 @@ export default function MovesV2(props: MovesV2Props) {
   }
 
   const monthName = monthLabel(month).toLowerCase();
+  const syncLabel = !syncState?.hasConnection
+    ? null
+    : syncState.syncing
+      ? 'Sincronizando com o banco…'
+      : syncState.lastSyncAt
+        ? `${syncState.failed ? 'Última atualização' : 'Atualizado'} às ${new Date(
+            syncState.lastSyncAt,
+          ).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}`
+        : 'Ainda não sincronizado';
   // §8.10 tarefa 1: skeleton enquanto o mês não chegou (nunca o zero
   // inicial nem os totais do mês anterior); erro sem dado = "—".
   const valuesError = !!loadError && !summary;
@@ -1090,6 +1124,14 @@ export default function MovesV2(props: MovesV2Props) {
                 </strong>
               </span>
               <span>
+                Total geral{' '}
+                <strong>
+                  <LoadingValue loading={loading} error={valuesError} width="4.8em" className="lv-val">
+                    {formatBRL(totals.general)}
+                  </LoadingValue>
+                </strong>
+              </span>
+              <span>
                 Saldo do período{' '}
                 <strong className={totals.net >= 0 ? 'pos' : ''} style={totals.net < 0 ? { color: 'var(--red)' } : undefined}>
                   <LoadingValue loading={loading} error={valuesError} width="4.8em" className="lv-val">
@@ -1112,6 +1154,11 @@ export default function MovesV2(props: MovesV2Props) {
                   </option>
                 ))}
               </select>
+              {syncLabel && (
+                <p className="mv-sync-label" role="status">
+                  {syncLabel}
+                </p>
+              )}
             </div>
           </div>
 

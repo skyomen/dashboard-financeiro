@@ -141,8 +141,9 @@ export default function CategoriesV2(props: CategoriesV2Props) {
     return [...byName.values()].sort((a, b) => b.spent - a.spent);
   }, [data, goals]);
 
-  // Fonte única (§8.14): o total é o spendTotal do motor (= Total
-  // despesas), não uma soma recalculada das linhas da tela.
+  // Fonte única (§8.15): categorias somam o total GERAL do mês
+  // (spendTotal do motor), linha secundária — o número grande da
+  // Home é só a fatura do ciclo.
   const totalSpent = data?.summary.spendTotal ?? rows.reduce((s, r) => s + r.spent, 0);
   const maxSpent = rows.reduce((m, r) => Math.max(m, r.spent), 0);
   const withGoal = rows.filter((r) => goalForCategory(goals, r.name) !== null);
@@ -208,7 +209,7 @@ export default function CategoriesV2(props: CategoriesV2Props) {
         <div className="card" style={{ marginTop: 14 }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
             <span style={{ fontSize: 14, color: 'var(--ink-55)', fontWeight: 600 }}>
-              Total gasto no mês
+              Total geral do mês
             </span>
             <strong style={{ fontSize: 19 }}>{formatBRL(totalSpent)}</strong>
           </div>

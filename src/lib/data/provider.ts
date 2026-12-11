@@ -31,6 +31,10 @@ export interface BootstrapData extends DashboardData {
    *  no payload (tarefa 11, egress enxuto). */
   investmentPositions: InvestmentPosition[];
   pluggyCount: number;
+  /** Conexões ativas/inativas com a última sincronização (§8.15):
+   *  é o que decide o auto-sync ao abrir Cartões/Movimentações e o
+   *  rótulo honesto "Atualizado às …". Sem segredo: só id/status/hora. */
+  connections: { itemId: string; status: string; lastSyncAt?: string }[];
   bills: { fixed: FixedBill[]; recurringOnly: FixedBill[] };
   goals: CategoryGoal[];
   descriptionHints: DescriptionHint[];

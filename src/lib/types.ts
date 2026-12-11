@@ -406,11 +406,26 @@ export interface MonthSummary {
    * nem conta) LANÇADOS no mês, sem o débito "Pagamento de fatura"
    * (a fatura já conta pelo ciclo). */
   totalAccount: number;
-  /** totalCards + totalFixed + totalAccount — o Total despesas do mês
-   * de consumo ATÉ O MOMENTO (§8.11): hero da Home, Saldo previsto,
-   * categorias e histórico. A projeção/Comprometido usa a base de
-   * compromisso (este total + parcelas do ciclo a lançar). */
+  /** totalCards + totalFixed + totalAccount — o TOTAL GERAL do mês
+   * de consumo ATÉ O MOMENTO (§8.11): Saldo previsto, categorias e
+   * histórico. NÃO é o número grande (§8.15, decisão do Meykson):
+   * o hero é só a soma das faturas do ciclo (heroTotal); o total
+   * geral aparece como linha secundária rotulada. A projeção/
+   * Comprometido usa a base de compromisso (este total + parcelas
+   * do ciclo a lançar). */
   totalExpenses: number;
+  /** Número grande da Home/Movimentações/Análise (§8.15): soma das
+   * faturas atuais dos cartões no ciclo do mês, até o momento
+   * (= totalCards). Com um cartão, exatamente a fatura atual dele
+   * — o valor que o banco mostra. Conta/manual/fixas fora daqui. */
+  heroTotal: number;
+  /** Total geral do mês (= totalExpenses), só linha secundária. */
+  generalTotal: number;
+  /** Fixas/recorrentes do ciclo/mês fora da fatura já lançada
+   * (§8.15): Saldo previsto = saldo atual + receita prevista −
+   * heroTotal − cycleFixedTotal. Conta/manual fora do ciclo não
+   * entra no Saldo previsto. */
+  cycleFixedTotal: number;
   /** Decomposição exata do Total despesas (§8.11): fecha centavo a
    * centavo — cartões (fatura atual até o momento: lançado no ciclo
    * − estornos) + conta/manual do mês + fixas do mês =

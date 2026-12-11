@@ -49,6 +49,8 @@ export interface BootstrapResponse extends DashboardResponse {
   /** Posições contáveis (tarefa 11); ausente em resposta antiga = []. */
   investmentPositions?: InvestmentPosition[];
   pluggyCount: number;
+  /** Conexões + última sincronização (§8.15); ausente em resposta antiga. */
+  connections?: { itemId: string; status: string; lastSyncAt?: string }[];
   bills: FixedBillsResponse;
   goals: CategoryGoal[];
   descriptionHints: DescriptionHint[];

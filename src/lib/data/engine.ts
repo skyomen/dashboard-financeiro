@@ -229,7 +229,13 @@ export interface FinanceDataset {
   /** Receita registrada por mês (tabela revenues), sem os créditos manuais. */
   revenues: Map<MonthKey, number>;
   categoryColors: Map<string, string>;
-  pluggyItems: { status: string; connectorName?: string }[];
+  pluggyItems: {
+    status: string;
+    connectorName?: string;
+    /** Id da conexão e última sincronização (§8.15: auto-sync ao abrir). */
+    itemId?: string;
+    lastSyncAt?: string;
+  }[];
   /** Ids de fixas pagas no mês selecionado. */
   paidFixedIds: string[];
   goals: CategoryGoal[];
@@ -540,6 +546,14 @@ export interface FixedOccurrence {
    * ainda sem lançamento no cartão (fixa ou recorrente) ou recorrente
    * fora do cartão. Já lançada = 0 (já está na fatura/débito). */
   toPostAmount: number;
+  /** Quanto esta ocorrência entra no cálculo DO CICLO (§8.15, Saldo
+   * previsto = saldo + receita prevista − faturas do ciclo − fixas/
+   * recorrentes do ciclo): no cartão já lançada já está na fatura
+   * (0 aqui, sem dobrar); no cartão ainda sem lançamento, o valor
+   * da ocorrência; fora do cartão, o valor lançado (ou o cadastrado
+   * sem lançamento) — movimentação de conta fora do ciclo não entra
+   * no Saldo previsto, então a fixa dela conta por aqui, uma vez. */
+  cycleAmount: number;
 }
 
 /**
@@ -591,12 +605,22 @@ export function fixedOccurrencesForMonth(
         : bill.paymentMethod === 'cartao' || !bill.isFixed
           ? bill.amount
           : 0;
+    const cycleAmount = cardlessCardBill
+      ? 0
+      : bill.paymentMethod === 'cartao'
+        ? posted
+          ? 0
+          : bill.amount
+        : posted
+          ? posted.amount
+          : bill.amount;
     out.push({
       bill,
       chargeDate: fixedChargeDate(bill, card, month),
       postedTxId: posted?.id,
       heroAmount: round2(heroAmount),
       toPostAmount: round2(toPostAmount),
+      cycleAmount: round2(cycleAmount),
     });
   }
   return out;
@@ -1304,6 +1328,15 @@ export function summaryFor(
     totalFixed: expenses.totalFixed,
     totalAccount: expenses.totalAccount,
     totalExpenses: expenses.totalExpenses,
+    // §8.15: hero = faturas do ciclo; total geral só secundário.
+    heroTotal: expenses.totalCards,
+    generalTotal: expenses.totalExpenses,
+    cycleFixedTotal: round2(
+      fixedOccurrencesForMonth(ds, month).reduce(
+        (a, o) => a + o.cycleAmount,
+        0,
+      ),
+    ),
     expenseBreakdown: {
       cards: expenses.invoices.map((inv) => ({
         cardId: inv.card.id,

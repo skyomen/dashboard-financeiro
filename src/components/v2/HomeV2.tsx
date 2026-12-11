@@ -204,13 +204,24 @@ export default function HomeV2(props: HomeV2Props) {
   const totalDebit = summary?.spendTotal ?? 0;
   const oneOff = summary?.spendOneOff ?? 0;
   const revenue = summary?.revenue ?? 0;
-  const totalExpenses = summary?.totalExpenses ?? summary?.totalToPay ?? 0;
+  // Total GERAL do mês (faturas + conta/manual + fixas): base do
+  // Saldo previsto e linha secundária — nunca o número grande.
+  const totalExpenses = summary?.generalTotal ?? summary?.totalExpenses ?? summary?.totalToPay ?? 0;
+  // Número grande (§8.15, decisão do Meykson: "o app mostra
+  // 5.958,98, não esses 4.745,10" — o hero tem que ser a fatura):
+  // soma das faturas atuais dos cartões no ciclo do mês, até o
+  // momento. Conta/manual/fixas ficam na decomposição abaixo.
+  const heroTotal = summary?.heroTotal ?? summary?.totalCards ?? 0;
   /** Receita fixa/recorrente cadastrada ainda a receber no mês
    *  (0 sem cadastro ou já recebida — nunca inventada). */
   const expectedRevenue = summary?.expectedRevenue ?? 0;
-  /** Saldo previsto = saldo atual + receita prevista − total despesas
-   *  do mês. Sem dados, tudo é 0 — nunca um número inventado. */
-  const projectedBalance = balanceBRL + expectedRevenue - totalExpenses;
+  /** Saldo previsto BASEADO NO CICLO (§8.15, modelo fechado do
+   *  Meykson): saldo atual + receita prevista − faturas do ciclo
+   *  (hero) − fixas/recorrentes do ciclo/mês. Movimentação de conta
+   *  fora do ciclo não distorce; ela continua visível em
+   *  Movimentações, fora deste cálculo. Sem dados, tudo é 0. */
+  const cycleFixedTotal = summary?.cycleFixedTotal ?? summary?.totalFixed ?? 0;
+  const projectedBalance = balanceBRL + expectedRevenue - heroTotal - cycleFixedTotal;
   const categories = useMemo(
     () => [...(summary?.categories ?? [])].sort((a, b) => b.amount - a.amount),
     [summary],
@@ -260,7 +271,7 @@ export default function HomeV2(props: HomeV2Props) {
     onBgChange(bgForSlide(slide));
   }, [bgForSlide, slide, onBgChange]);
 
-  const totalExpensesShown = useCountUp(totalExpenses);
+  const totalExpensesShown = useCountUp(heroTotal);
   const balanceShown = useCountUp(balanceBRL);
   const projectedShown = useCountUp(projectedBalance);
 
@@ -531,10 +542,11 @@ export default function HomeV2(props: HomeV2Props) {
                   <button type="button" className="contas-pill" onClick={() => onSwitchTab('moves')}>
                     Contas <span style={{ color: 'var(--ink-55)' }}>›</span>
                   </button>
-                  {/* Decomposição exata do total (§8.11): fecha centavo
-                      a centavo com o número grande — a linha de cartão
-                      é a fatura atual até o momento, o mesmo valor de
-                      Movimentações. Parcelas a lançar fora daqui. */}
+                  {/* Decomposição (§8.15): o número grande é a fatura
+                      do ciclo (linha de cartão); conta/manual e fixas
+                      são linhas próprias fora dele, e o total geral
+                      fecha a soma como linha secundária rotulada.
+                      Parcelas a lançar fora daqui. */}
                   {loading ? (
                     <div className="hero-sub" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center' }} aria-hidden>
                       <SkeletonLine width="78%" height={12} margin="4px 0" />
@@ -549,6 +561,8 @@ export default function HomeV2(props: HomeV2Props) {
                       <br />
                       Conta/manual de {monthName} {formatBRL(summary.expenseBreakdown.accountTotal)}
                       {' · '}fixas {formatBRL(summary.expenseBreakdown.fixedTotal)}
+                      <br />
+                      Total geral do mês {formatBRL(totalExpenses)}
                       {summary.expenseBreakdown.cards.some((c) => c.creditsTotal > 0) && (
                         <>
                           <br />
@@ -564,8 +578,8 @@ export default function HomeV2(props: HomeV2Props) {
                     </p>
                   ) : (
                     <p className="hero-sub" style={{ lineHeight: 1.55 }}>
-                      Cartão do ciclo que vence em {nextMonthName}
-                      <br />+ conta, manuais e fixas de {monthName}
+                      Fatura do ciclo que vence em {nextMonthName}
+                      <br />conta, manuais e fixas de {monthName} abaixo
                     </p>
                   )}
                 </div>
@@ -609,8 +623,10 @@ export default function HomeV2(props: HomeV2Props) {
                       <LoadingValue error={valuesError} width="4.6em">{formatBRL(balanceBRL)}</LoadingValue>
                       <br />+ receita prevista{' '}
                       <LoadingValue error={valuesError} width="4.6em">{formatBRL(expectedRevenue)}</LoadingValue>
-                      <br />− total despesas de {monthName}{' '}
-                      <LoadingValue error={valuesError} width="4.6em">{formatBRL(totalExpenses)}</LoadingValue>
+                      <br />− fatura do ciclo{' '}
+                      <LoadingValue error={valuesError} width="4.6em">{formatBRL(heroTotal)}</LoadingValue>
+                      <br />− fixas/recorrentes do ciclo{' '}
+                      <LoadingValue error={valuesError} width="4.6em">{formatBRL(cycleFixedTotal)}</LoadingValue>
                     </p>
                   )}
                 </div>
@@ -1056,7 +1072,7 @@ export default function HomeV2(props: HomeV2Props) {
                     <LoadingValue loading={loading} error={valuesError} width="4.6em" className="lv-val">
                       {formatBRL(totalDebit)}
                     </LoadingValue>{' '}
-                    de despesas do mês
+                    do total geral do mês
                   </span>
                 </p>
                 <div className="bar">
@@ -1065,7 +1081,7 @@ export default function HomeV2(props: HomeV2Props) {
                 <p style={{ fontSize: '13.5px', color: 'var(--ink-55)', marginTop: 10, lineHeight: 1.5 }}>
                   Só lançamentos pontuais já lançados — parcelas e gastos recorrentes ficam de fora
                   desta barra.{' '}
-                  {!loading && !valuesError && <span>{gastoPct}% das despesas do mês</span>}
+                  {!loading && !valuesError && <span>{gastoPct}% do total geral do mês</span>}
                 </p>
               </div>
             </div>
@@ -1137,7 +1153,7 @@ export default function HomeV2(props: HomeV2Props) {
                   />
                 </div>
                 <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '14.5px', marginTop: 16 }}>
-                  <span style={{ color: 'var(--ink-72)' }}>Despesas do mês</span>
+                  <span style={{ color: 'var(--ink-72)' }}>Total geral do mês</span>
                   <strong>
                     <LoadingValue loading={loading} error={valuesError} width="4.6em" className="lv-val">
                       {formatBRL(totalDebit)}

@@ -43,6 +43,7 @@ import {
   deleteTransaction as deleteTransactionApi,
   fetchBootstrap,
   fetchProfile,
+  syncPluggyItem,
   setPassword,
   updateProfile,
   type BootstrapResponse,
@@ -51,6 +52,11 @@ import {
   friendlyError,
 } from '@/lib/v2/api';
 import { loadPrefs, savePrefs, type V2Prefs } from '@/lib/v2/prefs';
+import {
+  latestSyncAt,
+  staleConnectionIds,
+  type ConnectionSyncState,
+} from '@/lib/v2/auto-sync';
 import { normalizeDescription } from '@/lib/data/recurrence';
 import AnalysisDeck from './AnalysisDeck';
 import AnalysisV2 from './AnalysisV2';
@@ -100,6 +106,12 @@ export default function V2Shell() {
   // (regra do usuário, 2026-12-11). Antes o inicial era 0 e o card
   // piscava/aparecia mesmo com conexão quando o carregamento falhava.
   const [pluggyCount, setPluggyCount] = useState<number | null>(null);
+  // Conexões + última sincronização (§8.15): decide o auto-sync ao
+  // abrir e alimenta o rótulo honesto de atualização em Movimentações.
+  const [connections, setConnections] = useState<ConnectionSyncState[]>([]);
+  const [autoSyncing, setAutoSyncing] = useState(false);
+  const [autoSyncFailed, setAutoSyncFailed] = useState(false);
+  const [autoSyncVersion, setAutoSyncVersion] = useState(0);
   const [bills, setBills] = useState<FixedBillsResponse>({ fixed: [], recurringOnly: [] });
   const [goals, setGoals] = useState<CategoryGoal[]>([]);
   const [hints, setHints] = useState<DescriptionHint[]>([]);
@@ -450,6 +462,7 @@ export default function V2Shell() {
     setPhysicalAssets(b.physicalAssets);
     setInvestmentPositions(b.investmentPositions ?? []);
     setPluggyCount(b.pluggyCount);
+    setConnections(b.connections ?? []);
     setBills(b.bills);
     setGoals(b.goals);
     setHints(b.descriptionHints ?? []);
@@ -530,6 +543,67 @@ export default function V2Shell() {
   const refresh = useCallback(async () => {
     await load(month, { force: true });
   }, [load, month]);
+
+  /* ── Auto-sync ao abrir (§8.15) ──
+     A fatura do banco muda com cada compra; sem sincronizar, o app
+     mostrava o número do último sync como se fosse o atual (11/dez:
+     R$ 4.745,10 na tela × R$ 4.899,66 no banco — R$ 154,56 de
+     lançamentos posteriores ao sync das 15:22). Ao abrir o app,
+     Cartões ou Movimentações, conexão ativa sem sync há 15 min ou
+     mais sincroniza UMA vez (sequencial, sem polling, sem
+     reconectar) e o bootstrap revalida: fatura, lista e totais
+     fecham com o banco pela mesma fonte única. Tentativa dentro da
+     janela não repete (nem em falha); reabrir depois dela tenta de
+     novo. Falha avisa e mantém o rótulo da última atualização —
+     número velho nunca se apresenta como atual. */
+  const autoSyncAttemptsRef = useRef(new Map<string, number>());
+  const autoSyncRunningRef = useRef(false);
+  const runAutoSync = useCallback(async () => {
+    if (autoSyncRunningRef.current) return;
+    const stale = staleConnectionIds(
+      connections,
+      Date.now(),
+      autoSyncAttemptsRef.current,
+    );
+    if (stale.length === 0) return;
+    autoSyncRunningRef.current = true;
+    setAutoSyncing(true);
+    let failed = false;
+    try {
+      for (const itemId of stale) {
+        autoSyncAttemptsRef.current.set(itemId, Date.now());
+        try {
+          const res = await syncPluggyItem(itemId);
+          if (!res.ok) failed = true;
+        } catch {
+          failed = true;
+        }
+      }
+      // Dado novo pode ter entrado em qualquer mês: cache inteiro
+      // invalida e o mês atual revalida do servidor.
+      for (const key of [...cacheRef.current.keys()]) {
+        if (key !== monthRef.current) cacheRef.current.delete(key);
+      }
+      await load(monthRef.current, { force: true, silentError: true });
+      setAutoSyncVersion((v) => v + 1);
+      setAutoSyncFailed(failed);
+      if (failed) {
+        showToast(
+          'Não consegui sincronizar agora — mostrando a última atualização.',
+        );
+      }
+    } finally {
+      autoSyncRunningRef.current = false;
+      setAutoSyncing(false);
+    }
+  }, [connections, load, showToast]);
+
+  useEffect(() => {
+    if (tab === 'moves' || cardsOpen || data) void runAutoSync();
+    // `data` cobre a abertura do app (primeiro bootstrap); as trocas
+    // de aba/overlay reavaliam a janela de 15 min.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tab, cardsOpen, connections]);
 
   /* Lançamento salvo: entra na lista na hora (otimista) e o bootstrap
      revalida em background. Se a revalidação falhar, o lançamento
@@ -782,6 +856,12 @@ export default function V2Shell() {
               pendingCategorization={pendingCategorization}
               pendingCategorizationCount={pendingCategorizationCount}
               onCategorize={handleCategorize}
+              syncState={{
+                syncing: autoSyncing,
+                failed: autoSyncFailed,
+                lastSyncAt: latestSyncAt(connections),
+                hasConnection: connections.length > 0,
+              }}
             />
           </div>
         )}
@@ -823,6 +903,8 @@ export default function V2Shell() {
           dataError={!!loadError && !data}
           onRefresh={refresh}
           onToast={showToast}
+          autoSyncing={autoSyncing}
+          autoSyncVersion={autoSyncVersion}
         />
 
         {/* Parcelas v2 (Fase 4) — overlay sobre a Home */}

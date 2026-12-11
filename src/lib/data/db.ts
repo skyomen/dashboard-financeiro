@@ -177,7 +177,12 @@ export class DbFinanceProvider implements FinanceProvider {
       fixedBills,
       revenues: new Map(revenueRows.map((r) => [r.month, r.amount])),
       categoryColors,
-      pluggyItems: pluggyItems.map((p) => ({ status: p.status, connectorName: p.connectorName })),
+      pluggyItems: pluggyItems.map((p) => ({
+        status: p.status,
+        connectorName: p.connectorName,
+        itemId: p.itemId,
+        lastSyncAt: p.lastSyncAt?.toISOString(),
+      })),
       paidFixedIds: fixedBills.filter((b) => b.paid).map((b) => b.id),
       goals: goals.map((g) => ({ id: g.id, category: g.category, targetAmount: g.targetAmount })),
       physicalAssets: physicalAssets.map((a) => ({
@@ -277,6 +282,13 @@ export class DbFinanceProvider implements FinanceProvider {
       physicalAssets: ds.physicalAssets,
       investmentPositions: ds.investmentPositions,
       pluggyCount: ds.pluggyItems.length,
+      connections: ds.pluggyItems
+        .filter((i) => i.itemId)
+        .map((i) => ({
+          itemId: i.itemId as string,
+          status: i.status,
+          lastSyncAt: i.lastSyncAt,
+        })),
       bills: {
         fixed: billsActiveInMonth(ds.fixedBills, month).filter((b) => b.isFixed),
         recurringOnly: billsActiveInMonth(ds.fixedBills, month).filter(
