@@ -205,7 +205,7 @@ export default function OnboardingV2({
                     ) : (
                       initial
                     )}
-                    <span className="dot" />
+                    {/* Sem bolinha vermelha (pedido do usuário, 2026-12-11). */}
                   </button>
                   <button
                     type="button"

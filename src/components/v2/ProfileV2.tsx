@@ -277,7 +277,8 @@ export default function ProfileV2(props: ProfileV2Props) {
                     ) : (
                       initialOf(profile.firstName)
                     )}
-                    <span className="dot" />
+                    {/* Sem bolinha vermelha: removida a pedido do usuário
+                        (2026-12-11, resolve o item A1 da auditoria). Não repor. */}
                   </button>
                   <button
                     type="button"
