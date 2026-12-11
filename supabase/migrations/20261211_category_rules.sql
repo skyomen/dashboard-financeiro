@@ -1,0 +1,23 @@
+-- Migração — categoria aprendida por descrição (rodada 3.7, tarefa 7,
+-- 2026-12-11)
+--
+-- O modo de categorização ensina descrição/estabelecimento -> categoria
+-- padrão. A regra vive na mesma tabela das regras aprendidas de
+-- recorrência/fixa (recurrence_rules, chave = descrição normalizada),
+-- numa coluna nova anulável.
+--
+-- COMO APLICAR: rodar este arquivo no editor SQL do painel do Supabase
+-- (projeto DB_SETTLE): SQL Editor → New query → colar tudo → Run.
+-- Idempotente (IF NOT EXISTS), pode rodar mais de uma vez. NÃO aplicar
+-- a partir da VM.
+--
+-- ANTES de aplicar: o app novo já funciona — categorizar salva a
+-- escolha no lançamento (tx_overrides) e nos iguais pendentes, e o
+-- aprendizado para lançamentos futuros é derivado dessas escolhas na
+-- leitura. DEPOIS de aplicar: a regra também fica gravada explicitamente
+-- aqui (sobrevive mesmo se o lançamento que ensinou for excluído).
+-- Nenhum dado existente é alterado (só coluna nova anulável).
+--
+-- Sem GRANT novo: coluna em tabela que o role dashboard_app já acessa.
+
+ALTER TABLE "recurrence_rules" ADD COLUMN IF NOT EXISTS "category" TEXT;

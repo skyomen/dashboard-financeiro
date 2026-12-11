@@ -19,6 +19,7 @@
  */
 import type { Card, MonthKey } from '@/lib/types';
 import { addMonths, monthShort, parseMonthKey, toMonthKey } from '@/lib/month';
+import { cycleDayForCalc } from '@/lib/card-limits';
 
 export function daysInMonth(year: number, monthIndex0: number): number {
   return new Date(year, monthIndex0 + 1, 0).getDate();
@@ -45,10 +46,13 @@ function parseISODate(iso: string): Date {
   return new Date(y, (m || 1) - 1, d || 1, 12);
 }
 
-/** Data de fechamento (fim do ciclo) da fatura do mês `invoiceMonth`. */
+/** Data de fechamento (fim do ciclo) da fatura do mês `invoiceMonth`.
+ * Cartão conectado sem fechamento informado (closeDay 0): o cálculo usa
+ * o fallback documentado em cycleDayForCalc (vencimento), nunca o dia
+ * 0 cru — que viraria o último dia do mês anterior sem ninguém ver. */
 export function cycleEndDate(card: Card, invoiceMonth: MonthKey): Date {
   const { year, monthIndex0 } = parseMonthKey(invoiceMonth);
-  return dateOf(year, monthIndex0, card.closeDay);
+  return dateOf(year, monthIndex0, cycleDayForCalc(card.closeDay, card.dueDay).closeDay);
 }
 
 /**
@@ -82,9 +86,10 @@ export function invoiceMonthForDate(card: Card, dateISO: string): MonthKey {
 /** Data de vencimento da fatura do mês `invoiceMonth`. */
 export function dueDateForInvoice(card: Card, invoiceMonth: MonthKey): Date {
   const { year, monthIndex0 } = parseMonthKey(invoiceMonth);
-  const closeDay = clampDay(card.closeDay, year, monthIndex0);
-  if (card.dueDay > closeDay) return dateOf(year, monthIndex0, card.dueDay);
-  return dateOf(year, monthIndex0 + 1, card.dueDay);
+  const calc = cycleDayForCalc(card.closeDay, card.dueDay);
+  const closeDay = clampDay(calc.closeDay, year, monthIndex0);
+  if (calc.dueDay > closeDay) return dateOf(year, monthIndex0, calc.dueDay);
+  return dateOf(year, monthIndex0 + 1, calc.dueDay);
 }
 
 /** Mês em que a fatura do mês `invoiceMonth` vence (o mês ou o seguinte). */

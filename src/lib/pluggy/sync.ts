@@ -8,10 +8,18 @@
  * (ver `src/lib/pluggy/provider.ts`).
  *
  * O que cada coisa vira (ver `docs/data-model.md`, seção "Fluxo de dados"):
- *   - conta `CREDIT_CARD` → `Card` (closeDay/dueDay da próxima fatura;
- *     `limit`/`gradient` são manuais e nunca são zerados pelo sync) e
- *     também `Account` (saldos reais, incl. cartões).
- *   - conta `BANK`/`INVESTMENT` → `Account` (saldo real).
+ *   - conta `CREDIT_CARD` → `Card` conectado (rodada 3.7): banco
+ *     identificado (cor/logo), limites total/ajustado/consumido/
+ *     disponível e ciclo derivado das faturas — tudo do banco, sem
+ *     edição manual; o sync só preserva valor salvo quando o banco
+ *     silencia. Também vira `Account` (saldos reais, incl. cartões).
+ *   - conta `BANK`/`INVESTMENT` → `Account` (saldo real). O
+ *     automaticallyInvestedBalance da conta bancária já está no saldo
+ *     dela — nunca somado de novo (tarefa 11).
+ *   - posições de investimento do item → `investment_positions`
+ *     (espelho fiel, inclusive resgatadas/zeradas; a leitura filtra
+ *     ACTIVE com saldo). Falha ao buscar posições não derruba o sync
+ *     de contas/transações nem apaga o espelho anterior.
  *   - transação → `Transaction` com `id` = id da Pluggy (o upsert por id
  *     evita duplicar); `channel: 'cartao'` para cartão, `accountLabel` com
  *     o nome da conta para conta corrente/investimento.
@@ -34,9 +42,26 @@
  */
 
 import 'server-only';
-import { listAccounts, listBills, listTransactions } from '@/lib/pluggy/client';
+import {
+  fetchItemInfo,
+  listAccounts,
+  listBills,
+  listInvestments,
+  listTransactions,
+} from '@/lib/pluggy/client';
 import type { PluggyAccount, PluggyTransaction } from '@/lib/pluggy/client';
-import { mapPluggyAccountToCard, mapPluggyBill, mapPluggyTransaction } from '@/lib/pluggy/mapper';
+import {
+  mapPluggyAccountToCard,
+  mapPluggyInvestment,
+  mapPluggyTransaction,
+} from '@/lib/pluggy/mapper';
+import { isCountablePosition } from '@/lib/investments';
+import {
+  bankCodeFromTransferNumber,
+  identifyBank,
+  type BankIdentity,
+} from '@/lib/banks';
+import { deriveCycleDays, type DerivedCycle } from '@/lib/card-limits';
 import { getRepository } from '@/lib/db/memory';
 import type { FinanceRepository } from '@/lib/db/repository';
 import { installmentInMonth } from '@/lib/db/repository';
@@ -47,6 +72,13 @@ export interface SyncItemResult {
   itemId: string;
   accounts: number;
   cards: number;
+  /**
+   * Posições de investimento espelhadas: `total` gravadas (inclui
+   * resgatadas/zeradas), `active` contáveis (ACTIVE com saldo > 0).
+   * null = não gravado (busca falhou ou tabela ainda não migrada) —
+   * o espelho anterior, se houver, continua valendo.
+   */
+  investments: { total: number; active: number } | null;
   transactions: number;
   installments: number;
   revenues: { month: string; amount: number }[];
@@ -124,38 +156,25 @@ function requireSyncRepo(repo: FinanceRepository): FinanceRepository {
 }
 
 /**
- * Próxima fatura de um cartão: a de menor vencimento a partir de hoje; se
- * todas já venceram, a mais recente. Devolve closeDay/dueDay (0 quando não
- * há fatura nem datas na conta).
+ * Ciclo do cartão derivado da conexão (tarefa 4): faturas (moda dos
+ * dias) → balanceCloseDate/balanceDueDate da conta → padrão das
+ * transações (segunda passada no sync, quando já temos os lançamentos).
+ * balanceCloseDate pode vir null (Nubank real) — aí quem resolve é a
+ * fatura ou o padrão; se nada resolver, closeDay fica 0/known=false e
+ * a UI diz "fechamento não informado pelo banco", sem campo editável.
  */
-async function cardCycleDays(
-  account: PluggyAccount,
-): Promise<{ closeDay: number; dueDay: number }> {
-  let closeDay = 0;
-  let dueDay = 0;
+async function cardCycleDays(account: PluggyAccount): Promise<DerivedCycle> {
+  let bills: { dueDate?: string; closeDate?: string }[] = [];
   try {
-    const bills = await listBills(account.id);
-    if (bills.length > 0) {
-      const today = fmtDate(new Date());
-      const sorted = [...bills].sort((x, y) => (x.dueDate ?? '').localeCompare(y.dueDate ?? ''));
-      const next = sorted.find((b) => (b.dueDate ?? '') >= today) ?? sorted[sorted.length - 1];
-      const mapped = mapPluggyBill(next);
-      closeDay = mapped.closeDay;
-      dueDay = mapped.dueDay;
-    }
+    bills = await listBills(account.id);
   } catch (err) {
     console.warn(`[pluggy-sync] não foi possível ler as faturas da conta ${account.id}:`, err);
   }
-  // Fallback: datas do ciclo atual informadas na própria conta.
-  if ((!closeDay || !dueDay) && account.creditData) {
-    if (!closeDay && account.creditData.balanceCloseDate) {
-      closeDay = dayOf(account.creditData.balanceCloseDate);
-    }
-    if (!dueDay && account.creditData.balanceDueDate) {
-      dueDay = dayOf(account.creditData.balanceDueDate);
-    }
-  }
-  return { closeDay, dueDay };
+  return deriveCycleDays({
+    bills,
+    balanceCloseDate: account.creditData?.balanceCloseDate,
+    balanceDueDate: account.creditData?.balanceDueDate,
+  });
 }
 
 export async function syncItem(itemId: string, userId = 'default'): Promise<SyncItemResult> {
@@ -168,8 +187,41 @@ export async function syncItem(itemId: string, userId = 'default'): Promise<Sync
   const accountById = new Map(accounts.map((a) => [a.id, a]));
   const existingCards = new Map((await repo.listCards(userId)).map((c) => [c.id, c]));
 
+  // Banco do item (tarefa 5): a conta bancária traz código/instituição;
+  // a de cartão, não — ela herda a identificação do item. O nome do
+  // conector é o último recurso (uma chamada a mais por sync, só
+  // quando as contas não identificam o banco).
+  let itemBank: BankIdentity | null = null;
+  for (const a of accounts) {
+    itemBank =
+      identifyBank({
+        transferNumber: a.bankData?.transferNumber,
+        institutionName: a.marketingName ?? a.name,
+        cardName: a.name,
+      }) ?? itemBank;
+    if (itemBank && a.bankData?.transferNumber) break;
+  }
+  if (!itemBank) {
+    try {
+      const info = await fetchItemInfo(itemId);
+      if (info) itemBank = identifyBank({ connectorName: info.connectorName });
+    } catch (err) {
+      console.warn(`[pluggy-sync] não foi possível ler o item ${itemId}:`, err);
+    }
+  }
+
+  // Cartões cujo fechamento ainda não foi derivado (segunda passada
+  // com o padrão das transações, depois de buscá-las).
+  const pendingClose: { card: Card; account: PluggyAccount }[] = [];
+
   let cardsUpserted = 0;
   for (const account of accounts) {
+    const accountBank =
+      identifyBank({
+        transferNumber: account.bankData?.transferNumber,
+        institutionName: account.marketingName ?? account.name,
+        cardName: account.name,
+      }) ?? itemBank;
     await repo.upsertAccount(userId, {
       userId,
       pluggyId: account.id,
@@ -179,28 +231,73 @@ export async function syncItem(itemId: string, userId = 'default'): Promise<Sync
       name: account.name,
       balance: account.balance ?? 0,
       currencyCode: account.currencyCode ?? 'BRL',
+      bankKey: accountBank?.key,
+      bankName: accountBank?.name,
+      bankCode: bankCodeFromTransferNumber(account.bankData?.transferNumber) ?? undefined,
     });
 
     if (!isCardAccount(account)) continue;
 
-    const base = mapPluggyAccountToCard(account);
-    const { closeDay, dueDay } = await cardCycleDays(account);
+    const base = mapPluggyAccountToCard(account, itemBank);
+    const cycle = await cardCycleDays(account);
     const prev = existingCards.get(account.id);
     const card: Card = {
       ...base,
-      // A Pluggy não devolve limite/gradiente: cartão novo nasce com os
-      // padrões do mapper (limit 0, gradient 'default'); cartão existente
-      // mantém os valores manuais — o sync nunca zera o limite editado.
-      limit: prev?.limit ?? base.limit,
-      gradient: prev?.gradient ?? base.gradient,
+      // Limites/cor/nome vêm do banco (tarefas 4–5): o sync atualiza
+      // sempre que o banco informa. Só preserva o já salvo quando o
+      // banco silencia (limite 0 / banco desconhecido) — nunca zera
+      // um limite conhecido nem apaga uma identificação anterior.
+      limit: base.limit > 0 ? base.limit : prev?.limit ?? 0,
+      totalLimit: base.totalLimit ?? prev?.totalLimit,
+      adjustedLimit: base.adjustedLimit ?? prev?.adjustedLimit,
+      gradient:
+        base.gradient !== 'default' ? base.gradient : prev?.gradient ?? base.gradient,
+      bankKey: base.bankKey ?? prev?.bankKey,
+      bankName: base.bankName ?? prev?.bankName,
       recurringCost: prev?.recurringCost ?? base.recurringCost,
-      // Fechamento/vencimento: fatura (ou conta) quando houver; senão o
-      // valor já salvo; senão 0 (o usuário edita na página de Cartões).
-      closeDay: closeDay || prev?.closeDay || base.closeDay,
-      dueDay: dueDay || prev?.dueDay || base.dueDay,
+      // Fechamento/vencimento derivados da conexão; o já salvo só
+      // entra se a derivação de hoje não trouxer o dia (e ele era
+      // conhecido). Nada aqui é editável na UI do cartão conectado.
+      closeDay: cycle.closeDay || (prev?.closeDayKnown ? prev.closeDay : 0),
+      dueDay: cycle.dueDay || prev?.dueDay || 0,
+      closeDayKnown: cycle.closeKnown || Boolean(prev?.closeDayKnown && prev?.closeDay),
     };
     await repo.upsertCard(userId, card);
     cardsUpserted += 1;
+    if (!card.closeDayKnown) pendingClose.push({ card, account });
+  }
+
+  // ── 1b. Posições de investimento do item (tarefa 11) ─────────────
+  // Espelho fiel na tabela investment_positions. Buscar/gravar pode
+  // falhar sem derrubar o resto: conector sem produto de investimentos
+  // ou tabela ainda não migrada não pode travar contas/transações —
+  // o resultado diz null e o espelho anterior continua valendo.
+  let investments: SyncItemResult['investments'] = null;
+  try {
+    const rawPositions = await listInvestments(itemId);
+    const mappedPositions = rawPositions.map((inv) =>
+      mapPluggyInvestment({ ...inv, itemId: inv.itemId || itemId }, userId),
+    );
+    const written = await repo.replaceInvestmentPositions(
+      userId,
+      itemId,
+      mappedPositions,
+    );
+    if (written !== null) {
+      investments = {
+        total: written,
+        active: mappedPositions.filter(isCountablePosition).length,
+      };
+    } else {
+      console.warn(
+        `[pluggy-sync] posições do item ${itemId} não gravadas: tabela investment_positions ainda não migrada.`,
+      );
+    }
+  } catch (err) {
+    console.warn(
+      `[pluggy-sync] não foi possível sincronizar investimentos do item ${itemId}:`,
+      err,
+    );
   }
 
   // ── 2. Transações (últimos ~6 meses) → Transaction ────────────────
@@ -225,6 +322,26 @@ export async function syncItem(itemId: string, userId = 'default'): Promise<Sync
     return tx;
   });
   const transactionsUpserted = await repo.upsertTransactions(userId, mapped);
+
+  // Fechamento pelo padrão das transações (fronteira entre meses de
+  // fatura prevista) quando fatura/conta não informaram o dia.
+  for (const { card, account } of pendingClose) {
+    const cycle = deriveCycleDays({
+      balanceCloseDate: account.creditData?.balanceCloseDate,
+      balanceDueDate: account.creditData?.balanceDueDate,
+      transactions: raw
+        .filter((t) => t.accountId === account.id)
+        .map((t) => ({ date: t.date, billForecastDate: t.creditCardMetadata?.billForecastDate })),
+    });
+    if (cycle.closeKnown) {
+      await repo.upsertCard(userId, {
+        ...card,
+        closeDay: cycle.closeDay,
+        closeDayKnown: true,
+        dueDay: card.dueDay || cycle.dueDay,
+      });
+    }
+  }
 
   // ── 3. Parcelas: agrupa INSTALLMENT por (cartão, descrição, total) ──
   const groups = new Map<string, PluggyTransaction[]>();
@@ -317,6 +434,7 @@ export async function syncItem(itemId: string, userId = 'default'): Promise<Sync
     itemId,
     accounts: accounts.length,
     cards: cardsUpserted,
+    investments,
     transactions: transactionsUpserted,
     installments: installmentsUpserted,
     revenues,

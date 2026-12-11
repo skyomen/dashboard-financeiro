@@ -16,25 +16,41 @@
  * usuário, 2026-12-10, item 4). O limite consumido dos cartões NÃO
  * é patrimônio e não aparece aqui.
  *
- * Investimentos são as contas de tipo INVESTMENT vindas do Pluggy (o sync
- * já as alimenta); sem nenhuma, o cartão explica que as posições virão do
- * Pluggy e oferece conectar — a conexão em si vive na tela de Cartões
- * (Pluggy Connect), aberta por `onOpenCards`.
+ * Investimentos (tarefa 11): posições individuais contáveis (ACTIVE
+ * com saldo > 0 — resgatada/zerada nunca aparece) com nome curto,
+ * saldo, aplicado, rendimento, impostos, líquido, taxa e vencimento;
+ * contas INVESTMENT de itens sem posições continuam listadas pelo
+ * saldo. Sem dupla contagem e mesmo total da Home/Análise
+ * (computeWealth único). Sem nada, o cartão explica que as posições
+ * virão da conexão e oferece conectar — a conexão em si vive na tela
+ * de Cartões, aberta por `onOpenCards`.
  */
 import { useEffect, useMemo, useState } from 'react';
 import { formatBRL } from '@/lib/month';
-import type { AccountSummary, PhysicalAsset } from '@/lib/types';
+import type { AccountSummary, InvestmentPosition, PhysicalAsset } from '@/lib/types';
+import { isCreditCardAccount } from '@/lib/types';
 import { createPhysicalAsset, deletePhysicalAsset, friendlyError } from '@/lib/v2/api';
 import { computeWealth } from '@/lib/v2/analysis';
+import {
+  countablePositions,
+  formatDueDate,
+  investmentRateLabel,
+  itemsWithCountablePositions,
+  positionProfit,
+  positionTaxes,
+  shortInvestmentName,
+} from '@/lib/investments';
 import { parseBRLInput } from '@/lib/money';
 import { IconClose } from './icons';
 import MoneyInput from './MoneyInput';
+import { accountDisplayName } from './cardLogos';
 
 export interface WealthV2Props {
   open: boolean;
   onClose: () => void;
   accounts: AccountSummary[];
   physicalAssets: PhysicalAsset[];
+  investmentPositions: InvestmentPosition[];
   onRefresh: () => Promise<void>;
   onToast: (msg: string) => void;
   /** Abre a tela de Cartões v2 (onde fica o Pluggy Connect). */
@@ -88,7 +104,7 @@ function AssetTypeIcon({ type }: { type: PhysicalAsset['type'] }) {
 }
 
 export default function WealthV2(props: WealthV2Props) {
-  const { open, onClose, accounts, physicalAssets, onRefresh, onToast, onOpenCards, onOpenAddAccount } = props;
+  const { open, onClose, accounts, physicalAssets, investmentPositions, onRefresh, onToast, onOpenCards, onOpenAddAccount } = props;
 
   /* ── Overlay: montagem + zoom de entrada / reverso ao fechar ── */
   const [visible, setVisible] = useState(false);
@@ -105,16 +121,31 @@ export default function WealthV2(props: WealthV2Props) {
     return () => window.clearTimeout(t);
   }, [open, visible]);
 
-  const wealth = useMemo(() => computeWealth(accounts, physicalAssets), [accounts, physicalAssets]);
-  // Investimentos: só contas INVESTMENT em BRL — contas em USD não entram
-  // em nenhuma lista ou total (decisão do usuário, 2026-12-10, item 4).
-  const investments = useMemo(
-    () => accounts.filter((a) => a.type === 'INVESTMENT' && (a.currencyCode || 'BRL') === 'BRL'),
-    [accounts],
+  const wealth = useMemo(
+    () => computeWealth(accounts, physicalAssets, investmentPositions),
+    [accounts, physicalAssets, investmentPositions],
   );
+  // Posições contáveis (defesa em profundidade: o bootstrap já filtra,
+  // aqui filtra de novo — resgatada/zerada nunca renderiza).
+  const positions = useMemo(
+    () => countablePositions(investmentPositions),
+    [investmentPositions],
+  );
+  // Contas INVESTMENT em BRL de itens SEM posições contáveis — as de
+  // item com posições já estão representadas por elas (sem dupla).
+  // Contas em USD não entram em lista/total (decisão 2026-12-10, item 4).
+  const investments = useMemo(() => {
+    const withPositions = itemsWithCountablePositions(investmentPositions);
+    return accounts.filter(
+      (a) =>
+        a.type === 'INVESTMENT' &&
+        (a.currencyCode || 'BRL') === 'BRL' &&
+        !(a.itemId && withPositions.has(a.itemId)),
+    );
+  }, [accounts, investmentPositions]);
   // Contas bancárias/carteira em BRL (manuais e conectadas).
   const bankAccounts = useMemo(
-    () => accounts.filter((a) => a.type !== 'INVESTMENT' && (a.currencyCode || 'BRL') === 'BRL'),
+    () => accounts.filter((a) => a.type !== 'INVESTMENT' && !isCreditCardAccount(a) && (a.currencyCode || 'BRL') === 'BRL'),
     [accounts],
   );
 
@@ -213,10 +244,12 @@ export default function WealthV2(props: WealthV2Props) {
             <div className="grow">
               <p className="t1">Investimentos financeiros</p>
               <p className="t2">
-                {investments.length > 0
-                  ? investments.map((a) => a.name).slice(0, 2).join(' · ') +
-                    (investments.length > 2 ? ` e mais ${investments.length - 2}` : '')
-                  : 'BTG e XP'}
+                {positions.length > 0
+                  ? `${positions.length} ${positions.length === 1 ? 'posição ativa' : 'posições ativas'}`
+                  : investments.length > 0
+                    ? investments.map((a) => accountDisplayName(a)).slice(0, 2).join(' · ') +
+                      (investments.length > 2 ? ` e mais ${investments.length - 2}` : '')
+                    : 'BTG e XP'}
               </p>
             </div>
             <p style={{ fontWeight: 700 }}>{formatBRL(wealth.investments)}</p>
@@ -244,7 +277,7 @@ export default function WealthV2(props: WealthV2Props) {
             bankAccounts.map((a) => (
               <div className="minirow" key={a.id}>
                 <div className="grow">
-                  <p className="t1">{a.name}</p>
+                  <p className="t1">{accountDisplayName(a)}</p>
                   <p className="t2">
                     {a.manual
                       ? `Manual · ${a.accountKind === 'poupanca' ? 'poupança' : a.accountKind === 'carteira' ? 'carteira' : 'corrente'} · ${
@@ -267,7 +300,7 @@ export default function WealthV2(props: WealthV2Props) {
           <h3>Investimentos financeiros</h3>
         </div>
         <div className="card">
-          {investments.length === 0 ? (
+          {positions.length === 0 && investments.length === 0 ? (
             <>
               <div className="minirow" style={{ paddingTop: 2 }}>
                 <div className="grow">
@@ -283,15 +316,63 @@ export default function WealthV2(props: WealthV2Props) {
               </button>
             </>
           ) : (
-            investments.map((a) => (
-              <div className="minirow" key={a.id}>
-                <div className="grow">
-                  <p className="t1">{a.name}</p>
-                  <p className="t2">Conta de investimento</p>
+            <>
+              {positions.map((pos) => {
+                const rate = investmentRateLabel(pos);
+                const due = formatDueDate(pos.dueDate);
+                const profit = positionProfit(pos);
+                const taxes = positionTaxes(pos);
+                const detail = [
+                  rate,
+                  due ? `vence ${due}` : null,
+                  pos.taxExempt ? 'isento de IR' : null,
+                ]
+                  .filter(Boolean)
+                  .join(' · ');
+                const moneyLine = [
+                  pos.amountOriginal !== undefined
+                    ? `aplicado ${formatBRL(pos.amountOriginal)}`
+                    : null,
+                  profit !== null
+                    ? `rendimento ${profit >= 0 ? '+' : '−'}${formatBRL(Math.abs(profit))}`
+                    : null,
+                  taxes !== null && taxes > 0 ? `impostos ${formatBRL(taxes)}` : null,
+                  pos.amountWithdrawal !== undefined &&
+                  Math.abs(pos.amountWithdrawal - pos.balance) >= 0.01
+                    ? `líquido p/ saque ${formatBRL(pos.amountWithdrawal)}`
+                    : null,
+                ]
+                  .filter(Boolean)
+                  .join(' · ');
+                return (
+                  <div className="minirow" key={pos.id} style={{ alignItems: 'flex-start' }}>
+                    <div className="grow">
+                      <p className="t1">{shortInvestmentName(pos)}</p>
+                      {detail && <p className="t2">{detail}</p>}
+                      {moneyLine && <p className="t2">{moneyLine}</p>}
+                    </div>
+                    <p style={{ fontWeight: 700 }}>{formatBRL(pos.balance)}</p>
+                  </div>
+                );
+              })}
+              {investments.map((a) => (
+                <div className="minirow" key={a.id}>
+                  <div className="grow">
+                    <p className="t1">{accountDisplayName(a)}</p>
+                    <p className="t2">Conta de investimento</p>
+                  </div>
+                  <p style={{ fontWeight: 700 }}>{formatBRL(a.balance)}</p>
                 </div>
-                <p style={{ fontWeight: 700 }}>{formatBRL(a.balance)}</p>
-              </div>
-            ))
+              ))}
+              {(positions.length > 1 || investments.length > 0) && (
+                <div className="minirow">
+                  <div className="grow">
+                    <p className="t1">Total em investimentos</p>
+                  </div>
+                  <p style={{ fontWeight: 800 }}>{formatBRL(wealth.investments)}</p>
+                </div>
+              )}
+            </>
           )}
         </div>
 

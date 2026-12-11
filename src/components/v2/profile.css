@@ -303,7 +303,7 @@
   border: 0;
   outline: none;
   color: #fff;
-  font-size: 15.5px;
+  font-size: 16px; /* tarefa 9: sem zoom automático do iOS ao focar */
   width: 100%;
   min-height: 40px;
 }

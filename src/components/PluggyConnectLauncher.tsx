@@ -3,6 +3,7 @@
 import { useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { isFriendlyErrorMessage } from '@/lib/friendly-error';
+import { buildPluggyConnectProps } from '@/lib/pluggy/connect-config';
 import dynamic from 'next/dynamic';
 
 // O SDK do widget (zoid) toca em `window` no import — não pode ser
@@ -32,8 +33,20 @@ const PluggyConnect = dynamic(() => import('react-pluggy-connect').then((m) => m
  * Fluxo (nada aqui finge conexão antes do onSuccess):
  *   1. Clique → POST /api/pluggy/connect-token (só o servidor vê o
  *      CLIENT_ID/CLIENT_SECRET; o frontend só recebe o accessToken,
- *      válido 30 min) → fecha a bandeja e abre o modal com
- *      `includeSandbox` em dev.
+ *      válido 30 min, e o selectedConnectorId quando descoberto) →
+ *      fecha a bandeja e abre o modal com `includeSandbox` em dev.
+ *
+ * Conexão mais direta (tarefa 10, ver src/lib/pluggy/connect-config.ts):
+ * com o conector MeuPluggy descoberto no servidor, o widget pula a
+ * lista de instituições (selectedConnectorId), restringe a lista a ele
+ * (connectorIds), não força OAuth no navegador do sistema
+ * (forceOauthInBrowser=false explícito — a prop vence a configuração
+ * da API) e fica modal no celular (allowFullscreen=false). O que não
+ * dá para pular sem custo: a tela de termos do widget e o
+ * login/autorização na conta Meu Pluggy (parte do fluxo gratuito);
+ * o popup de OAuth nasce dentro do iframe do widget e no Safari do
+ * iPhone pode virar outra guia — não há prop para forçar mesma janela
+ * no SDK instalado, e o pai não intercepta window.open cross-origin.
  *   2. onSuccess `{ item }` → POST /api/pluggy/items salva o itemId
  *      (com o nome do banco) → POST /api/pluggy/sync traz contas,
  *      transações, faturas e parcelas. O andamento aparece num cartão
@@ -64,6 +77,7 @@ export default function PluggyConnectLauncher({
   buttonClassName?: string;
 }) {
   const [connectToken, setConnectToken] = useState<string | null>(null);
+  const [selectedConnectorId, setSelectedConnectorId] = useState<number | undefined>(undefined);
   const [phase, setPhase] = useState<Phase>('idle');
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [lastItemId, setLastItemId] = useState<string | null>(null);
@@ -91,7 +105,11 @@ export default function PluggyConnectLauncher({
     setPhase('token');
     try {
       const res = await fetch('/api/pluggy/connect-token', { method: 'POST' });
-      const data = (await res.json()) as { accessToken?: string; error?: string };
+      const data = (await res.json()) as {
+        accessToken?: string;
+        selectedConnectorId?: number;
+        error?: string;
+      };
       if (!res.ok || !data.accessToken) {
         setPhase('idle');
         // O erro da API (ex.: detalhe de credencial) não vai à tela;
@@ -104,6 +122,7 @@ export default function PluggyConnectLauncher({
         return;
       }
       openHost();
+      setSelectedConnectorId(data.selectedConnectorId);
       setConnectToken(data.accessToken);
     } catch {
       setPhase('idle');
@@ -221,9 +240,11 @@ export default function PluggyConnectLauncher({
             <div className="connect-backdrop" aria-hidden />
             {connectToken ? (
               <PluggyConnect
-                connectToken={connectToken}
-                includeSandbox={process.env.NODE_ENV !== 'production'}
-                language="pt-BR"
+                {...buildPluggyConnectProps({
+                  connectToken,
+                  selectedConnectorId,
+                  includeSandbox: process.env.NODE_ENV !== 'production',
+                })}
                 onSuccess={(data) => void handleSuccess(data)}
                 onError={() => handleWidgetError()}
                 onClose={handleWidgetClose}

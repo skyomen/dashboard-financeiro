@@ -20,7 +20,13 @@
  */
 import { useMemo, useState } from 'react';
 import { formatBRL, monthLabel, monthShort } from '@/lib/month';
-import type { AccountSummary, CategoryGoal, PhysicalAsset, Transaction } from '@/lib/types';
+import type {
+  AccountSummary,
+  CategoryGoal,
+  InvestmentPosition,
+  PhysicalAsset,
+  Transaction,
+} from '@/lib/types';
 import type { DashboardResponse } from '@/lib/v2/api';
 import {
   computeRitmo,
@@ -53,6 +59,7 @@ export interface AnalysisV2Props {
   transactions: Transaction[];
   accounts: AccountSummary[];
   physicalAssets: PhysicalAsset[];
+  investmentPositions: InvestmentPosition[];
   goals: CategoryGoal[];
   loading: boolean;
   loadError: string | null;
@@ -84,7 +91,7 @@ function fmtSigned(value: number): string {
 }
 
 export default function AnalysisV2(props: AnalysisV2Props) {
-  const { month, data, transactions, accounts, physicalAssets, goals, loading, loadError, onRefresh, onToast, onOpenCashFlow, onOpenCategories, onOpenWealth } =
+  const { month, data, transactions, accounts, physicalAssets, investmentPositions, goals, loading, loadError, onRefresh, onToast, onOpenCashFlow, onOpenCategories, onOpenWealth } =
     props;
   const summary = data?.summary;
   const relation = monthRelation(month);
@@ -111,7 +118,7 @@ export default function AnalysisV2(props: AnalysisV2Props) {
   const topSum = top.reduce((s, t) => s + t.amount, 0);
 
   const upcoming = useMemo(() => upcomingFromTimeline(summary, month), [summary, month]);
-  const wealth = useMemo(() => computeWealth(accounts, physicalAssets), [accounts, physicalAssets]);
+  const wealth = useMemo(() => computeWealth(accounts, physicalAssets, investmentPositions), [accounts, physicalAssets, investmentPositions]);
   const future60 = useMemo(() => futureProjection(data?.projection ?? [], month), [data, month]);
   const firstNeg = useMemo(() => firstNegativeMonth(future60), [future60]);
   const minProj = useMemo(
@@ -436,8 +443,9 @@ export default function AnalysisV2(props: AnalysisV2Props) {
       <div className="card">
         <p className="story-txt" style={{ marginTop: 0 }}>
           Somando o saldo em contas (<strong>{formatBRL(wealth.balanceBRL)}</strong>) e os investimentos (
-          <strong>{formatBRL(wealth.investments)}</strong>), são <strong>{formatBRL(wealth.total)}</strong> em
-          dinheiro e aplicações — sem contar o patrimônio físico cadastrado (
+          <strong>{formatBRL(wealth.investments)}</strong>), são{' '}
+          <strong>{formatBRL(wealth.balanceBRL + wealth.investments)}</strong> em dinheiro e aplicações — sem
+          contar o patrimônio físico cadastrado (
           {formatBRL(wealth.physicalTotal)}).
           {firstNeg ? (
             <>

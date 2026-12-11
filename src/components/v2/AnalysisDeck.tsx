@@ -17,7 +17,13 @@
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { formatBRL, monthLabel } from '@/lib/month';
-import type { AccountSummary, CategoryGoal, PhysicalAsset, Transaction } from '@/lib/types';
+import type {
+  AccountSummary,
+  CategoryGoal,
+  InvestmentPosition,
+  PhysicalAsset,
+  Transaction,
+} from '@/lib/types';
 import type { DashboardResponse } from '@/lib/v2/api';
 import {
   computeRitmo,
@@ -41,6 +47,7 @@ export interface AnalysisDeckProps {
   transactions: Transaction[];
   accounts: AccountSummary[];
   physicalAssets: PhysicalAsset[];
+  investmentPositions: InvestmentPosition[];
   goals: CategoryGoal[];
   onOpenCashFlow: () => void;
 }
@@ -52,7 +59,7 @@ function fmtSigned(value: number): string {
 }
 
 export default function AnalysisDeck(props: AnalysisDeckProps) {
-  const { open, onClose, month, data, transactions, accounts, physicalAssets, goals, onOpenCashFlow } = props;
+  const { open, onClose, month, data, transactions, accounts, physicalAssets, investmentPositions, goals, onOpenCashFlow } = props;
 
   /* ── Overlay: montagem + zoom de entrada / reverso ao fechar ── */
   const [visible, setVisible] = useState(false);
@@ -100,7 +107,7 @@ export default function AnalysisDeck(props: AnalysisDeckProps) {
   const top = useMemo(() => topSpending(transactions, 5), [transactions]);
 
   const upcoming = useMemo(() => upcomingFromTimeline(summary, month), [summary, month]);
-  const wealth = useMemo(() => computeWealth(accounts, physicalAssets), [accounts, physicalAssets]);
+  const wealth = useMemo(() => computeWealth(accounts, physicalAssets, investmentPositions), [accounts, physicalAssets, investmentPositions]);
   const future60 = useMemo(() => futureProjection(data?.projection ?? [], month), [data, month]);
   const firstNeg = useMemo(() => firstNegativeMonth(future60), [future60]);
 
@@ -380,7 +387,11 @@ export default function AnalysisDeck(props: AnalysisDeckProps) {
             <div className="deck-slide">
               <p className="deck-kicker">Fechamento</p>
               <p className="deck-big">{formatBRL(wealth.total)}</p>
-              <p className="deck-cap">em contas e investimentos hoje</p>
+              <p className="deck-cap">
+                {wealth.physicalTotal > 0
+                  ? 'de patrimônio hoje — contas, investimentos e bens físicos'
+                  : 'em contas e investimentos hoje'}
+              </p>
               {future60.length === 0 ? (
                 <p style={{ textAlign: 'center', color: 'var(--ink-55)', fontSize: '15.5px', padding: '24px 0' }}>
                   Sem projeção para os próximos meses — os dados chegam com a sincronização do banco ou com os

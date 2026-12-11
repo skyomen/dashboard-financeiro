@@ -281,6 +281,10 @@
   appearance: none;
   -webkit-appearance: none;
   text-align: center;
+  /* Select focável: 16px para o iOS não dar zoom (tarefa 9); o
+     padding menor mantém a altura do chip. */
+  font-size: 16px;
+  padding: 7px 14px;
 }
 .v2 .count-badge {
   background: #fff;
@@ -334,7 +338,9 @@
   border: 0;
   outline: none;
   color: #fff;
-  font-size: 15px;
+  /* 16px: abaixo disso o iOS Safari dá zoom automático ao focar e a
+     página não volta (tarefa 9). */
+  font-size: 16px;
   font-weight: 500;
   font-family: inherit;
   height: 100%;
@@ -589,7 +595,7 @@
   border-radius: 12px;
   color: #fff;
   padding: 10px 12px;
-  font-size: 15.5px;
+  font-size: 16px; /* tarefa 9: sem zoom automático do iOS */
   min-height: 44px;
   outline: none;
   margin-bottom: 8px;
@@ -698,3 +704,105 @@
   color: #ffd9d4;
   border-color: rgba(255, 107, 94, 0.4);
 }
+
+/* ── Fila + revisão de categorização (tarefa 7) ── */
+.v2 .mv-queue-card {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  text-align: left;
+  margin-bottom: 14px;
+  border-color: rgba(242, 184, 75, 0.35);
+  color: #fff;
+  font-family: inherit;
+}
+.v2 .mv-queue-dot {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--amber);
+}
+.v2 .mv-queue-card .grow { flex: 1; min-width: 0; }
+.v2 .mv-queue-card .t1 { display: block; font-size: 15.5px; font-weight: 700; }
+.v2 .mv-queue-card .t2 {
+  display: block;
+  font-size: 13px;
+  color: var(--ink-55);
+  margin-top: 2px;
+  line-height: 1.45;
+}
+.v2 .mv-queue-cta {
+  flex: none;
+  background: rgba(242, 184, 75, 0.16);
+  border: 1px solid rgba(242, 184, 75, 0.4);
+  color: var(--amber);
+  border-radius: 999px;
+  padding: 8px 14px;
+  font-size: 13.5px;
+  font-weight: 700;
+}
+.v2 .mv-review-bar {
+  height: 6px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.1);
+  overflow: hidden;
+  margin: 2px 0 14px;
+}
+.v2 .mv-review-bar span {
+  display: block;
+  height: 100%;
+  border-radius: 99px;
+  background: var(--green);
+  transition: width 0.3s var(--ease);
+}
+.v2 .mv-review-tx {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  background: var(--surface-soft);
+  border: 1px solid var(--stroke);
+  border-radius: 18px;
+  padding: 14px;
+  margin-bottom: 14px;
+}
+.v2 .mv-review-tx .tbody { flex: 1; min-width: 0; }
+.v2 .mv-review-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.v2 .mv-review-cat {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  background: var(--surface-soft);
+  border: 1px solid var(--stroke);
+  border-radius: 14px;
+  padding: 10px 12px;
+  color: #fff;
+  font-family: inherit;
+  font-size: 15px;
+  font-weight: 600;
+  text-align: left;
+  min-height: 50px;
+}
+.v2 .mv-review-cat:active { transform: scale(0.97); }
+.v2 .mv-review-cat:disabled { opacity: 0.55; }
+
+/* ── Sugestões recolhíveis (tarefa 8) ── */
+.v2 .mv-sugg-head {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  background: none;
+  border: 0;
+  color: #fff;
+  font-family: inherit;
+  padding: 2px 0;
+  text-align: left;
+}
+.v2 .mv-sugg-chev { color: var(--ink-55); font-size: 14px; flex: none; }

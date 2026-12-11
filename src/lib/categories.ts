@@ -5,11 +5,16 @@
  * lançamentos do mês já em memória — nenhum request por tecla.
  *
  * Lista canônica: as 6 fixas históricas da v2 (Moradia, Mercado,
- * Transporte, Assinaturas, Saúde, Lazer) + Alimentação (já existe nos
- * dados/categorias do motor) + Educação, Compras, Viagem, Outros e
- * Receita. Categorias reais do usuário fora da lista (ex.: texto livre
- * da Pluggy) entram na lista do seletor como estão — nunca somem nem
- * são renomeadas.
+ * Transporte, Assinaturas, Saúde, Lazer) + Alimentação + Educação,
+ * Compras, Viagem, Outros e Receita.
+ *
+ * TAREFA 7 (2026-12-11) — NADA ALEATÓRIO: só estas categorias existem
+ * no app. A categoria que vem da conexão com o banco ou (a) casa com
+ * uma canônica, (b) mapeia por correspondência CLARA no dicionário
+ * abaixo, ou (c) o lançamento entra na fila de categorização
+ * ("A categorizar", um ESTADO — nunca uma categoria selecionável).
+ * Nenhuma categoria nova nasce de texto livre da conexão, e o seletor
+ * só oferece as canônicas.
  */
 import type { DescriptionHint } from './types';
 
@@ -38,23 +43,167 @@ export function normalizeText(s: string): string {
     .replace(/\s+/g, ' ');
 }
 
+/** Rótulo do ESTADO pendente (fila de categorização). Não é categoria:
+ * nunca aparece no seletor nem pode ser escolhida/gravada como escolha
+ * do usuário — só agrupa honestamente nos totais até ele classificar. */
+export const PENDING_CATEGORY = 'A categorizar';
+
+/** Grafia canônica de um nome (sem acento/caixa), ou null se não é padrão. */
+export function canonicalCategory(name: string | null | undefined): string | null {
+  if (!name || typeof name !== 'string') return null;
+  const key = normalizeText(name);
+  if (!key) return null;
+  return CANONICAL_CATEGORIES.find((c) => normalizeText(c) === key) ?? null;
+}
+
+export function isCanonicalCategory(name: string | null | undefined): boolean {
+  return canonicalCategory(name) !== null;
+}
+
 /**
- * Lista do seletor: canônicas + categorias reais presentes nos dados
- * (hints/lançamentos) que não estejam na lista, na ordem em que
- * aparecem. Comparação sem acento/caixa para não duplicar "saúde".
+ * Lista do seletor: SOMENTE as canônicas (tarefa 7). O parâmetro
+ * `extra` (categorias presentes nos dados) é aceito por compatibilidade
+ * com os chamadores, mas NADA fora da lista padrão entra — categoria
+ * aleatória vinda da conexão vai para a fila, não para o seletor.
  */
-export function categoryOptions(extra: Iterable<string>): string[] {
-  const seen = new Set(CANONICAL_CATEGORIES.map(normalizeText));
-  const list: string[] = [...CANONICAL_CATEGORIES];
-  for (const name of extra) {
-    const clean = name?.trim();
-    if (!clean) continue;
-    const key = normalizeText(clean);
-    if (seen.has(key)) continue;
-    seen.add(key);
-    list.push(clean);
+export function categoryOptions(_extra?: Iterable<string>): string[] {
+  return [...CANONICAL_CATEGORIES];
+}
+
+/**
+ * Dicionário de mapeamento conexão → categoria padrão. SÓ
+ * correspondência clara (nome equivalente em português/inglês, como os
+ * bancos/Open Finance costumam rotular). Chaves normalizadas (sem
+ * acento/caixa). De fora, de propósito — vão para a fila porque são
+ * ambíguos ou significam "não sei": "outros/other/uncategorized",
+ * "transferencia/transfer/pix/ted", "pagamento de fatura",
+ * "investimento/investment", "taxas/fees/juros", "servicos/services"
+ * (genérico demais), "compras" de cartão genérico NÃO — "shopping/
+ * compras" é claro e mapeia. Receita só quando o rótulo diz receita/
+ * salário/renda — crédito genérico não vira Receita sozinho.
+ */
+const BANK_CATEGORY_MAP: Record<string, string> = {
+  // Moradia
+  moradia: 'Moradia', housing: 'Moradia', home: 'Moradia', casa: 'Moradia',
+  rent: 'Moradia', aluguel: 'Moradia', utilities: 'Moradia',
+  'contas da casa': 'Moradia', 'household utilities': 'Moradia',
+  // Mercado (supermercado)
+  mercado: 'Mercado', supermercado: 'Mercado', groceries: 'Mercado',
+  grocery: 'Mercado', supermarket: 'Mercado', 'food and groceries': 'Mercado',
+  // Alimentação
+  alimentacao: 'Alimentação', 'food and drink': 'Alimentação',
+  'food & drink': 'Alimentação', restaurants: 'Alimentação',
+  restaurante: 'Alimentação', restaurantes: 'Alimentação', dining: 'Alimentação',
+  'eating out': 'Alimentação', delivery: 'Alimentação',
+  // Transporte
+  transporte: 'Transporte', transportation: 'Transporte', transport: 'Transporte',
+  mobility: 'Transporte', mobilidade: 'Transporte', fuel: 'Transporte',
+  combustivel: 'Transporte', automotive: 'Transporte',
+  // Assinaturas
+  assinaturas: 'Assinaturas', subscriptions: 'Assinaturas',
+  subscription: 'Assinaturas', streaming: 'Assinaturas',
+  // Saúde
+  saude: 'Saúde', health: 'Saúde', healthcare: 'Saúde', pharmacy: 'Saúde',
+  farmacia: 'Saúde', medical: 'Saúde', 'health and fitness': 'Saúde',
+  fitness: 'Saúde', academia: 'Saúde',
+  // Lazer
+  lazer: 'Lazer', entertainment: 'Lazer', leisure: 'Lazer',
+  entretenimento: 'Lazer', hobbies: 'Lazer',
+  // Educação
+  educacao: 'Educação', education: 'Educação', ensino: 'Educação',
+  // Compras
+  compras: 'Compras', shopping: 'Compras', retail: 'Compras',
+  vestuario: 'Compras', clothing: 'Compras',
+  // Viagem
+  viagem: 'Viagem', viagens: 'Viagem', travel: 'Viagem', trips: 'Viagem',
+  hospedagem: 'Viagem', lodging: 'Viagem',
+  // Receita (só rótulo explícito)
+  receita: 'Receita', income: 'Receita', salario: 'Receita', salary: 'Receita',
+  renda: 'Receita', earnings: 'Receita',
+};
+
+/**
+ * Mapeia a categoria crua da conexão para uma padrão, ou null quando
+ * não há correspondência clara (→ fila). Aceita hierarquia com
+ * ">" ou "/" tentando o todo e cada segmento (ex.:
+ * "Food and Drink > Restaurants"). Nunca inventa: sem casamento exato
+ * no dicionário (ou canônica), null.
+ */
+export function mapBankCategory(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  const direct = canonicalCategory(raw);
+  if (direct) {
+    // "Outros" vindo do banco significa "não classificado", não uma
+    // escolha: vai para a fila em vez de disfarçar de categorizado.
+    return direct === 'Outros' ? null : direct;
   }
-  return list;
+  const whole = BANK_CATEGORY_MAP[normalizeText(raw)];
+  if (whole) return whole;
+  for (const segment of raw.split(/[>/|]/)) {
+    const seg = segment.trim();
+    if (!seg) continue;
+    const canon = canonicalCategory(seg);
+    if (canon && canon !== 'Outros') return canon;
+    const mapped = BANK_CATEGORY_MAP[normalizeText(seg)];
+    if (mapped) return mapped;
+  }
+  return null;
+}
+
+export interface ResolvedCategory {
+  /** Categoria exibida/agrupada: canônica ou PENDING_CATEGORY. */
+  category: string;
+  pending: boolean;
+  /** Como chegou aqui: escolha dele, regra aprendida, banco mapeado, fila. */
+  source: 'manual' | 'learned' | 'bank' | 'pending';
+}
+
+/**
+ * Resolve a categoria de um lançamento (precedência da tarefa 7):
+ * 1) escolha manual dele (override) — vence tudo, se for canônica;
+ * 2) regra aprendida descrição→categoria (canônica);
+ * 3) categoria da conexão com correspondência clara (canônica/mapeada);
+ * 4) fila: PENDING_CATEGORY. O dado cru nunca vira categoria nova.
+ */
+export function resolveCategory(input: {
+  manualCategory?: string | null;
+  learnedCategory?: string | null;
+  bankCategory?: string | null;
+}): ResolvedCategory {
+  const manual = canonicalCategory(input.manualCategory);
+  if (manual) return { category: manual, pending: false, source: 'manual' };
+  const learned = canonicalCategory(input.learnedCategory);
+  if (learned) return { category: learned, pending: false, source: 'learned' };
+  const bank = mapBankCategory(input.bankCategory);
+  if (bank) return { category: bank, pending: false, source: 'bank' };
+  return { category: PENDING_CATEGORY, pending: true, source: 'pending' };
+}
+
+/**
+ * Descrições genéricas demais para virar regra aprendida: categorizar
+ * um "Pix" não pode classificar todos os Pix futuros. Critério
+ * (documentado): chave normalizada (sem números/pontuação, ver
+ * normalizeDescription) com pelo menos 3 caracteres, contendo letra, e
+ * fora desta lista de termos genéricos de movimentação bancária.
+ * "Uber", "TIM", "Netflix" aprendem; "Pix", "Pagamento", "Compra",
+ * "Transferência", "Boleto", "Tarifa" não — nesses, só o lançamento
+ * escolhido sai da fila.
+ */
+const GENERIC_DESCRIPTIONS = new Set([
+  'pix', 'pagamento', 'pagamentos', 'compra', 'compras', 'debito', 'credito',
+  'transferencia', 'transferencias', 'saque', 'deposito', 'tarifa', 'tarifas',
+  'juros', 'fatura', 'boleto', 'ted', 'doc', 'estorno', 'rendimento',
+  'aplicacao', 'resgate', 'cobranca', 'lancamento', 'movimentacao',
+  'pagamento de fatura', 'compra no debito', 'compra no credito',
+  'transferencia pix', 'pix enviado', 'pix recebido', 'outros', 'outro',
+]);
+
+export function isLearnableDescriptionKey(key: string): boolean {
+  const k = normalizeText(key);
+  if (k.length < 3) return false;
+  if (!/[a-z]/.test(k)) return false;
+  if (GENERIC_DESCRIPTIONS.has(k)) return false;
+  return true;
 }
 
 /** Filtra categorias pela busca (sem acento/caixa). */
@@ -136,17 +285,19 @@ export function suggestCategory(
 
   // 1) Aprendido: igualdade exata primeiro.
   for (const h of hints) {
-    if (normalizeText(h.description) === desc && h.category?.trim()) {
-      return { category: h.category.trim(), source: 'aprendido' };
+    const canon = canonicalCategory(h.category);
+    if (normalizeText(h.description) === desc && canon) {
+      return { category: canon, source: 'aprendido' };
     }
   }
   // Aprendido: a descrição digitada é o começo de uma conhecida (ou o
   // contrário) — ex.: "pao de acucar" × "Pão de açúcar - Supermercado".
   for (const h of hints) {
     const known = normalizeText(h.description);
-    if (!h.category?.trim() || known.length < 3) continue;
+    const canon = canonicalCategory(h.category);
+    if (!canon || known.length < 3) continue;
     if (known.startsWith(desc) || desc.startsWith(known)) {
-      return { category: h.category.trim(), source: 'aprendido' };
+      return { category: canon, source: 'aprendido' };
     }
   }
 

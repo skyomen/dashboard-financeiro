@@ -247,6 +247,62 @@ Contas de cartão de crédito também aparecem aqui; o modelo `Card` do app
 > continua existindo (campo da Pluggy), mas nada no app soma, lista ou
 > mostra saldo em dólar.
 
+### Posições de investimento (`investment_positions`, tarefa 11)
+
+Cada posição individual da conexão (CDB, LCI, fundo...) no padrão da
+API de investimentos: `id` (id da posição), `itemId`, `name`
+("CDB - <emissor>"), `type`/`subtype`, `currencyCode`, `balance`
+(saldo atual), `amount` (bruto), `amountOriginal` (aplicado),
+`amountProfit`, `amountWithdrawal` (líquido), `taxes`/`taxes2`,
+`value`/`quantity`, `rate`/`rateType`/`ratePeriodicity`/
+`fixedAnnualRate`, `taxExempt`, `code`/`isin`, `issuer`/`issuerCNPJ`,
+datas (`issueDate`, `purchaseDate`, `gracePeriodDate`, `dueDate`) e
+`status` (`ACTIVE` | `PENDING` | `TOTAL_WITHDRAWAL`). Migração:
+`supabase/migrations/20261211_investment_positions.sql`; antes dela o
+app funciona sem posições (fallback no repositório).
+
+Regras (código: `src/lib/investments.ts` + `computeWealth`):
+
+- O sync espelha TODAS as posições do item (inclusive resgatadas e
+  zeradas — histórico); a leitura para a tela filtra só **ACTIVE com
+  saldo > 0 em BRL**. Resgatada/zerada nunca aparece na lista nem
+  entra em total ou contagem, e não passeia no bootstrap (egress).
+- O saldo que conta no patrimônio é o `balance` da posição.
+  Rendimento exibido é o bruto derivado `amount − amountOriginal`
+  (reserva: `amountProfit` do banco); impostos vão à parte e o
+  líquido (`amountWithdrawal`) aparece quando difere do saldo.
+- **Sem dupla contagem:** o `automaticallyInvestedBalance` de uma
+  conta bancária já está dentro do saldo da própria conta — nunca é
+  somado de novo nem vira posição. Posições são separadas e somam
+  como investimentos. Conta `INVESTMENT` conectada e posições do
+  **mesmo item** não dobram: havendo posição contável do item, as
+  posições substituem o saldo da conta de investimento daquele item;
+  item sem posição contável mantém o saldo da conta.
+- `computeWealth` é a definição única de patrimônio (Home,
+  Patrimônio/Investimentos, Análise e deck mostram o mesmo total).
+
+### Conexão mais direta (tarefa 10)
+
+O servidor descobre o id do conector MeuPluggy (env
+`PLUGGY_MEU_CONNECTOR_ID` ou `fetchConnectors({ name: 'MeuPluggy' })`
+com casamento de nome exato, cache em memória) e o entrega junto do
+connect token; o widget recebe `selectedConnectorId` +
+`connectorIds: [id]` (pula a lista de instituições, cai direto no
+MeuPluggy), `forceOauthInBrowser: false` explícito (a prop vence a
+configuração da API que forçaria outra guia),
+`allowFullscreen: false` (modal centralizado no celular) e
+`countries: ['BR']`. Sem descoberta, o widget abre na seleção normal.
+
+O que não dá para pular sem custo: a tela de termos do widget (sem
+prop para isso) e o login/autorização na conta Meu Pluggy — parte do
+fluxo gratuito, onde as conexões vivem e são espelhadas para a
+aplicação; seleção direta de banco sem esse login é aplicação de
+produção paga. O popup de OAuth nasce dentro do iframe do widget;
+não há prop de "mesma janela" no SDK instalado e o pai não intercepta
+`window.open` cross-origin, então no Safari do iPhone ele pode virar
+outra guia — imposto pelo widget/conector. Ao concluir, o retorno é
+para o modal e o app salva + sincroniza como antes.
+
 ## 11. `recurrence_rules` — regras aprendidas (camada 2)
 
 | Campo | Tipo | Origem | Usa em |
@@ -392,7 +448,7 @@ Pluggy Connect (widget, frontend, só vê o connect token)
         │ onSuccess → itemId
         ▼
 POST /api/pluggy/* (servidor, com CLIENT_ID/CLIENT_SECRET — nunca no frontend)
-        │ GET /accounts, /transactions, /bills (apiKey, válida 2h)
+        │ GET /accounts, /transactions, /bills, /investments (apiKey, válida 2h)
         ▼
 Mapper (src/lib/pluggy/mapper.ts) — Pluggy → tipos do app
         │ mapPluggyTransaction · mapPluggyAccountToCard · mapPluggyBill
@@ -403,6 +459,7 @@ Sync → Postgres (upsert por pluggyId, para não duplicar)
         │ bills → cards.closeDay/dueDay
         │ CREDIT do mês → revenues (opção A, recomendada)
         │ creditCardMetadata → installments (pluggyId @unique)
+        │ investments → investment_positions (espelho por item; leitura só ACTIVE c/ saldo)
         │ atualiza pluggy_items.lastSyncAt
         ▼
 Provedor de dados (lê do banco, implementa FinanceProvider)

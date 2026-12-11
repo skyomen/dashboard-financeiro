@@ -6,7 +6,14 @@
  * Postgres/Supabase). `getRepository()` em src/lib/db/memory.ts devolve o
  * Prisma quando `DATABASE_URL` está definida, senão o em memória.
  */
-import type { Card, FixedBill, Installment, InstallmentDef, Transaction } from '@/lib/types';
+import type {
+  Card,
+  FixedBill,
+  Installment,
+  InstallmentDef,
+  InvestmentPosition,
+  Transaction,
+} from '@/lib/types';
 
 export interface PluggyItemRecord {
   id: string;
@@ -31,8 +38,31 @@ export interface AccountRecord {
   name: string;
   balance: number;
   currencyCode: string;
+  /** Banco identificado no sync (src/lib/banks.ts); ausente = desconhecido/manual. */
+  bankKey?: string;
+  bankName?: string;
+  bankCode?: string;
   createdAt: Date;
   updatedAt: Date;
+}
+
+/**
+ * Posição de investimento gravada (tabela investment_positions,
+ * tarefa 11): o formato de leitura é o InvestmentPosition da UI mais
+ * os campos de arquivo do sync (code/isin/issuerCNPJ/quantity/value e
+ * datas), que não passeiam no bootstrap.
+ */
+export interface InvestmentPositionRecord extends InvestmentPosition {
+  userId: string;
+  itemId: string;
+  code?: string;
+  isin?: string;
+  issuerCNPJ?: string;
+  /** Preço unitário/cota, quando informado. */
+  value?: number;
+  quantity?: number;
+  issueDate?: string;
+  gracePeriodDate?: string;
 }
 
 /** Uma fonte de receita de um mês ('YYYY-MM'). */
@@ -88,6 +118,10 @@ export interface RecurrenceRule {
   descriptionKey: string;
   isRecurring: boolean;
   isFixed: boolean;
+  /** Categoria padrão aprendida (tarefa 7): descrição→categoria.
+   * Ausente = regra só de recorrência/fixa. Salvar sem category
+   * PRESERVA a aprendida (marcar fixa não apaga a categoria). */
+  category?: string;
 }
 
 /** Flag manual numa movimentação específica (por id da transação). */
@@ -225,6 +259,25 @@ export interface FinanceRepository {
     userId: string,
     goal: { category: string; targetAmount: number },
   ): Promise<CategoryGoalRecord>;
+  // Posições de investimento (tabela investment_positions, tarefa 11)
+  /**
+   * Só as CONTÁVEIS (ACTIVE, saldo > 0, BRL), maior saldo primeiro —
+   * resgatada/zerada não passeia (egress) nem polui lista/total.
+   * Antes da migração da tabela, devolve [] (fallback honesto).
+   */
+  listActiveInvestmentPositions(userId: string): Promise<InvestmentPositionRecord[]>;
+  /**
+   * Espelha as posições de um item: upsert de todas as que vieram do
+   * sync (inclusive resgatadas/zeradas, que atualizam o status) e
+   * apaga as do item que não vieram mais. Devolve quantas foram
+   * gravadas, ou null quando a tabela ainda não existe (pré-migração:
+   * nada gravado, o próximo sync depois da migração grava).
+   */
+  replaceInvestmentPositions(
+    userId: string,
+    itemId: string,
+    positions: InvestmentPositionRecord[],
+  ): Promise<number | null>;
   // Patrimônio físico (tabela physical_assets)
   listPhysicalAssets(userId: string): Promise<PhysicalAssetRecord[]>;
   createPhysicalAsset(

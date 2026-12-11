@@ -22,10 +22,17 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { currentMonthKey, formatBRL, monthLabel, monthShort, parseMonthKey, toMonthKey } from '@/lib/month';
-import { cycleRange, formatCycleRange } from '@/lib/billing';
-import type { AccountSummary, Card, PhysicalAsset, Transaction } from '@/lib/types';
+import type {
+  AccountSummary,
+  Card,
+  InvestmentPosition,
+  PhysicalAsset,
+  Transaction,
+} from '@/lib/types';
+import { computeWealth } from '@/lib/v2/analysis';
 import type { DashboardResponse } from '@/lib/v2/api';
-import { bankLogoSrc, brandLogo } from './cardLogos';
+import { BankMark, brandLogo, cardPresentation } from './cardLogos';
+import { cardLimitView } from '@/lib/card-limits';
 import {
   categoryIcon,
   IconAdd,
@@ -47,6 +54,8 @@ export interface HomeV2Props {
   transactions: Transaction[];
   accounts: AccountSummary[];
   physicalAssets: PhysicalAsset[];
+  /** Posições contáveis (tarefa 11) — Patrimônio total via computeWealth. */
+  investmentPositions: InvestmentPosition[];
   /** Conexões Pluggy; null = ainda não carregado (card não aparece). */
   pluggyCount: number | null;
   loading: boolean;
@@ -96,22 +105,6 @@ function initials(desc: string): string {
   return (words[0]?.[0] ?? '?').toUpperCase() + (words[1]?.[0] ?? '').toUpperCase();
 }
 
-/** Skin do mini-cartão por gradiente (reutilizada pela tela de Cartões). */
-export function cardSkin(gradient: Card['gradient']): string {
-  switch (gradient) {
-    case 'nubank':
-      return 'mc-nu';
-    case 'btg':
-      return 'mc-dark';
-    case 'xp':
-      return 'mc-grad';
-    case 'itau':
-      return 'mc-blue';
-    default:
-      return 'mc-teal';
-  }
-}
-
 /** Animação de contagem do valor do hero (0 → alvo, 750ms, easeOutCubic). */
 function useCountUp(value: number): number {
   const [display, setDisplay] = useState(value);
@@ -149,6 +142,7 @@ export default function HomeV2(props: HomeV2Props) {
     transactions,
     accounts,
     physicalAssets,
+    investmentPositions,
     pluggyCount,
     loading,
     loadError,
@@ -175,25 +169,18 @@ export default function HomeV2(props: HomeV2Props) {
   const monthName = monthLabel(month).split(' de ')[0].toLowerCase();
 
   /* ── Derivados dos dados reais ── */
-  // Saldo em contas: SÓ contas BRL não-investimento. Contas INVESTMENT
-  // entram SOMENTE em investimentos (decisão do usuário, 2026-12-10,
-  // item 6) — somá-las aqui dobraria o valor no Patrimônio total.
-  const accountsBRL = useMemo(
-    () => accounts.filter((a) => a.type !== 'INVESTMENT' && (a.currencyCode || 'BRL') === 'BRL'),
-    [accounts],
+  // Patrimônio pela definição ÚNICA (computeWealth, tarefa 11): saldo
+  // em contas BRL + investimentos (posições contáveis + contas
+  // INVESTMENT de itens sem posições, sem dupla contagem) + bens
+  // físicos. Home, Patrimônio, Análise e deck mostram o mesmo total.
+  const wealth = useMemo(
+    () => computeWealth(accounts, physicalAssets, investmentPositions),
+    [accounts, physicalAssets, investmentPositions],
   );
-  const balanceBRL = useMemo(() => accountsBRL.reduce((s, a) => s + a.balance, 0), [accountsBRL]);
-  // Investimentos: só contas INVESTMENT em BRL — contas em USD não entram
-  // em nenhum total (decisão do usuário, 2026-12-10, item 4).
-  const investments = useMemo(
-    () =>
-      accounts
-        .filter((a) => a.type === 'INVESTMENT' && (a.currencyCode || 'BRL') === 'BRL')
-        .reduce((s, a) => s + a.balance, 0),
-    [accounts],
-  );
-  const physicalTotal = useMemo(() => physicalAssets.reduce((s, a) => s + a.value, 0), [physicalAssets]);
-  const wealthTotal = balanceBRL + investments + physicalTotal;
+  const balanceBRL = wealth.balanceBRL;
+  const investments = wealth.investments;
+  const physicalTotal = wealth.physicalTotal;
+  const wealthTotal = wealth.total;
 
   const sortedTx = useMemo(
     () => [...transactions].sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0)),
@@ -781,12 +768,19 @@ export default function HomeV2(props: HomeV2Props) {
                 ) : (
                   (data?.cards ?? []).map((card) => {
                     const inv = summary?.cards.find((c) => c.cardId === card.id);
-                    const used = inv ? (card.limit * inv.limitUsedPct) / 100 : 0;
-                    const pct = inv ? Math.round(inv.limitUsedPct) : 0;
-                    const range = cycleRange(card, month);
-                    const rangeLabel = formatCycleRange(range.start, range.end);
-                    const bankSrc = bankLogoSrc(card.gradient);
+                    const account = accounts.find((a) => a.pluggyId === card.id);
+                    const pres = cardPresentation(card, account);
+                    const view = cardLimitView({
+                      limit: card.limit,
+                      totalLimit: card.totalLimit,
+                      adjustedLimit: card.adjustedLimit,
+                      usedLimit: card.usedLimit,
+                      availableLimit: card.availableLimit,
+                      connectedBalance: account?.balance,
+                      invoiceTotal: inv?.invoiceTotal,
+                    });
                     const brand = brandLogo(card.variant);
+                    const closeKnown = card.closeDay > 0 && card.closeDayKnown !== false;
                     return (
                       <button
                         type="button"
@@ -794,20 +788,8 @@ export default function HomeV2(props: HomeV2Props) {
                         key={card.id}
                         onClick={() => onOpenCards(card.id)}
                       >
-                        <span className={`mini-card ${cardSkin(card.gradient)}`}>
-                          {/* TAREFA 6 · F6: logos em imagem, como na prévia. */}
-                          {bankSrc ? (
-                            <span className="mc-logo" data-bank={card.gradient}>
-                              <img src={bankSrc} alt={card.name.split('·')[0].trim()} />
-                            </span>
-                          ) : (
-                            <span
-                              className="mc-logo"
-                              style={{ fontSize: 10, fontWeight: 800, color: '#fff', letterSpacing: '.06em', textTransform: 'uppercase' }}
-                            >
-                              {card.name.split('·')[0].trim()}
-                            </span>
-                          )}
+                        <span className="mini-card" style={{ background: pres.background }}>
+                          <BankMark presentation={pres} />
                           {brand ? (
                             <span className={`mc-brand ${brand.cls}`}>
                               <img src={brand.src} alt={brand.alt} />
@@ -817,26 +799,32 @@ export default function HomeV2(props: HomeV2Props) {
                               className="mc-brand"
                               style={{ fontSize: 9.5, fontWeight: 700, color: 'rgba(255,255,255,.9)' }}
                             >
-                              {card.variant || `final ${card.last4}`}
+                              {pres.variantLabel || `•• ${card.last4}`}
                             </span>
                           )}
                         </span>
                         <span className="grow">
                           <span className="n" style={{ display: 'block' }}>
-                            {card.name}
+                            {pres.displayName}
                           </span>
                           <span className="s" style={{ display: 'block' }}>
-                            Fecha dia {card.closeDay} · vence dia {card.dueDay} · {pct}% do limite
-                            {inv ? ` · ciclo ${rangeLabel}` : ''}
+                            {closeKnown
+                              ? `Fecha ${card.closeDay} · vence ${card.dueDay}`
+                              : card.dueDay > 0
+                                ? `Vence ${card.dueDay}`
+                                : 'Ciclo não informado'}
+                            
                           </span>
-                          <span className="bar" style={{ display: 'block' }}>
-                            <i style={{ width: `${Math.min(100, pct)}%` }} />
-                          </span>
+                          {view.hasLimit && (
+                            <span className="bar" style={{ display: 'block' }}>
+                              <i style={{ width: `${Math.min(100, view.pct)}%` }} />
+                            </span>
+                          )}
                         </span>
                         <span className="ccard-amt" style={{ textAlign: 'right' }}>
-                          <span style={{ display: 'block', fontWeight: 700 }}>{formatBRL(used)}</span>
-                          <span style={{ display: 'block', fontSize: '12.5px', color: 'var(--ink-55)' }}>
-                            de {formatBRL(card.limit)}
+                          <span style={{ display: 'block', fontWeight: 700 }}>{formatBRL(view.used)}</span>
+                          <span className="amt-sub" style={{ display: 'block', fontSize: '12.5px', color: 'var(--ink-55)' }}>
+                            {view.hasLimit ? `de ${formatBRL(view.limit)} · ${view.pct}%` : 'consumido'}
                           </span>
                         </span>
                       </button>
@@ -879,7 +867,18 @@ export default function HomeV2(props: HomeV2Props) {
                   </div>
                   <div className="grow">
                     <p className="t1">Investimentos</p>
-                    <p className="t2">{investments > 0 ? 'Contas de investimento' : 'Virão da conexão com o banco'}</p>
+                    {wealth.positionsCount > 0 ? (
+                        <p className="t2">
+                          {wealth.positionsCount}{' '}
+                          {wealth.positionsCount === 1 ? 'posição ativa' : 'posições ativas'}
+                        </p>
+                      ) : (
+                        <p className="t2">
+                          {investments > 0
+                            ? 'Contas de investimento'
+                            : 'Virão da conexão com o banco'}
+                        </p>
+                      )}
                   </div>
                   <p style={{ fontWeight: 700 }}>{formatBRL(investments)}</p>
                 </div>

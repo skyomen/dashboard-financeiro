@@ -24,11 +24,11 @@
  *     `billClosingDate` como `Date`.
  *   - `fetchTransactions` (por página) está depreciado no SDK; usamos
  *     `fetchAllTransactions` (cursor) por conta.
- *   - O SDK expõe `creditData.creditLimit` (limite máximo do cartão) — o
- *     mapper continua com `limit: 0` por decisão do projeto (ver
- *     `src/lib/pluggy/mapper.ts`); o valor fica disponível em
- *     `PluggyAccount.creditData.creditLimit` para uso futuro, após validar
- *     com conectores reais se ele vem preenchido.
+ *   - O SDK expõe o creditData completo (creditLimit,
+ *     availableCreditLimit, minimumPayment, disaggregatedCreditLimits
+ *     com customizedLimitAmount, additionalCards) e o bankData com
+ *     transferNumber — validado com a primeira conexão real
+ *     (2026-12-11) e mapeado em `src/lib/card-limits.ts`/`banks.ts`.
  *
  * `getApiKey()` (fetch direto em `POST /auth`) foi mantido só para a rota
  * `POST /api/pluggy/auth`, que apenas confirma que as credenciais funcionam
@@ -40,9 +40,14 @@ import { PluggyClient } from 'pluggy-sdk';
 import type {
   Account as SdkAccount,
   CreditCardBills as SdkBill,
+  Investment as SdkInvestment,
   Item as SdkItem,
   Transaction as SdkTransaction,
 } from 'pluggy-sdk';
+import {
+  pickMeuPluggyConnectorId,
+  validConnectorId,
+} from '@/lib/pluggy/connect-config';
 
 const PLUGGY_API = 'https://api.pluggy.ai';
 
@@ -52,19 +57,46 @@ export interface PluggyAccount {
   type: string; // BANK | CREDIT_CARD | INVESTMENT ...
   subtype?: string;
   name: string;
+  /** Nome da instituição/produto como o banco apresenta (identificação). */
+  marketingName?: string;
   number?: string;
   balance?: number;
   currencyCode?: string;
   creditCardMetadata?: { level?: string; brand?: string };
+  /** Conta BANK: transferNumber traz o código de compensação (ex.: 260). */
+  bankData?: {
+    transferNumber?: string | null;
+    /**
+     * Saldo aplicado automaticamente DENTRO da conta: já está no saldo
+     * da própria conta — nunca somado de novo nem virando posição
+     * (tarefa 11; ver src/lib/investments.ts).
+     */
+    automaticallyInvestedBalance?: number | null;
+  };
   /**
-   * Datas do ciclo atual vindas da conta (fallback quando não há faturas
-   * em `GET /bills`): `balanceCloseDate` = fechamento, `balanceDueDate` =
-   * vencimento. `creditLimit` é o limite máximo, quando informado.
+   * Dados do cartão (rodada 3.7): ciclo, limites e adicionais.
+   * `creditLimit` = limite total do banco; o "Limite ajustado"
+   * (customizedLimitAmount) e usado/disponível vêm em
+   * disaggregatedCreditLimits — consumido+disponível fecham com o
+   * ajustado, não com o total (ver src/lib/card-limits.ts).
    */
   creditData?: {
+    level?: string | null;
+    brand?: string | null;
     balanceCloseDate?: string | null;
     balanceDueDate?: string | null;
     creditLimit?: number | null;
+    availableCreditLimit?: number | null;
+    minimumPayment?: number | null;
+    isLimitFlexible?: boolean | null;
+    status?: string | null;
+    disaggregatedCreditLimits?: Array<{
+      customizedLimitAmount?: number | null;
+      usedAmount?: number | null;
+      availableAmount?: number | null;
+      limitAmount?: number | null;
+    }>;
+    additionalCards?: Array<{ number: string }> | null;
   };
 }
 
@@ -104,6 +136,44 @@ export interface PluggyBill {
   minPayment?: number;
 }
 
+/**
+ * Posição de investimento no padrão da API (tarefa 11) — os campos que
+ * o sync grava. `ratePeriodicity` não está no tipo do SDK instalado,
+ * mas vem no payload real (DAILY/YEARLY); lido do objeto cru quando
+ * presente, sem inventar quando ausente.
+ */
+export interface PluggyInvestment {
+  id: string;
+  itemId: string;
+  name: string;
+  type: string;
+  subtype?: string;
+  currencyCode: string;
+  balance: number;
+  amount?: number;
+  amountOriginal?: number;
+  amountProfit?: number;
+  amountWithdrawal?: number;
+  taxes?: number;
+  taxes2?: number;
+  value?: number;
+  quantity?: number;
+  rate?: number;
+  rateType?: string;
+  ratePeriodicity?: string;
+  fixedAnnualRate?: number;
+  taxExempt?: boolean;
+  code?: string;
+  isin?: string;
+  issuer?: string;
+  issuerCNPJ?: string;
+  issueDate?: string;
+  purchaseDate?: string;
+  gracePeriodDate?: string;
+  dueDate?: string;
+  status?: string;
+}
+
 function pluggyEnv(): { clientId: string; clientSecret: string } {
   const clientId = process.env.PLUGGY_CLIENT_ID || '';
   const clientSecret = process.env.PLUGGY_CLIENT_SECRET || '';
@@ -136,17 +206,38 @@ function toLocalAccount(a: SdkAccount): PluggyAccount {
     type: a.subtype === 'CREDIT_CARD' ? 'CREDIT_CARD' : a.type,
     subtype: a.subtype,
     name: a.name,
+    marketingName: a.marketingName ?? undefined,
     number: a.number,
     balance: a.balance,
     currencyCode: a.currencyCode,
     creditCardMetadata: a.creditData
       ? { level: a.creditData.level ?? undefined, brand: a.creditData.brand ?? undefined }
       : undefined,
+    bankData: a.bankData
+      ? {
+          transferNumber: a.bankData.transferNumber ?? undefined,
+          automaticallyInvestedBalance:
+            a.bankData.automaticallyInvestedBalance ?? undefined,
+        }
+      : undefined,
     creditData: a.creditData
       ? {
+          level: a.creditData.level,
+          brand: a.creditData.brand,
           balanceCloseDate: toISODate(a.creditData.balanceCloseDate),
           balanceDueDate: toISODate(a.creditData.balanceDueDate),
           creditLimit: a.creditData.creditLimit,
+          availableCreditLimit: a.creditData.availableCreditLimit,
+          minimumPayment: a.creditData.minimumPayment,
+          isLimitFlexible: a.creditData.isLimitFlexible,
+          status: a.creditData.status,
+          disaggregatedCreditLimits: a.creditData.disaggregatedCreditLimits?.map((l) => ({
+            customizedLimitAmount: l.customizedLimitAmount,
+            usedAmount: l.usedAmount,
+            availableAmount: l.availableAmount,
+            limitAmount: l.limitAmount,
+          })),
+          additionalCards: a.creditData.additionalCards ?? undefined,
         }
       : undefined,
   };
@@ -312,5 +403,98 @@ export async function fetchItemInfo(itemId: string): Promise<{
   } catch (err) {
     if (/404|not found/i.test(sdkErrorMessage(err))) return null;
     throw new Error(`Pluggy /items/${itemId} falhou: ${sdkErrorMessage(err)}`);
+  }
+}
+
+function toLocalInvestment(inv: SdkInvestment): PluggyInvestment {
+  const opt = (n: number | null | undefined): number | undefined =>
+    n === null || n === undefined ? undefined : n;
+  // ratePeriodicity: fora do tipo do SDK, presente no payload real.
+  const raw = inv as unknown as { ratePeriodicity?: string | null };
+  return {
+    id: inv.id,
+    itemId: inv.itemId,
+    name: inv.name,
+    type: inv.type,
+    subtype: inv.subtype ?? undefined,
+    currencyCode: inv.currencyCode,
+    balance: inv.balance,
+    amount: opt(inv.amount),
+    amountOriginal: opt(inv.amountOriginal),
+    amountProfit: opt(inv.amountProfit),
+    amountWithdrawal: opt(inv.amountWithdrawal),
+    taxes: opt(inv.taxes),
+    taxes2: opt(inv.taxes2),
+    value: opt(inv.value),
+    quantity: opt(inv.quantity),
+    rate: opt(inv.rate),
+    rateType: inv.rateType ?? undefined,
+    ratePeriodicity: raw.ratePeriodicity ?? undefined,
+    fixedAnnualRate: opt(inv.fixedAnnualRate),
+    taxExempt: inv.taxExempt ?? undefined,
+    code: inv.code ?? undefined,
+    isin: inv.isin ?? undefined,
+    issuer: inv.issuer ?? undefined,
+    issuerCNPJ: inv.issuerCNPJ ?? undefined,
+    issueDate: toISODate(inv.issueDate),
+    purchaseDate: toISODate(inv.purchaseDate),
+    gracePeriodDate: toISODate(inv.gracePeriodDate),
+    dueDate: toISODate(inv.dueDate),
+    status: inv.status ?? undefined,
+  };
+}
+
+/**
+ * Todas as posições de investimento do item (tarefa 11), seguindo a
+ * paginação. Inclui resgatadas/zeradas: quem filtra para a tela é a
+ * leitura (só ACTIVE com saldo); o sync espelha o que o banco lista.
+ */
+export async function listInvestments(itemId: string): Promise<PluggyInvestment[]> {
+  try {
+    const client = getPluggyClient();
+    const all: PluggyInvestment[] = [];
+    let page = 1;
+    for (;;) {
+      const res = await client.fetchInvestments(itemId, undefined, {
+        page,
+        pageSize: 500,
+      });
+      all.push(...res.results.map(toLocalInvestment));
+      if (page >= res.totalPages) break;
+      page += 1;
+    }
+    return all;
+  } catch (err) {
+    throw new Error(`Pluggy /investments falhou: ${sdkErrorMessage(err)}`);
+  }
+}
+
+// Cache do id do conector MeuPluggy (tarefa 10): id de conector não
+// muda; só sucesso entra no cache (falha tenta de novo na próxima).
+let meuPluggyConnectorCache: number | null = null;
+
+/**
+ * Id do conector MeuPluggy para pré-selecionar no widget e pular a
+ * lista de instituições (tarefa 10). Fonte, nesta ordem:
+ * 1. `PLUGGY_MEU_CONNECTOR_ID` no ambiente, se definido (configurável);
+ * 2. descoberta na API: `fetchConnectors({ name: 'MeuPluggy' })` e
+ *    casamento de nome exato fora de sandbox (connect-config.ts) —
+ *    nenhum número chutado no código.
+ * Sem correspondência ou com erro de API, devolve undefined e o
+ * widget abre na seleção normal (como antes) — nunca pré-seleção falsa.
+ */
+export async function fetchMeuPluggyConnectorId(): Promise<number | undefined> {
+  const fromEnv = validConnectorId(process.env.PLUGGY_MEU_CONNECTOR_ID);
+  if (fromEnv !== undefined) return fromEnv;
+  if (meuPluggyConnectorCache !== null) return meuPluggyConnectorCache;
+  try {
+    const client = getPluggyClient();
+    const page = await client.fetchConnectors({ name: 'MeuPluggy', countries: ['BR'] });
+    const id = pickMeuPluggyConnectorId(page.results);
+    if (id !== null) meuPluggyConnectorCache = id;
+    return id ?? undefined;
+  } catch (err) {
+    console.warn('[pluggy] não foi possível descobrir o conector MeuPluggy:', err);
+    return undefined;
   }
 }

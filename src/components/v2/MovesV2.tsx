@@ -26,13 +26,21 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { formatBRL, monthLabel, monthShort, toMonthKey } from '@/lib/month';
 import type { AccountSummary, Card, RecurrenceSuggestion, Transaction } from '@/lib/types';
-import { flagTransaction, resolveSuggestion, updateTransaction, friendlyError } from '@/lib/v2/api';
-import { IconAdd, IconCheck } from './icons';
+import {
+  flagTransaction,
+  resolveSuggestion,
+  updateTransaction,
+  friendlyError,
+  type CategorizeResult,
+} from '@/lib/v2/api';
+import { categoryIcon, IconAdd, IconCheck } from './icons';
 import { parseBRLInput } from '@/lib/money';
-import { categoryOptions } from '@/lib/categories';
+import { CANONICAL_CATEGORIES, canonicalCategory, categoryOptions } from '@/lib/categories';
 import MoneyInput from './MoneyInput';
 import CategoryPicker from './CategoryPicker';
 import { Scrim, Sheet } from './Sheet';
+import { accountDisplayName, cardPresentation } from './cardLogos';
+import { isCreditCardAccount } from '@/lib/types';
 
 export interface MovesV2Props {
   month: string;
@@ -52,6 +60,10 @@ export interface MovesV2Props {
    * mas a revalidação falhou (totais podem estar velhos). Rejeita =
    * nada foi excluído e a lista já voltou ao que era. */
   onDeleteTransaction: (tx: Transaction) => Promise<boolean>;
+  /** Fila de categorização (tarefa 7): pendentes de todos os meses. */
+  pendingCategorization: Transaction[];
+  pendingCategorizationCount: number;
+  onCategorize: (tx: Transaction, category: string) => Promise<CategorizeResult>;
 }
 
 /** 24 meses do strip da Home: jan/2026 – dez/2027. */
@@ -127,6 +139,9 @@ export default function MovesV2(props: MovesV2Props) {
     onToast,
     onOpenAdd,
     onDeleteTransaction,
+    pendingCategorization,
+    pendingCategorizationCount,
+    onCategorize,
   } = props;
 
   /* ── Filtros (combinam; o badge conta quantos estão ativos) ── */
@@ -174,6 +189,56 @@ export default function MovesV2(props: MovesV2Props) {
   const [deleting, setDeleting] = useState(false);
 
   const [resolvingId, setResolvingId] = useState<string | null>(null);
+  // Sugestões de recorrência recolhidas por padrão (tarefa 8): a ação
+  // não pode ocupar o lugar do lançamento/valor na lista.
+  const [suggOpen, setSuggOpen] = useState(false);
+
+  /* ── Revisão de categorização (tarefa 7) ── */
+  const [reviewOpen, setReviewOpen] = useState(false);
+  const [reviewSkipped, setReviewSkipped] = useState<Set<string>>(new Set());
+  const [reviewTotal, setReviewTotal] = useState(0);
+  const [categorizing, setCategorizing] = useState(false);
+  const reviewDirtyRef = useRef(false);
+  const reviewCurrent =
+    pendingCategorization.find((t) => !reviewSkipped.has(t.id)) ?? null;
+  const reviewDone = Math.max(0, reviewTotal - pendingCategorizationCount);
+
+  function openReview() {
+    setReviewSkipped(new Set());
+    setReviewTotal(pendingCategorizationCount);
+    reviewDirtyRef.current = false;
+    setReviewOpen(true);
+  }
+  function closeReview() {
+    setReviewOpen(false);
+    // Totais por categoria (Home/Análise) revalidam ao sair da revisão.
+    if (reviewDirtyRef.current) {
+      reviewDirtyRef.current = false;
+      void onRefresh();
+    }
+  }
+  async function chooseCategory(category: string) {
+    if (!reviewCurrent || categorizing) return;
+    const tx = reviewCurrent;
+    setCategorizing(true);
+    try {
+      const result = await onCategorize(tx, category);
+      reviewDirtyRef.current = true;
+      if (result.appliedTo > 0) {
+        onToast(
+          `Categoria salva — ${result.appliedTo} igual(is) também saíram da fila`,
+        );
+      }
+      if (pendingCategorizationCount - 1 - result.appliedTo <= 0) {
+        onToast('Tudo categorizado');
+        closeReview();
+      }
+    } catch (err) {
+      onToast(friendlyError(err, 'Não consegui salvar a categoria.'));
+    } finally {
+      setCategorizing(false);
+    }
+  }
 
   // Trocar de mês fecha os sheets (o lançamento editado pertence a outro mês).
   useEffect(() => {
@@ -201,13 +266,13 @@ export default function MovesV2(props: MovesV2Props) {
   /* ── Opções de cartão/conta — só o que existe de verdade ── */
   const sourceOptions = useMemo<SourceOption[]>(() => {
     const opts: SourceOption[] = [{ key: '', label: 'Todos', kind: 'all' }];
-    cards.forEach((c) => opts.push({ key: `card:${c.id}`, label: c.name, kind: 'card', cardId: c.id }));
+    cards.forEach((c) => opts.push({ key: `card:${c.id}`, label: cardPresentation(c).displayName, kind: 'card', cardId: c.id }));
     // Só contas em BRL viram opção de filtro — contas em USD não aparecem
     // em nenhuma lista (decisão do usuário, 2026-12-10, item 4).
     accounts
-      .filter((a) => (a.currencyCode || 'BRL') === 'BRL')
+      .filter((a) => (a.currencyCode || 'BRL') === 'BRL' && !isCreditCardAccount(a))
       .forEach((a) =>
-        opts.push({ key: `account:${a.id}`, label: a.name, kind: 'account', accountId: a.id, accountLabel: a.name }),
+        opts.push({ key: `account:${a.id}`, label: accountDisplayName(a), kind: 'account', accountId: a.id, accountLabel: a.name }),
       );
     // Rótulos de origem que aparecem nos lançamentos mas não são uma conta
     // conhecida (ex.: "Conta corrente" da Pluggy) — também filtráveis.
@@ -308,7 +373,7 @@ export default function MovesV2(props: MovesV2Props) {
     setEdAmount(fmtAmountInput(tx.amount));
     setEdDate(tx.date.slice(0, 10));
     setEdType(tx.type === 'CREDIT' ? 'in' : 'out');
-    setEdCategory(tx.category);
+    setEdCategory(canonicalCategory(tx.category) ?? '');
     const key = sourceKeyOf(tx, accountsByName);
     setEdSource(key.startsWith('label:') ? '' : key);
   }
@@ -328,8 +393,8 @@ export default function MovesV2(props: MovesV2Props) {
       onToast('Informe uma data válida');
       return;
     }
-    if (!edCategory.trim()) {
-      onToast('Informe uma categoria');
+    if (!canonicalCategory(edCategory)) {
+      onToast('Escolha uma das categorias padrão');
       return;
     }
     const patch: Parameters<typeof updateTransaction>[1] = {
@@ -605,7 +670,7 @@ export default function MovesV2(props: MovesV2Props) {
                 <CategoryPicker
                   id="ed-cat"
                   value={edCategory}
-                  options={categoryOptions([...categories, edCategory])}
+                  options={categoryOptions()}
                   onChange={setEdCategory}
                 />
               </div>
@@ -682,6 +747,105 @@ export default function MovesV2(props: MovesV2Props) {
             )}
           </>
             )}
+          </>
+        )}
+      </Sheet>
+
+      {/* ── Revisão de categorização (tarefa 7): um por vez ── */}
+      <Scrim open={reviewOpen} onClick={closeReview} />
+      <Sheet open={reviewOpen} keepMounted ariaLabel="Revisar categorização">
+        <div className="grab" />
+        <h3>Categorizar lançamentos</h3>
+        {reviewCurrent ? (
+          <>
+            <p className="sub">
+              {Math.min(reviewDone + 1, reviewTotal)} de {reviewTotal} · escolha a categoria
+              padrão — os iguais saem da fila junto e os próximos já chegam classificados.
+            </p>
+            <div className="mv-review-bar" aria-hidden>
+              <span
+                style={{
+                  width: `${reviewTotal > 0 ? Math.round((reviewDone / reviewTotal) * 100) : 0}%`,
+                }}
+              />
+            </div>
+            <div className="mv-review-tx">
+              <span className="tav">{initials(reviewCurrent.description)}</span>
+              <span className="tbody">
+                <span className="tname" style={{ display: 'block' }}>
+                  {reviewCurrent.description}
+                </span>
+                <span className="tsub" style={{ display: 'block' }}>
+                  {dateFullBR(reviewCurrent.date)} ·{' '}
+                  {sourceLabelOf(reviewCurrent, cardsById, accountsByName)}
+                  {reviewCurrent.bankCategory
+                    ? ` · o banco chamou de “${reviewCurrent.bankCategory}”`
+                    : ''}
+                </span>
+              </span>
+              <strong className={`tval ${reviewCurrent.type === 'CREDIT' ? 'pos' : 'neg'}`}>
+                {reviewCurrent.type === 'CREDIT' ? '+' : '−'}
+                {formatBRL(reviewCurrent.amount)}
+              </strong>
+            </div>
+            <div className="mv-review-grid" role="listbox" aria-label="Categorias padrão">
+              {CANONICAL_CATEGORIES.map((c) => {
+                const { Icon } = categoryIcon(c);
+                return (
+                  <button
+                    key={c}
+                    type="button"
+                    className="mv-review-cat"
+                    disabled={categorizing}
+                    onClick={() => void chooseCategory(c)}
+                  >
+                    <span className="cat-picker-ic" aria-hidden>
+                      <Icon />
+                    </span>
+                    {c}
+                  </button>
+                );
+              })}
+            </div>
+            <div style={{ display: 'flex', gap: 10, marginTop: 12 }}>
+              <button type="button" className="cta ghosty" style={{ flex: 1 }} onClick={closeReview}>
+                Sair
+              </button>
+              <button
+                type="button"
+                className="cta ghosty"
+                style={{ flex: 1 }}
+                disabled={categorizing}
+                onClick={() =>
+                  setReviewSkipped((prev) => new Set(prev).add(reviewCurrent.id))
+                }
+              >
+                Pular
+              </button>
+            </div>
+          </>
+        ) : (
+          <>
+            <p className="sub">
+              {pendingCategorizationCount > 0
+                ? `Você pulou os ${pendingCategorizationCount} restante(s) — eles continuam aguardando aqui.`
+                : 'Nenhum lançamento aguardando categorização.'}
+            </p>
+            <div style={{ display: 'flex', gap: 10 }}>
+              {pendingCategorizationCount > 0 && (
+                <button
+                  type="button"
+                  className="cta ghosty"
+                  style={{ flex: 1 }}
+                  onClick={() => setReviewSkipped(new Set())}
+                >
+                  Revisar os pulados
+                </button>
+              )}
+              <button type="button" className="cta" style={{ flex: 1.4 }} onClick={closeReview}>
+                Fechar
+              </button>
+            </div>
           </>
         )}
       </Sheet>
@@ -798,14 +962,45 @@ export default function MovesV2(props: MovesV2Props) {
             </div>
           )}
 
-          {/* ── Sugestões de recorrência ── */}
+          {/* ── Fila de categorização (tarefa 7) ── */}
+          {pendingCategorizationCount > 0 && (
+            <button type="button" className="card mv-queue-card" onClick={openReview}>
+              <span className="mv-queue-dot" aria-hidden />
+              <span className="grow">
+                <span className="t1">
+                  {pendingCategorizationCount} aguardando categorização
+                </span>
+                <span className="t2">
+                  Lançamentos sem categoria padrão — revise um por vez, o app aprende.
+                </span>
+              </span>
+              <span className="mv-queue-cta">Revisar</span>
+            </button>
+          )}
+
+          {/* ── Sugestões de recorrência (recolhível, tarefa 8) ── */}
           {suggestions.length > 0 && (
             <div className="card mv-sugg-card">
-              <p className="mv-sugg-title">Sugestões de recorrência</p>
-              <p className="mv-sugg-sub">
-                Cobranças que se repetem todo mês — confirme para classificar os próximos automaticamente.
-              </p>
-              {suggestions.map((s) => (
+              <button
+                type="button"
+                className="mv-sugg-head"
+                aria-expanded={suggOpen}
+                onClick={() => setSuggOpen((v) => !v)}
+              >
+                <span className="mv-sugg-title">
+                  Sugestões de recorrência ({suggestions.length})
+                </span>
+                <span className="mv-sugg-chev" aria-hidden>
+                  {suggOpen ? '▴' : '▾'}
+                </span>
+              </button>
+              {suggOpen && (
+                <>
+                  <p className="mv-sugg-sub">
+                    Cobranças que se repetem todo mês — confirme para classificar os próximos
+                    automaticamente.
+                  </p>
+                  {suggestions.map((s) => (
                 <div className="mv-sugg" key={s.id}>
                   <div className="grow">
                     <p className="t1">{s.description}</p>
@@ -843,7 +1038,9 @@ export default function MovesV2(props: MovesV2Props) {
                     </button>
                   </div>
                 </div>
-              ))}
+                  ))}
+                </>
+              )}
             </div>
           )}
 
@@ -882,7 +1079,13 @@ export default function MovesV2(props: MovesV2Props) {
                       <span className="tname" style={{ display: 'block' }}>
                         {tx.description}
                       </span>
-                      <span className="tsub" style={{ display: 'block' }}>
+                      <span
+                        className="tsub"
+                        style={{
+                          display: 'block',
+                          ...(tx.categoryPending ? { color: 'var(--amber)' } : {}),
+                        }}
+                      >
                         {sub}
                         {flags && (
                           <>

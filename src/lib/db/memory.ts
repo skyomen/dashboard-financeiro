@@ -13,6 +13,7 @@ import type {
   CategoryGoalRecord,
   CategoryRecord,
   FinanceRepository,
+  InvestmentPositionRecord,
   LoginUserRecord,
   PhysicalAssetRecord,
   PluggyItemRecord,
@@ -39,6 +40,7 @@ export class MemoryRepository implements FinanceRepository {
   private categories = new Map<string, CategoryRecord>();
   private categoryGoals = new Map<string, CategoryGoalRecord>(); // chave: `${userId}|${category}`
   private physicalAssets = new Map<string, PhysicalAssetRecord>();
+  private investmentPositions = new Map<string, InvestmentPositionRecord>();
   private paidFixedBills = new Set<string>(); // `${billId}|${month}`
   // ── Modelo de contas fixas e recorrentes (camadas 1–3) ──
   private deletedFixedBillIds = new Set<string>();
@@ -141,8 +143,13 @@ export class MemoryRepository implements FinanceRepository {
     return [...this.recurrenceRules.values()];
   }
   async saveRecurrenceRule(_userId: string, rule: RecurrenceRule): Promise<RecurrenceRule> {
-    this.recurrenceRules.set(rule.descriptionKey, rule);
-    return rule;
+    const prev = this.recurrenceRules.get(rule.descriptionKey);
+    const merged: RecurrenceRule = {
+      ...rule,
+      category: rule.category ?? prev?.category,
+    };
+    this.recurrenceRules.set(rule.descriptionKey, merged);
+    return merged;
   }
   async listTxFlags(_userId: string): Promise<TxFlag[]> {
     return [...this.txFlags.values()];
@@ -326,6 +333,38 @@ export class MemoryRepository implements FinanceRepository {
   async deletePhysicalAsset(userId: string, id: string): Promise<void> {
     const rec = this.physicalAssets.get(id);
     if (rec?.userId === userId) this.physicalAssets.delete(id);
+  }
+
+  // Posições de investimento (tarefa 11): mesmo contrato do Prisma —
+  // leitura só das contáveis; escrita espelha o item inteiro.
+  async listActiveInvestmentPositions(
+    userId: string,
+  ): Promise<InvestmentPositionRecord[]> {
+    return [...this.investmentPositions.values()]
+      .filter(
+        (p) =>
+          p.userId === userId &&
+          p.status === 'ACTIVE' &&
+          p.balance > 0 &&
+          (p.currencyCode || 'BRL') === 'BRL',
+      )
+      .sort((a, b) => b.balance - a.balance);
+  }
+  async replaceInvestmentPositions(
+    userId: string,
+    itemId: string,
+    positions: InvestmentPositionRecord[],
+  ): Promise<number | null> {
+    const keep = new Set(positions.map((p) => p.id));
+    for (const [id, rec] of this.investmentPositions) {
+      if (rec.userId === userId && rec.itemId === itemId && !keep.has(id)) {
+        this.investmentPositions.delete(id);
+      }
+    }
+    for (const p of positions) {
+      this.investmentPositions.set(p.id, { ...p, userId, itemId });
+    }
+    return positions.length;
   }
 
   // ── Perfil do usuário ──

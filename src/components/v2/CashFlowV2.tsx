@@ -24,6 +24,7 @@ import { formatBRL } from '@/lib/month';
 import type { AccountSummary } from '@/lib/types';
 import type { DashboardResponse } from '@/lib/v2/api';
 import {
+  computeWealth,
   firstNegativeMonth,
   futureProjection,
   monthAbbr,
@@ -73,14 +74,12 @@ export default function CashFlowV2(props: CashFlowV2Props) {
   const future = useMemo(() => futureProjection(data?.projection ?? [], month), [data, month]);
   const slice = useMemo(() => future.slice(0, horizon), [future, horizon]);
 
-  /* Saldo REAL de hoje: soma das contas em BRL não-investimento (nunca
-     o primeiro ponto da série — a projeção é mensal, não um saldo
-     acumulado). Contas INVESTMENT entram SOMENTE em investimentos
-     (item 6) — nunca no saldo em contas. */
-  const realBalance = useMemo(
-    () => accounts.filter((a) => a.type !== 'INVESTMENT' && (a.currencyCode || 'BRL') === 'BRL').reduce((s, a) => s + a.balance, 0),
-    [accounts],
-  );
+  /* Saldo REAL de hoje: o mesmo `balanceBRL` do computeWealth único
+     (contas em BRL não-investimento; nunca o primeiro ponto da série —
+     a projeção é mensal, não um saldo acumulado). Contas INVESTMENT e
+     posições entram SOMENTE em investimentos (item 6/tarefa 11) —
+     nunca no saldo em contas, então o Fluxo não dobra investimento. */
+  const realBalance = useMemo(() => computeWealth(accounts, []).balanceBRL, [accounts]);
 
   const final = slice.length > 0 ? slice[slice.length - 1] : null;
   const deltaFinal = final ? final.projectedBalance - realBalance : 0;

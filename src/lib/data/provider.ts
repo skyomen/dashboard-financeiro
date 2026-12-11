@@ -7,6 +7,7 @@ import type {
   DescriptionHint,
   FixedBill,
   Installment,
+  InvestmentPosition,
   MonthKey,
   MonthSummary,
   PaymentMethod,
@@ -25,11 +26,31 @@ export interface BootstrapData extends DashboardData {
   suggestions: RecurrenceSuggestion[];
   accounts: AccountSummary[];
   physicalAssets: PhysicalAsset[];
+  /** Posições de investimento CONTÁVEIS (ACTIVE, saldo > 0, BRL),
+   *  maior saldo primeiro — histórico resgatado/zerado não passeia
+   *  no payload (tarefa 11, egress enxuto). */
+  investmentPositions: InvestmentPosition[];
   pluggyCount: number;
   bills: { fixed: FixedBill[]; recurringOnly: FixedBill[] };
   goals: CategoryGoal[];
   descriptionHints: DescriptionHint[];
+  /** Fila de categorização (tarefa 7): lançamentos aguardando ele
+   * escolher uma categoria padrão, mais recentes primeiro (teto de
+   * 300 no payload; o total real vai em pendingCategorizationCount). */
+  pendingCategorization: Transaction[];
+  pendingCategorizationCount: number;
   isEmpty: boolean;
+}
+
+/** Resultado de categorizar um lançamento na revisão (tarefa 7). */
+export interface CategorizeResult {
+  transaction: Transaction;
+  /** Quantos OUTROS pendentes com a mesma descrição saíram da fila junto. */
+  appliedTo: number;
+  /** true = regra descrição→categoria aprendida (descrição não genérica). */
+  learned: boolean;
+  /** Pendentes restantes na janela carregada, após esta escolha. */
+  remainingPending: number;
 }
 
 /**
@@ -120,6 +141,12 @@ export interface FinanceProvider {
    * dados da casa são do usuário 'default' — sessão de outro usuário
    * não enxerga nem exclui nada. */
   deleteTransaction(id: string, ownerId?: string): Promise<void>;
+  /** Categoriza um lançamento (revisão da fila, tarefa 7): só categoria
+   * padrão; salva como override (vence sync/regra), aprende a regra
+   * descrição→categoria quando a descrição não é genérica e aplica aos
+   * outros pendentes com a mesma descrição. Não exige instrumento —
+   * classificar importado é permitido, não é editar o dado do banco. */
+  categorizeTransaction(id: string, category: string): Promise<CategorizeResult>;
   resolveSuggestion(
     id: string,
     action: 'confirm' | 'dismiss',

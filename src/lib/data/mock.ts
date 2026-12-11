@@ -1,4 +1,4 @@
-import type { BootstrapData, FinanceProvider } from '@/lib/data/provider';
+import type { BootstrapData, CategorizeResult, FinanceProvider } from '@/lib/data/provider';
 import type {
   AccountSummary,
   Card,
@@ -38,6 +38,12 @@ import {
 import { getRepository } from '@/lib/db/memory';
 import { installmentInMonth } from '@/lib/db/repository';
 import { detectRecurrences, normalizeDescription } from '@/lib/data/recurrence';
+import {
+  canonicalCategory,
+  isLearnableDescriptionKey,
+  PENDING_CATEGORY,
+  resolveCategory,
+} from '@/lib/categories';
 
 /** App de usuário único: userId fixo até existir login multiusuário. */
 const USER_ID = 'default';
@@ -312,6 +318,8 @@ export class MockFinanceProvider implements FinanceProvider {
       physicalAssets: assets.map((a) => ({
         id: a.id, name: a.name, type: a.type as PhysicalAsset['type'], value: a.value,
       })),
+      // Mock não inventa posição: investimento do mock é conta, como antes.
+      investmentPositions: [],
       dismissedSuggestions: dismissed,
       confirmedSuggestions: confirmed,
     };
@@ -351,6 +359,7 @@ export class MockFinanceProvider implements FinanceProvider {
       suggestions,
       accounts: accountsForDisplay(ds, todayISODate()),
       physicalAssets: ds.physicalAssets,
+      investmentPositions: ds.investmentPositions,
       pluggyCount: ds.pluggyItems.length,
       bills: {
         fixed: ds.fixedBills.filter((b) => b.isFixed),
@@ -358,6 +367,8 @@ export class MockFinanceProvider implements FinanceProvider {
       },
       goals: ds.goals,
       descriptionHints: descriptionHints(transactions, 50),
+      pendingCategorization: ds.transactions.filter((t) => t.categoryPending).slice(0, 300),
+      pendingCategorizationCount: ds.transactions.filter((t) => t.categoryPending).length,
     };
   }
 
@@ -554,7 +565,22 @@ export class MockFinanceProvider implements FinanceProvider {
         flag?.isRecurring ?? ov?.isRecurring ?? rule?.isRecurring ?? base.isRecurring ?? false;
       const isFixed = flag?.isFixed ?? ov?.isFixed ?? rule?.isFixed ?? base.isFixed ?? false;
       const recurrenceSource = flag ? 'manual' : rule ? 'learned' : undefined;
-      out.push({ ...base, isRecurring, isFixed, recurrenceSource, manual: isManualTransactionId(tx.id) });
+      const resolved = resolveCategory({
+        manualCategory: ov?.category,
+        learnedCategory: rule?.category,
+        bankCategory: tx.category,
+      });
+      out.push({
+        ...base,
+        isRecurring,
+        isFixed,
+        recurrenceSource,
+        manual: isManualTransactionId(tx.id),
+        category: resolved.category,
+        categoryPending: resolved.pending,
+        bankCategory:
+          resolved.pending && tx.category !== PENDING_CATEGORY ? tx.category : undefined,
+      });
     }
     // Overrides cuja data entrou neste mês vindos de outro mês (a edição
     // mudou a data): o lançamento passa a aparecer aqui.
@@ -616,8 +642,8 @@ export class MockFinanceProvider implements FinanceProvider {
     if (patch.date !== undefined && !/^\d{4}-\d{2}-\d{2}$/.test(patch.date)) {
       throw new Error('A data precisa estar no formato AAAA-MM-DD.');
     }
-    if (patch.category !== undefined && patch.category.trim() === '') {
-      throw new Error('A categoria não pode ficar vazia.');
+    if (patch.category !== undefined && !canonicalCategory(patch.category)) {
+      throw new Error('Escolha uma das categorias padrão do Settle.');
     }
     if (patch.type !== undefined && patch.type !== 'DEBIT' && patch.type !== 'CREDIT') {
       throw new Error('O tipo precisa ser receita ou despesa.');
@@ -638,7 +664,7 @@ export class MockFinanceProvider implements FinanceProvider {
       amount:
         patch.amount !== undefined ? Math.round(patch.amount * 100) / 100 : current.amount,
       date: patch.date ?? current.date,
-      category: patch.category?.trim() ?? current.category,
+      category: patch.category !== undefined ? (canonicalCategory(patch.category) as string) : current.category,
       ...instrument,
       type: patch.type ?? current.type,
       isRecurring: patch.isRecurring ?? current.isRecurring ?? false,
@@ -680,6 +706,53 @@ export class MockFinanceProvider implements FinanceProvider {
     return detectRecurrences(txs).filter(
       (s) => !dismissed.includes(s.id) && !confirmed.includes(s.id),
     );
+  }
+
+  async categorizeTransaction(id: string, categoryInput: string): Promise<CategorizeResult> {
+    const category = canonicalCategory(categoryInput);
+    if (!category) throw new Error('Escolha uma das categorias padrão do Settle.');
+    const repo = getRepository();
+    // Procura nos últimos 12 meses + overrides (mock não tem tabela).
+    let current: Transaction | undefined;
+    const all: Transaction[] = [];
+    for (let i = 11; i >= -1; i--) {
+      const txs = await this.getTransactions(addMonths(currentMonthKey(), -i));
+      all.push(...txs);
+      current = current ?? txs.find((t) => t.id === id);
+    }
+    if (!current) {
+      const ov = (await repo.listTxOverrides(USER_ID)).find((o) => o.id === id);
+      if (!ov) throw new Error('Movimentação não encontrada.');
+      current = ov;
+    }
+    const updated: Transaction = { ...current, category, categoryPending: false, bankCategory: undefined };
+    await repo.saveTxOverride(USER_ID, updated);
+    const key = normalizeDescription(current.description);
+    const learned = isLearnableDescriptionKey(key);
+    let appliedTo = 0;
+    let remainingPending = 0;
+    if (learned) {
+      const prev = (await repo.listRecurrenceRules(USER_ID)).find((r) => r.descriptionKey === key);
+      await repo.saveRecurrenceRule(USER_ID, {
+        descriptionKey: key,
+        isRecurring: prev?.isRecurring ?? current.isRecurring ?? false,
+        isFixed: prev?.isFixed ?? current.isFixed ?? false,
+        category,
+      });
+    }
+    const seen = new Set<string>();
+    for (const tx of all) {
+      if (seen.has(tx.id) || tx.id === id) continue;
+      seen.add(tx.id);
+      if (!tx.categoryPending) continue;
+      if (learned && normalizeDescription(tx.description) === key) {
+        await repo.saveTxOverride(USER_ID, { ...tx, category, categoryPending: false, bankCategory: undefined });
+        appliedTo += 1;
+      } else {
+        remainingPending += 1;
+      }
+    }
+    return { transaction: updated, appliedTo, learned, remainingPending };
   }
 
   async deleteTransaction(id: string, ownerId?: string): Promise<void> {
@@ -831,8 +904,8 @@ export class MockFinanceProvider implements FinanceProvider {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(input.date)) {
       throw new Error('A data precisa estar no formato AAAA-MM-DD.');
     }
-    const category = input.category.trim();
-    if (!category) throw new Error('Informe a categoria do lançamento.');
+    const category = canonicalCategory(input.category);
+    if (!category) throw new Error('Escolha uma das categorias padrão do Settle.');
     if (input.type !== 'DEBIT' && input.type !== 'CREDIT') {
       throw new Error('O tipo precisa ser receita ou despesa.');
     }

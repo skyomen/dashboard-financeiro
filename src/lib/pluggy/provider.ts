@@ -1,7 +1,7 @@
 import { DbFinanceProvider } from '@/lib/data/db';
 import { syncAllItems, syncItem } from '@/lib/pluggy/sync';
 import type { SyncAllResult, SyncItemResult } from '@/lib/pluggy/sync';
-import type { BootstrapData, FinanceProvider } from '@/lib/data/provider';
+import type { BootstrapData, CategorizeResult, FinanceProvider } from '@/lib/data/provider';
 import type {
   AccountSummary,
   Card,
@@ -122,6 +122,9 @@ export class PluggyFinanceProvider implements FinanceProvider {
   }
   deleteTransaction(id: string, ownerId?: string): Promise<void> {
     return this.delegate.deleteTransaction(id, ownerId);
+  }
+  categorizeTransaction(id: string, category: string): Promise<CategorizeResult> {
+    return this.delegate.categorizeTransaction(id, category);
   }
   flagTransaction(
     id: string,

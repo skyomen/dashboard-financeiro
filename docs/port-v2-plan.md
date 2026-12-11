@@ -1446,3 +1446,49 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE "sessions" TO dashboard_app;
 - **Regressões:** test-r3-e1 38/38, test-r3-e2 54/54, verify-r3-e1 17/17, verify-r3-e2 20/20, verify-r3-e3 22/22. Typecheck + build: 0 erros; rotas novas `/api/account/sessions` e `/api/account/change-password` na lista do build.
 - **Deploy:** push por snapshot + deploy Vercel READY + alias manual + md5 nos 3 domínios + smoke via `deliver.mjs` — commit/deploy/md5 no relatório da entrega. Produção sobe ANTES da migração de sessões por desenho (fallback stateless + estado honesto); nenhuma rota autenticada real foi provada contra o banco de produção da VM (sem a senha do Meykson).
 - **Pendências exatas:** (1) aplicar a migração de sessões no Supabase DB_SETTLE (SQL acima) e testar login em 2 aparelhos + desconectar + troca de senha revogando o outro; (2) no celular, antes da migração: Dados pessoais sem banner, Segurança com estado honesto, trocar a senha de verdade (vale já, mesmo sem a tabela), fluxo Excluir conta até a mensagem honesta, rodapé novo, FAQ; (3) decisão do Meykson sobre Excluir conta (manter "Sair" também em Segurança? apagar dados financeiros ou só login?) antes de ligar a destruição real.
+
+## 8.7 Ajuste pós-rodada 3 — anel de limite, excluir manual, cartão conectado, categorias, conexão e investimentos (2026-12-11)
+
+Relatos do teste no celular após a rodada 3 e após a primeira conexão Open Finance (Nubank conta + cartão Ultravioleta). Processo novo pedido pelo Meykson durante a rodada: verificar localmente por tarefa e push/deploy/alias uma única vez no fim. As tarefas 1–3 já tinham sido publicadas antes da mudança (commits `d8b320e8`/`b9635c7b`/`f10768e4`); as tarefas 4–11 foram verificadas localmente e sobem no push/deploy único que inclui esta seção (hash final no relatório da entrega, pois este arquivo vai no mesmo push).
+
+### Tarefa 1 — Mapa de caixas substituído pelo anel de limite
+- Removidos `AtmMap.tsx`, CSS do mapa, Leaflet/`@types/leaflet`, CDNs/tiles/Overpass da CSP e geolocalização da Permissions-Policy (`geolocation=()`).
+- Anel no mesmo espaço em Cartões, só com dados já carregados: limite total, consumido, disponível e percentual; estado vazio honesto; consumo de cartão sem limite informado não é escondido; disponível negativo é exibido sem maquiagem. A tarefa 4 refinou a fonte para o limite ajustado quando existe.
+
+### Tarefa 2 — Excluir movimentação manual
+- Origem explícita e segura: manual só quando `pluggyId` vazio **e** id `tx-manual-*` (importado antigo tinha `pluggyId` nulo); sync passa a persistir `pluggyId`. UI recebe só `manual?: boolean`, nunca o id do provedor.
+- `DELETE /api/transactions/[id]` autenticado, escopado ao dono, só manual; importado → 403 amigável, inexistente/outro dono → 404, sem auth → 401. Apaga transação + overrides/flags dela em transação; regra aprendida genérica por descrição é mantida.
+- UI na edição com confirmação (descrição/valor/data), otimista com rollback completo, toast, revalidação do bootstrap; importado não tem a ação, só explicação curta.
+
+### Tarefa 3 — Valor centralizado verticalmente
+- Causa: `.v2 .tx { align-items:flex-start }`. Correção na raiz para `align-items:center`; classe compartilhada por Movimentações, recentes da Home e Busca. Medição em Chromium: diferença de centro ≤0,51px, inclusive descrição longa.
+
+### Tarefas 4–6 — Cartão conectado, banco identificado, layout
+- Detalhe conectado sem edição de fecha/vence (servidor também recusa PATCH de ciclo); manual continua editável. Ciclo derivado de faturas → `balanceCloseDate/balanceDueDate` → padrão das transações; fechamento ausente é dito honestamente, estimativa só interna de cálculo.
+- Limites com os nomes pedidos: **Limite total** (`creditLimit`) e **Limite ajustado** (`customizedLimitAmount`, só quando existe); consumido + disponível fecham com o ajustado. Caso real: total R$ 42.500,00, ajustado R$ 17.253,00, consumido R$ 10.424,24, disponível R$ 6.828,76. Lista, detalhe, anel e Home usam o mesmo limite efetivo (ajustado quando existe, teto real de uso). Pagamento mínimo e finais principal/adicional exibidos.
+- Sync grava limites/mínimo/adicionais/banco/código/ciclo; cartão legado dispara uma atualização automática silenciosa ao abrir Cartões. Saldo da conta-cartão (dívida) não soma mais como saldo em contas/patrimônio.
+- `src/lib/banks.ts`: identificação por código de compensação → instituição/marketingName/conector → nome do cartão; grandes bancos/fintechs cobertos, desconhecido com skin padrão + iniciais, sem logo errado. Ultravioleta: card preto, logo Nubank legível, “Nubank Ultravioleta”, “Mastercard Black”. Manual mantém cor escolhida.
+- Layout do card em grade e sync-card empilhado, sem quebra bagunçada em 390px.
+- Migração pendente: `supabase/migrations/20261211_connected_card.sql` (idempotente; app funciona antes, separação total × ajustado aparece após aplicar + sync).
+
+### Tarefas 7–9 — Categorias padrão que aprendem, linha limpa, sem zoom
+- Só as 12 categorias padrão existem; seletor e servidor recusam fora do padrão. `mapBankCategory()` mapeia correspondência clara pt/en; ambíguo (Outros do banco, transferência/Pix, pagamento de fatura, investimento, taxas, serviços) cai na fila. Rótulo cru do banco nunca é exibido como categoria, só como pista na revisão.
+- Precedência na leitura: escolha manual > regra aprendida > mapeamento claro > fila “A categorizar” (estado âmbar, não selecionável, sem meta; totais fecham). Fila com contador discreto em Movimentações e revisão um por vez com progresso, pular/sair; categorizar resolve iguais pendentes e aprende regra descrição→categoria com critério anti-genérico documentado. Sync não desfaz escolha nem regra.
+- Migração pendente: `supabase/migrations/20261211_category_rules.sql` (`recurrence_rules.category`); antes dela, aprendizado persiste via overrides e é derivado na leitura.
+- Sugestões de recorrência recolhidas por padrão; linha sempre mostra lançamento e valor. Inputs focáveis ≥16px em todo o app (auditoria automatizada), viewport sem `maximumScale`/`userScalable=false`; zoom final só se prova no Safari real.
+
+### Tarefa 10 — Conexão Open Finance mais direta
+- Props conferidas nos tipos instalados: `selectedConnectorId`, `connectorIds`, `forceOauthInBrowser`, `allowFullscreen`, `countries`, `language`. Servidor descobre o conector MeuPluggy por nome exato normalizado fora de sandbox (ou env `PLUGGY_MEU_CONNECTOR_ID`), com cache só de sucesso; falha degrada para seleção normal sem pré-seleção falsa.
+- Widget com `selectedConnectorId` + `connectorIds:[id]` + `forceOauthInBrowser:false` + `allowFullscreen:false` + `countries:['BR']`, no modal centralizado sobre Cartões; cancelar → toast branco.
+- Limite documentado: termos do widget e login/autorização Meu Pluggy continuam exigidos no fluxo gratuito; seleção direta de banco sem esse login é produção paga. Popup OAuth nasce no iframe do widget e no Safari pode virar outra guia — fora do nosso controle; retorno salva+sincroniza.
+
+### Tarefa 11 — Investimentos no padrão Meu Pluggy
+- Sync espelha todas as posições em `investment_positions` com os campos do padrão; leitura/bootstrap só ACTIVE com saldo > 0 em BRL, maior primeiro, campos enxutos. Resgatada/zerada/pendente fora de lista, total e contagem.
+- Por posição: nome curto subtype+emissor, saldo, aplicado, rendimento bruto derivado `amount − amountOriginal` (reserva `amountProfit`), impostos à parte, líquido quando difere, taxa legível (CDI/IPCA+/prefixado/Selic), vencimento, isenção. Null vira ausente, nada inventado.
+- Sem dupla contagem: `automaticallyInvestedBalance` já está no saldo da conta; conta INVESTMENT de item com posição contável é substituída pelas posições; sem posição, mantém saldo da conta. `computeWealth` único em Home, Patrimônio/Investimentos, Análise, deck e Fluxo de Caixa (definição de saldo real unificada; legendas de Análise/deck corrigidas para fechar com bens físicos).
+- Migração pendente: `supabase/migrations/20261211_investment_positions.sql` (idempotente, FK + GRANT ao `dashboard_app`); antes dela leitura `[]`/escrita `null` honesto e app funciona como antes.
+
+### Verificação e pendências
+- Typecheck/build 0 erros em cada entrega local. Testes: anel 22/22; excluir/alinhar rotas 22/22 + 10/10 e Chromium 23/23; conectado puros 56/56 e Chromium 25/25; categorias puros 57/57 e Chromium 27/27; investimentos/conexão puros 58/58 e Chromium 21/21; regressões r3 e1/e2/e4 verdes. Screenshots `~/workspace/settle-verify/shots/r37-*.png`.
+- Migrações a aplicar no SQL Editor do Supabase DB_SETTLE (app funciona antes, cada uma ativa sem novo deploy): sessões (`20261211_sessions.sql`, da rodada 3), cartão conectado, category_rules e investment_positions. Depois, sincronizar em Cartões.
+- Teste no celular é o gate: anel e cartão Nubank reais, excluir manual real, importado sem excluir, fila de categorização real, busca sem zoom no Safari, conexão caindo direto no MeuPluggy e retorno do OAuth, posições CDB reais sem resgatadas e total batendo com a Home. Nenhuma rota autenticada contra o banco real foi provada da VM.

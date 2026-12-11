@@ -42,12 +42,15 @@
  */
 import { useEffect, useMemo, useState } from 'react';
 import type { AccountSummary, Card, DescriptionHint, Transaction } from '@/lib/types';
+import { isCreditCardAccount } from '@/lib/types';
+import { accountDisplayName, cardPresentation } from './cardLogos';
 import { addMonths, monthShort } from '@/lib/month';
 import { createTransaction } from '@/lib/v2/api';
 import { parseBRLInput } from '@/lib/money';
 import {
   categoryOptions,
   descriptionSuggestions,
+  canonicalCategory,
   suggestCategory,
 } from '@/lib/categories';
 import MoneyInput from './MoneyInput';
@@ -137,17 +140,17 @@ export default function AddTransactionSheet({
   /* ── Opções de cartão/conta — só o que existe de verdade ── */
   const sourceOptions = useMemo<{ key: SourceKey; label: string }[]>(() => {
     const opts: { key: SourceKey; label: string }[] = [];
-    cards.forEach((c) => opts.push({ key: `card:${c.id}`, label: `${c.name} •••• ${c.last4}` }));
+    cards.forEach((c) => opts.push({ key: `card:${c.id}`, label: `${cardPresentation(c).displayName} •••• ${c.last4}` }));
     // Só contas em BRL viram opção — contas em USD não aparecem em
     // nenhuma lista (decisão do usuário, 2026-12-10, item 4).
     accounts
-      .filter((a) => (a.currencyCode || 'BRL') === 'BRL')
-      .forEach((a) => opts.push({ key: `account:${a.id}`, label: a.name }));
+      .filter((a) => (a.currencyCode || 'BRL') === 'BRL' && !isCreditCardAccount(a))
+      .forEach((a) => opts.push({ key: `account:${a.id}`, label: accountDisplayName(a) }));
     return opts;
   }, [cards, accounts]);
 
   const brlAccounts = useMemo(
-    () => accounts.filter((a) => (a.currencyCode || 'BRL') === 'BRL'),
+    () => accounts.filter((a) => (a.currencyCode || 'BRL') === 'BRL' && !isCreditCardAccount(a)),
     [accounts],
   );
   /** Sem cartão e sem conta não há vencimento possível: bloqueia. */
@@ -156,7 +159,7 @@ export default function AddTransactionSheet({
     ? brlAccounts.find((a) => a.id === source.slice('account:'.length))
     : undefined;
 
-  /* ── Categorias do seletor: canônicas + reais dos dados dele ── */
+  /* ── Categorias do seletor: SOMENTE as padrão (tarefa 7) ── */
   const categoryList = useMemo(
     () =>
       categoryOptions([
@@ -225,8 +228,9 @@ export default function AddTransactionSheet({
   function pickHint(hint: { description: string; category: string }) {
     setDesc(hint.description);
     setAcOpen(false);
-    if (!categoryManual && hint.category?.trim()) {
-      setCategory(hint.category.trim());
+    const hintCategory = canonicalCategory(hint.category);
+    if (!categoryManual && hintCategory) {
+      setCategory(hintCategory);
       setCategorySuggested(true);
     }
   }

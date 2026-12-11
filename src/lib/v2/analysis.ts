@@ -22,11 +22,17 @@ import { addMonths, currentMonthKey, monthShort, parseMonthKey } from '@/lib/mon
 import type {
   AccountSummary,
   CategoryGoal,
+  InvestmentPosition,
   MonthSummary,
   PhysicalAsset,
   ProjectionMonth,
   Transaction,
 } from '@/lib/types';
+import { isCreditCardAccount } from '@/lib/types';
+import {
+  countablePositions,
+  itemsWithCountablePositions,
+} from '@/lib/investments';
 
 /** Hoje, em ISO local ('YYYY-MM-DD') — sem depender de fuso do servidor. */
 export function todayISO(): string {
@@ -180,31 +186,73 @@ export function upcomingFromTimeline(
 
 export interface Wealth {
   /** Soma das contas em BRL não-investimento (saldo de hoje). Contas
-   *  INVESTMENT entram SOMENTE em `investments` (item 6) — nunca aqui. */
+   *  INVESTMENT entram SOMENTE em `investments` (item 6) — nunca aqui.
+   *  O automaticallyInvestedBalance já está dentro do saldo da conta
+   *  bancária: nunca somado de novo (tarefa 11). */
   balanceBRL: number;
-  /** Soma das contas de investimento. */
+  /** Investimentos: posições contáveis + contas INVESTMENT de itens
+   *  sem posição contável (sem dupla contagem, tarefa 11). */
   investments: number;
+  /** Soma só das posições contáveis (ACTIVE com saldo > 0, BRL). */
+  positionsTotal: number;
+  /** Quantas posições contáveis (resgatada/zerada não conta). */
+  positionsCount: number;
+  /** Soma das contas INVESTMENT que entraram (itens sem posições). */
+  investmentAccountsTotal: number;
   /** Soma dos bens físicos cadastrados. */
   physicalTotal: number;
   /** Mesma definição do Patrimônio total da Home (Fase 1). */
   total: number;
 }
 
-export function computeWealth(accounts: AccountSummary[], physicalAssets: PhysicalAsset[]): Wealth {
+/**
+ * Patrimônio — definição ÚNICA para Home, Patrimônio/Investimentos,
+ * Análise e deck (tarefa 11: números se conversam).
+ *
+ * Investimentos sem dupla contagem: posição contável do item
+ * substitui o saldo da conta INVESTMENT do mesmo item (a conta é o
+ * invólucro, as posições são o conteúdo — somar os dois dobraria).
+ * Item sem posição contável mantém o saldo da conta, como antes.
+ * Posição sem itemId conta e não suprime conta nenhuma (o sync sempre
+ * grava itemId; sem ele não há como provar que é o mesmo dinheiro).
+ */
+export function computeWealth(
+  accounts: AccountSummary[],
+  physicalAssets: PhysicalAsset[],
+  positions: InvestmentPosition[] = [],
+): Wealth {
   // Saldo em contas: SÓ contas BRL não-investimento. Contas INVESTMENT
   // entram SOMENTE em `investments` (decisão do usuário, 2026-12-10,
   // item 6) — somá-las aqui dobraria o valor no total do Patrimônio.
   // Contas em USD não entram em nenhum total (item 4) — somar um saldo
   // em dólar como se fosse real seria número inventado.
   const balanceBRL = accounts
-    .filter((a) => a.type !== 'INVESTMENT' && (a.currencyCode || 'BRL') === 'BRL')
+    .filter((a) => a.type !== 'INVESTMENT' && !isCreditCardAccount(a) && (a.currencyCode || 'BRL') === 'BRL')
     .reduce((s, a) => s + a.balance, 0);
-  // Investimentos: só contas INVESTMENT em BRL.
-  const investments = accounts
-    .filter((a) => a.type === 'INVESTMENT' && (a.currencyCode || 'BRL') === 'BRL')
+  const countable = countablePositions(positions);
+  const positionsSum = countable.reduce((s, p) => s + p.balance, 0);
+  const itemsWithPositions = itemsWithCountablePositions(positions);
+  // Contas INVESTMENT em BRL, exceto as de item que já tem posições
+  // contáveis (essas já estão representadas pelas posições).
+  const investmentAccountsTotal = accounts
+    .filter(
+      (a) =>
+        a.type === 'INVESTMENT' &&
+        (a.currencyCode || 'BRL') === 'BRL' &&
+        !(a.itemId && itemsWithPositions.has(a.itemId)),
+    )
     .reduce((s, a) => s + a.balance, 0);
+  const investments = positionsSum + investmentAccountsTotal;
   const physicalTotal = physicalAssets.reduce((s, a) => s + a.value, 0);
-  return { balanceBRL, investments, physicalTotal, total: balanceBRL + investments + physicalTotal };
+  return {
+    balanceBRL,
+    investments,
+    positionsTotal: positionsSum,
+    positionsCount: countable.length,
+    investmentAccountsTotal,
+    physicalTotal,
+    total: balanceBRL + investments + physicalTotal,
+  };
 }
 
 // ── Projeção ─────────────────────────────────────────────────────────────

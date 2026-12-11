@@ -31,6 +31,7 @@ import type {
   CategoryGoalRecord,
   CategoryRecord,
   FinanceRepository,
+  InvestmentPositionRecord,
   LoginUserRecord,
   PhysicalAssetRecord,
   PluggyItemRecord,
@@ -151,7 +152,27 @@ if (process.env.NODE_ENV !== 'production') globalForPrisma.prisma = prisma;
 const CARD_SELECT = {
   id: true, name: true, variant: true, last4: true, gradient: true,
   limit: true, closeDay: true, dueDay: true, recurringCost: true,
+  bankKey: true, bankName: true, totalLimit: true, adjustedLimit: true,
+  usedLimit: true, availableLimit: true, minimumPayment: true,
+  additionalLast4: true, closeDayKnown: true,
 } as const;
+/** Select anterior à migração 20261211_connected_card.sql (fallback). */
+const CARD_SELECT_LEGACY = {
+  id: true, name: true, variant: true, last4: true, gradient: true,
+  limit: true, closeDay: true, dueDay: true, recurringCost: true,
+} as const;
+
+/**
+ * A migração do cartão conectado ainda não foi aplicada (colunas
+ * novas ausentes)? Mesmo padrão das sessões: o app funciona antes da
+ * migração, só sem os campos novos — nunca quebra a leitura.
+ */
+export function isConnectedCardColumnsMissing(err: unknown): boolean {
+  const code = (err as { code?: unknown } | null)?.code;
+  if (code === 'P2022') return true;
+  const message = err instanceof Error ? err.message : String(err ?? '');
+  return /column .* does not exist/i.test(message) || /does not exist in the current database/i.test(message);
+}
 const TX_SELECT = {
   // pluggyId entra SÓ para derivar `manual` (origem) — nunca sai daqui:
   // toTransaction devolve o booleano, não o id da Pluggy.
@@ -174,6 +195,12 @@ const FIXED_BILL_SELECT = {
 const ACCOUNT_SELECT = {
   id: true, userId: true, pluggyId: true, itemId: true, type: true,
   subtype: true, name: true, balance: true, currencyCode: true,
+  bankKey: true, bankName: true, bankCode: true,
+  createdAt: true, updatedAt: true,
+} as const;
+const ACCOUNT_SELECT_LEGACY = {
+  id: true, userId: true, pluggyId: true, itemId: true, type: true,
+  subtype: true, name: true, balance: true, currencyCode: true,
   createdAt: true, updatedAt: true,
 } as const;
 const PLUGGY_ITEM_SELECT = {
@@ -185,15 +212,40 @@ const INSTALLMENT_SELECT = {
   startMonth: true, endMonth: true, chargeDay: true,
   card: { select: { name: true } },
 } as const;
+/** Posições: só colunas da tela/arquivo do sync (egress enxuto). */
+const INVESTMENT_POSITION_SELECT = {
+  id: true, userId: true, itemId: true, name: true, type: true,
+  subtype: true, currencyCode: true, balance: true, amount: true,
+  amountOriginal: true, amountProfit: true, amountWithdrawal: true,
+  taxes: true, taxes2: true, value: true, quantity: true, rate: true,
+  rateType: true, ratePeriodicity: true, fixedAnnualRate: true,
+  taxExempt: true, code: true, isin: true, issuer: true,
+  issuerCNPJ: true, issueDate: true, purchaseDate: true,
+  gracePeriodDate: true, dueDate: true, status: true,
+} as const;
+
+/**
+ * A tabela investment_positions ainda não existe (migração
+ * 20261211_investment_positions.sql não aplicada)? Mesmo padrão das
+ * sessões/colunas do cartão: o app funciona antes, só sem posições.
+ */
+export function isInvestmentPositionsTableMissing(err: unknown): boolean {
+  const code = (err as { code?: unknown } | null)?.code;
+  if (code === 'P2021') return true;
+  const message = err instanceof Error ? err.message : String(err ?? '');
+  return /table .* does not exist/i.test(message);
+}
 const PROFILE_SELECT = {
   firstName: true, lastName: true, email: true, photoUrl: true, passwordHash: true,
 } as const;
 
-type CardRow = Pick<PrismaCard, keyof typeof CARD_SELECT>;
+type CardRow = Pick<PrismaCard, keyof typeof CARD_SELECT_LEGACY> &
+  Partial<Pick<PrismaCard, Exclude<keyof typeof CARD_SELECT, keyof typeof CARD_SELECT_LEGACY>>>;
 type TxRow = Pick<PrismaTransaction, keyof typeof TX_SELECT>;
 type TxOverrideRow = Pick<PrismaTxOverride, keyof typeof TX_OVERRIDE_SELECT>;
 type FixedBillRow = Pick<PrismaFixedBill, keyof typeof FIXED_BILL_SELECT>;
-type AccountRow = Pick<PrismaAccount, keyof typeof ACCOUNT_SELECT>;
+type AccountRow = Pick<PrismaAccount, keyof typeof ACCOUNT_SELECT_LEGACY> &
+  Partial<Pick<PrismaAccount, Exclude<keyof typeof ACCOUNT_SELECT, keyof typeof ACCOUNT_SELECT_LEGACY>>>;
 type PluggyItemRow = Pick<PrismaPluggyItem, keyof typeof PLUGGY_ITEM_SELECT>;
 
 // ── Conversões ───────────────────────────────────────────────────────────
@@ -226,11 +278,22 @@ function toCard(row: CardRow): Card {
     name: row.name,
     variant: row.variant,
     last4: row.last4,
-    gradient: row.gradient as Card['gradient'],
+    gradient: row.gradient,
     limit: num(row.limit),
     closeDay: row.closeDay,
     dueDay: row.dueDay,
     recurringCost: num(row.recurringCost),
+    bankKey: row.bankKey ?? undefined,
+    bankName: row.bankName ?? undefined,
+    totalLimit: row.totalLimit ? num(row.totalLimit) : undefined,
+    adjustedLimit: row.adjustedLimit ? num(row.adjustedLimit) : undefined,
+    usedLimit: row.usedLimit ? num(row.usedLimit) : undefined,
+    availableLimit: row.availableLimit ? num(row.availableLimit) : undefined,
+    minimumPayment: row.minimumPayment ? num(row.minimumPayment) : undefined,
+    additionalLast4: row.additionalLast4
+      ? row.additionalLast4.split(',').filter(Boolean)
+      : undefined,
+    closeDayKnown: row.closeDayKnown ?? row.closeDay > 0,
   };
 }
 
@@ -314,6 +377,9 @@ function toAccount(row: AccountRow): AccountRecord {
     name: row.name,
     balance: num(row.balance),
     currencyCode: row.currencyCode,
+    bankKey: row.bankKey ?? undefined,
+    bankName: row.bankName ?? undefined,
+    bankCode: row.bankCode ?? undefined,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   };
@@ -376,6 +442,78 @@ function toPhysicalAsset(row: {
   };
 }
 
+type InvestmentPositionRow = {
+  id: string;
+  userId: string;
+  itemId: string;
+  name: string;
+  type: string;
+  subtype: string | null;
+  currencyCode: string;
+  balance: Prisma.Decimal;
+  amount: Prisma.Decimal | null;
+  amountOriginal: Prisma.Decimal | null;
+  amountProfit: Prisma.Decimal | null;
+  amountWithdrawal: Prisma.Decimal | null;
+  taxes: Prisma.Decimal | null;
+  taxes2: Prisma.Decimal | null;
+  value: Prisma.Decimal | null;
+  quantity: Prisma.Decimal | null;
+  rate: Prisma.Decimal | null;
+  rateType: string | null;
+  ratePeriodicity: string | null;
+  fixedAnnualRate: Prisma.Decimal | null;
+  taxExempt: boolean | null;
+  code: string | null;
+  isin: string | null;
+  issuer: string | null;
+  issuerCNPJ: string | null;
+  issueDate: Date | null;
+  purchaseDate: Date | null;
+  gracePeriodDate: Date | null;
+  dueDate: Date | null;
+  status: string | null;
+};
+
+function toInvestmentPosition(row: InvestmentPositionRow): InvestmentPositionRecord {
+  const opt = (d: Prisma.Decimal | null): number | undefined =>
+    d === null ? undefined : num(d);
+  const optDate = (d: Date | null): string | undefined =>
+    d === null ? undefined : toISODate(d);
+  return {
+    id: row.id,
+    userId: row.userId,
+    itemId: row.itemId,
+    name: row.name,
+    type: row.type,
+    subtype: row.subtype ?? undefined,
+    currencyCode: row.currencyCode,
+    balance: num(row.balance),
+    amount: opt(row.amount),
+    amountOriginal: opt(row.amountOriginal),
+    amountProfit: opt(row.amountProfit),
+    amountWithdrawal: opt(row.amountWithdrawal),
+    taxes: opt(row.taxes),
+    taxes2: opt(row.taxes2),
+    value: opt(row.value),
+    quantity: opt(row.quantity),
+    rate: opt(row.rate),
+    rateType: row.rateType ?? undefined,
+    ratePeriodicity: row.ratePeriodicity ?? undefined,
+    fixedAnnualRate: opt(row.fixedAnnualRate),
+    taxExempt: row.taxExempt ?? undefined,
+    code: row.code ?? undefined,
+    isin: row.isin ?? undefined,
+    issuer: row.issuer ?? undefined,
+    issuerCNPJ: row.issuerCNPJ ?? undefined,
+    issueDate: optDate(row.issueDate),
+    purchaseDate: optDate(row.purchaseDate),
+    gracePeriodDate: optDate(row.gracePeriodDate),
+    dueDate: optDate(row.dueDate),
+    status: row.status ?? undefined,
+  };
+}
+
 export class PrismaFinanceRepository implements FinanceRepository {
   private db: DbClient;
   /** Promessa única da criação do usuário default (recriada se falhar). */
@@ -407,17 +545,27 @@ export class PrismaFinanceRepository implements FinanceRepository {
   // ── Cartões ────────────────────────────────────────────────────────────
 
   async listCards(userId: string): Promise<Card[]> {
-    const rows = await this.db.card.findMany({
-      where: { userId },
-      orderBy: { name: 'asc' },
-      select: CARD_SELECT,
-    });
-    return rows.map(toCard);
+    try {
+      const rows = await this.db.card.findMany({
+        where: { userId },
+        orderBy: { name: 'asc' },
+        select: CARD_SELECT,
+      });
+      return rows.map(toCard);
+    } catch (err) {
+      if (!isConnectedCardColumnsMissing(err)) throw err;
+      const rows = await this.db.card.findMany({
+        where: { userId },
+        orderBy: { name: 'asc' },
+        select: CARD_SELECT_LEGACY,
+      });
+      return rows.map(toCard);
+    }
   }
 
   async upsertCard(userId: string, card: Card): Promise<Card> {
     await this.ensureDefaultUser();
-    const data = {
+    const legacy = {
       userId,
       name: card.name,
       variant: card.variant,
@@ -428,13 +576,39 @@ export class PrismaFinanceRepository implements FinanceRepository {
       dueDay: card.dueDay,
       recurringCost: dec(card.recurringCost),
     };
-    const row = await this.db.card.upsert({
-      where: { id: card.id },
-      update: data,
-      create: { id: card.id, ...data },
-      select: CARD_SELECT,
-    });
-    return toCard(row);
+    const data = {
+      ...legacy,
+      bankKey: card.bankKey ?? null,
+      bankName: card.bankName ?? null,
+      totalLimit: card.totalLimit !== undefined ? dec(card.totalLimit) : null,
+      adjustedLimit: card.adjustedLimit !== undefined ? dec(card.adjustedLimit) : null,
+      usedLimit: card.usedLimit !== undefined ? dec(card.usedLimit) : null,
+      availableLimit: card.availableLimit !== undefined ? dec(card.availableLimit) : null,
+      minimumPayment: card.minimumPayment !== undefined ? dec(card.minimumPayment) : null,
+      additionalLast4: card.additionalLast4?.length ? card.additionalLast4.join(',') : null,
+      closeDayKnown: card.closeDayKnown ?? card.closeDay > 0,
+    };
+    try {
+      const row = await this.db.card.upsert({
+        where: { id: card.id },
+        update: data,
+        create: { id: card.id, ...data },
+        select: CARD_SELECT,
+      });
+      return toCard(row);
+    } catch (err) {
+      // Antes da migração: grava o essencial (nome, cor do banco,
+      // limite efetivo, ciclo) nas colunas antigas — o detalhe só
+      // ganha total/ajustado depois da migração + novo sync.
+      if (!isConnectedCardColumnsMissing(err)) throw err;
+      const row = await this.db.card.upsert({
+        where: { id: card.id },
+        update: legacy,
+        create: { id: card.id, ...legacy },
+        select: CARD_SELECT_LEGACY,
+      });
+      return { ...toCard(row), ...card, id: row.id };
+    }
   }
 
   // ── Transações ─────────────────────────────────────────────────────────
@@ -740,26 +914,66 @@ export class PrismaFinanceRepository implements FinanceRepository {
   // ── Recorrência: regras aprendidas e flags manuais ────────────────────
 
   async listRecurrenceRules(userId: string): Promise<RecurrenceRule[]> {
-    const rows = await this.db.recurrenceRule.findMany({
-      where: { userId },
-      select: { descriptionKey: true, isRecurring: true, isFixed: true },
-    });
-    return rows.map((r) => ({
-      descriptionKey: r.descriptionKey,
-      isRecurring: r.isRecurring,
-      isFixed: r.isFixed,
-    }));
+    try {
+      const rows = await this.db.recurrenceRule.findMany({
+        where: { userId },
+        select: { descriptionKey: true, isRecurring: true, isFixed: true, category: true },
+      });
+      return rows.map((r) => ({
+        descriptionKey: r.descriptionKey,
+        isRecurring: r.isRecurring,
+        isFixed: r.isFixed,
+        category: r.category ?? undefined,
+      }));
+    } catch (err) {
+      // Migração 20261211_category_rules.sql ainda não aplicada: lê
+      // sem a coluna (o aprendizado é derivado dos overrides na
+      // leitura — ver mergeTransactions). Nunca quebra o carregamento.
+      if (!isConnectedCardColumnsMissing(err)) throw err;
+      const rows = await this.db.recurrenceRule.findMany({
+        where: { userId },
+        select: { descriptionKey: true, isRecurring: true, isFixed: true },
+      });
+      return rows.map((r) => ({
+        descriptionKey: r.descriptionKey,
+        isRecurring: r.isRecurring,
+        isFixed: r.isFixed,
+      }));
+    }
   }
 
   async saveRecurrenceRule(userId: string, rule: RecurrenceRule): Promise<RecurrenceRule> {
     await this.ensureDefaultUser();
-    await this.db.recurrenceRule.upsert({
-      where: { userId_descriptionKey: { userId, descriptionKey: rule.descriptionKey } },
-      update: { isRecurring: rule.isRecurring, isFixed: rule.isFixed },
-      create: { userId, ...rule },
-      select: { id: true },
-    });
-    return rule;
+    // Preserva a categoria aprendida quando quem salva é a marcação
+    // fixa/recorrente (category ausente), e vice-versa os flags são os
+    // que o chamador mandou (ele lê a regra atual antes, quando importa).
+    let category = rule.category;
+    if (category === undefined) {
+      const prev = (await this.listRecurrenceRules(userId)).find(
+        (r) => r.descriptionKey === rule.descriptionKey,
+      );
+      category = prev?.category;
+    }
+    const merged: RecurrenceRule = { ...rule, category };
+    try {
+      await this.db.recurrenceRule.upsert({
+        where: { userId_descriptionKey: { userId, descriptionKey: rule.descriptionKey } },
+        update: { isRecurring: rule.isRecurring, isFixed: rule.isFixed, category: category ?? null },
+        create: { userId, descriptionKey: rule.descriptionKey, isRecurring: rule.isRecurring, isFixed: rule.isFixed, category: category ?? null },
+        select: { id: true },
+      });
+    } catch (err) {
+      if (!isConnectedCardColumnsMissing(err)) throw err;
+      // Pré-migração: grava flags sem a coluna; a categoria aprendida
+      // continua valendo via overrides (derivado na leitura).
+      await this.db.recurrenceRule.upsert({
+        where: { userId_descriptionKey: { userId, descriptionKey: rule.descriptionKey } },
+        update: { isRecurring: rule.isRecurring, isFixed: rule.isFixed },
+        create: { userId, descriptionKey: rule.descriptionKey, isRecurring: rule.isRecurring, isFixed: rule.isFixed },
+        select: { id: true },
+      });
+    }
+    return merged;
   }
 
   async listTxFlags(userId: string): Promise<TxFlag[]> {
@@ -875,12 +1089,22 @@ export class PrismaFinanceRepository implements FinanceRepository {
   // ── Contas bancárias / de investimento ─────────────────────────────────
 
   async listAccounts(userId: string): Promise<AccountRecord[]> {
-    const rows = await this.db.account.findMany({
-      where: { userId },
-      orderBy: { name: 'asc' },
-      select: ACCOUNT_SELECT,
-    });
-    return rows.map(toAccount);
+    try {
+      const rows = await this.db.account.findMany({
+        where: { userId },
+        orderBy: { name: 'asc' },
+        select: ACCOUNT_SELECT,
+      });
+      return rows.map(toAccount);
+    } catch (err) {
+      if (!isConnectedCardColumnsMissing(err)) throw err;
+      const rows = await this.db.account.findMany({
+        where: { userId },
+        orderBy: { name: 'asc' },
+        select: ACCOUNT_SELECT_LEGACY,
+      });
+      return rows.map(toAccount);
+    }
   }
 
   async upsertAccount(
@@ -888,7 +1112,7 @@ export class PrismaFinanceRepository implements FinanceRepository {
     account: Omit<AccountRecord, 'id' | 'createdAt' | 'updatedAt'>,
   ): Promise<AccountRecord> {
     await this.ensureDefaultUser();
-    const data = {
+    const legacy = {
       userId,
       itemId: account.itemId ?? null,
       type: account.type,
@@ -897,19 +1121,34 @@ export class PrismaFinanceRepository implements FinanceRepository {
       balance: dec(account.balance),
       currencyCode: account.currencyCode,
     };
-    // pluggyId é a chave de idempotência do sync: a mesma conta da Pluggy
-    // nunca cria duas linhas.
-    if (account.pluggyId) {
-      const row = await this.db.account.upsert({
-        where: { pluggyId: account.pluggyId },
-        update: data,
-        create: { pluggyId: account.pluggyId, ...data },
-        select: ACCOUNT_SELECT,
-      });
-      return toAccount(row);
+    const data = {
+      ...legacy,
+      bankKey: account.bankKey ?? null,
+      bankName: account.bankName ?? null,
+      bankCode: account.bankCode ?? null,
+    };
+    const write = async (
+      d: typeof data | typeof legacy,
+      select: typeof ACCOUNT_SELECT | typeof ACCOUNT_SELECT_LEGACY,
+    ) => {
+      // pluggyId é a chave de idempotência do sync: a mesma conta da
+      // Pluggy nunca cria duas linhas.
+      if (account.pluggyId) {
+        return this.db.account.upsert({
+          where: { pluggyId: account.pluggyId },
+          update: d,
+          create: { pluggyId: account.pluggyId, ...d },
+          select,
+        });
+      }
+      return this.db.account.create({ data: d, select });
+    };
+    try {
+      return toAccount(await write(data, ACCOUNT_SELECT));
+    } catch (err) {
+      if (!isConnectedCardColumnsMissing(err)) throw err;
+      return toAccount(await write(legacy, ACCOUNT_SELECT_LEGACY));
     }
-    const row = await this.db.account.create({ data, select: ACCOUNT_SELECT });
-    return toAccount(row);
   }
 
   // ── Receita mensal ─────────────────────────────────────────────────────
@@ -1035,6 +1274,103 @@ export class PrismaFinanceRepository implements FinanceRepository {
 
   async deletePhysicalAsset(userId: string, id: string): Promise<void> {
     await this.db.physicalAsset.deleteMany({ where: { userId, id } });
+  }
+
+  // ── Posições de investimento (tarefa 11) ─────────────────────────────
+
+  async listActiveInvestmentPositions(
+    userId: string,
+  ): Promise<InvestmentPositionRecord[]> {
+    try {
+      // Filtro no banco: só contável (ACTIVE, saldo > 0, BRL) passeia —
+      // histórico resgatado/zerado fica na tabela, fora do payload.
+      const rows = await this.db.investmentPosition.findMany({
+        where: { userId, status: 'ACTIVE', balance: { gt: 0 }, currencyCode: 'BRL' },
+        orderBy: { balance: 'desc' },
+        select: INVESTMENT_POSITION_SELECT,
+      });
+      return rows.map(toInvestmentPosition);
+    } catch (err) {
+      // Pré-migração: sem tabela, sem posições (contas INVESTMENT
+      // continuam valendo, como antes). Nunca quebra o carregamento.
+      if (!isInvestmentPositionsTableMissing(err)) throw err;
+      return [];
+    }
+  }
+
+  async replaceInvestmentPositions(
+    userId: string,
+    itemId: string,
+    positions: InvestmentPositionRecord[],
+  ): Promise<number | null> {
+    await this.ensureDefaultUser();
+    const decOpt = (n: number | undefined): Prisma.Decimal | null =>
+      n === undefined ? null : dec(n);
+    const dateOpt = (iso: string | undefined): Date | null =>
+      iso ? toDate(iso) : null;
+    try {
+      // Espelho do item numa transação: upsert de tudo que veio
+      // (resgatada atualiza o status e sai da leitura) + apaga o que
+      // o banco não lista mais (posição que sumiu não fica ativa
+      // fantasma no patrimônio).
+      await this.db.$transaction([
+        ...positions.map((p) => {
+          const data = {
+            userId,
+            itemId,
+            name: p.name,
+            type: p.type,
+            subtype: p.subtype ?? null,
+            currencyCode: p.currencyCode || 'BRL',
+            balance: dec(p.balance),
+            amount: decOpt(p.amount),
+            amountOriginal: decOpt(p.amountOriginal),
+            amountProfit: decOpt(p.amountProfit),
+            amountWithdrawal: decOpt(p.amountWithdrawal),
+            taxes: decOpt(p.taxes),
+            taxes2: decOpt(p.taxes2),
+            value: decOpt(p.value),
+            quantity: decOpt(p.quantity),
+            rate: decOpt(p.rate),
+            rateType: p.rateType ?? null,
+            ratePeriodicity: p.ratePeriodicity ?? null,
+            fixedAnnualRate: decOpt(p.fixedAnnualRate),
+            taxExempt: p.taxExempt ?? null,
+            code: p.code ?? null,
+            isin: p.isin ?? null,
+            issuer: p.issuer ?? null,
+            issuerCNPJ: p.issuerCNPJ ?? null,
+            issueDate: dateOpt(p.issueDate),
+            purchaseDate: dateOpt(p.purchaseDate),
+            gracePeriodDate: dateOpt(p.gracePeriodDate),
+            dueDate: dateOpt(p.dueDate),
+            status: p.status ?? null,
+          };
+          return this.db.investmentPosition.upsert({
+            where: { id: p.id },
+            update: data,
+            create: { id: p.id, ...data },
+            select: { id: true },
+          });
+        }),
+        this.db.investmentPosition.deleteMany({
+          where: {
+            userId,
+            itemId,
+            ...(positions.length > 0
+              ? { id: { notIn: positions.map((p) => p.id) } }
+              : {}),
+          },
+        }),
+      ]);
+      return positions.length;
+    } catch (err) {
+      // Pré-migração: nada gravado (null honesto) — o sync de contas/
+      // transações não falha por causa disso; depois da migração, o
+      // próximo sync grava.
+      if (!isInvestmentPositionsTableMissing(err)) throw err;
+      return null;
+    }
   }
 
   // ── Perfil do usuário ──────────────────────────────────────────────────

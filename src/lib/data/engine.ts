@@ -51,6 +51,7 @@ import type {
   MonthSummary,
   MonthTimelineEvent,
   PaymentPeriod,
+  InvestmentPosition,
   PhysicalAsset,
   ProjectionMonth,
   Transaction,
@@ -67,8 +68,15 @@ import {
   isoDate,
 } from '@/lib/billing';
 import { installmentInMonth } from '@/lib/db/repository';
+import { cardLimitView } from '@/lib/card-limits';
 import type { RecurrenceRule, TxFlag } from '@/lib/db/repository';
 import { normalizeDescription } from '@/lib/data/recurrence';
+import {
+  canonicalCategory,
+  isLearnableDescriptionKey,
+  PENDING_CATEGORY,
+  resolveCategory,
+} from '@/lib/categories';
 
 export const round2 = (n: number) => Math.round(n * 100) / 100;
 /** Dia do mês em que a receita é recebida (dia 5: paga os vencimentos). */
@@ -78,14 +86,25 @@ export const PROJECTION_PAST_MONTHS = 6;
 
 /** Cores padrão por categoria (fallback; as do banco vencem). */
 export const CATEGORY_COLORS: { name: string; color: string }[] = [
+  { name: 'Moradia', color: '#f2b84b' },
+  { name: 'Mercado', color: '#4ade9e' },
   { name: 'Alimentação', color: '#56b6e8' },
-  { name: 'Compras parceladas', color: '#f472b6' },
-  { name: 'Saúde', color: '#34d399' },
-  { name: 'Casa', color: '#f2b84b' },
   { name: 'Transporte', color: '#60a5fa' },
-  { name: 'Lazer', color: '#f2a06b' },
   { name: 'Assinaturas', color: '#a78bfa' },
+  { name: 'Saúde', color: '#34d399' },
+  { name: 'Lazer', color: '#f2a06b' },
+  { name: 'Educação', color: '#facc15' },
+  { name: 'Compras', color: '#f472b6' },
+  { name: 'Viagem', color: '#38bdf8' },
+  { name: 'Outros', color: '#9ca3af' },
+  { name: 'Receita', color: '#2ee6a8' },
+  // Estado pendente (tarefa 7): cinza/âmbar discreto, não é categoria.
+  { name: PENDING_CATEGORY, color: '#f59e0b' },
+  // Agregados do motor (não selecionáveis): parcelas sem transação e
+  // fixas fora do cartão, que não têm categoria própria.
+  { name: 'Compras parceladas', color: '#f472b6' },
   { name: 'Contas fixas', color: '#f2b84b' },
+  { name: 'Casa', color: '#f2b84b' },
 ];
 
 // ── Conta manual: codificação no subtype (sem migração) ─────────────────
@@ -150,6 +169,8 @@ export interface FinanceDataset {
   paidFixedIds: string[];
   goals: CategoryGoal[];
   physicalAssets: PhysicalAsset[];
+  /** Posições contáveis (tarefa 11); vazio fora do bootstrap. */
+  investmentPositions: InvestmentPosition[];
   dismissedSuggestions: string[];
   confirmedSuggestions: string[];
 }
@@ -175,12 +196,27 @@ export function mergeTransactions(
   const ruleByKey = new Map(rules.map((r) => [r.descriptionKey, r]));
   const flagById = new Map(flags.map((f) => [f.txId, f]));
   const overrideById = new Map(overrides.map((o) => [o.id, o]));
+  // Aprendizado derivado das escolhas dele (tarefa 7): cada override
+  // com categoria padrão ensina descrição→categoria para os iguais.
+  // Funciona mesmo antes da migração da coluna category em
+  // recurrence_rules; a regra explícita (coluna) tem prioridade.
+  // Descrição genérica ("Pix", "Pagamento") nunca ensina.
+  const learnedFromOverrides = new Map<string, string>();
+  for (const ov of overrides) {
+    const canon = canonicalCategory(ov.category);
+    if (!canon) continue;
+    const key = normalizeDescription(ov.description);
+    if (isLearnableDescriptionKey(key) && !learnedFromOverrides.has(key)) {
+      learnedFromOverrides.set(key, canon);
+    }
+  }
   const apply = (
     tx: Transaction,
     isOverride: boolean,
-    baseManual?: boolean,
+    baseTx?: Transaction,
   ): Transaction => {
-    const rule = ruleByKey.get(normalizeDescription(tx.description));
+    const key = normalizeDescription(tx.description);
+    const rule = ruleByKey.get(key);
     const flag = flagById.get(tx.id);
     const manual = isOverride || tx.recurrenceSource === 'manual';
     const isRecurring =
@@ -191,14 +227,35 @@ export function mergeTransactions(
     // Origem (excluível ou não): a linha base manda quando existe — o
     // override de um importado continua importado. Sem base no
     // intervalo, vale a origem do próprio override, derivada do id.
-    const originManual = baseManual ?? tx.manual ?? isManualTransactionId(tx.id);
-    return { ...tx, isRecurring, isFixed, recurrenceSource, manual: originManual };
+    const originManual = baseTx?.manual ?? tx.manual ?? isManualTransactionId(tx.id);
+    // Categoria (tarefa 7): escolha manual (override canônico) > regra
+    // aprendida (coluna ou derivada dos overrides) > correspondência
+    // clara do rótulo do banco > fila "A categorizar". Lançamento
+    // manual criado no app já nasce com categoria padrão validada no
+    // servidor — a dele vale como escolha manual mesmo sem override.
+    const rawBank = baseTx ? baseTx.category : isOverride ? undefined : tx.category;
+    const resolved = resolveCategory({
+      manualCategory: isOverride || originManual ? tx.category : undefined,
+      learnedCategory: rule?.category ?? learnedFromOverrides.get(key),
+      bankCategory: rawBank,
+    });
+    return {
+      ...tx,
+      isRecurring,
+      isFixed,
+      recurrenceSource,
+      manual: originManual,
+      category: resolved.category,
+      categoryPending: resolved.pending,
+      bankCategory:
+        resolved.pending && rawBank && rawBank !== PENDING_CATEGORY ? rawBank : undefined,
+    };
   };
   const out: Transaction[] = [];
   const seen = new Set<string>();
   for (const tx of base) {
     const ov = overrideById.get(tx.id);
-    out.push(apply(ov ?? tx, Boolean(ov), tx.manual));
+    out.push(apply(ov ?? tx, Boolean(ov), tx));
     seen.add(tx.id);
   }
   // Overrides sem base no intervalo (a edição moveu a data para cá, ou a
@@ -629,19 +686,34 @@ export function summaryFor(ds: FinanceDataset, month: MonthKey): MonthSummary {
     installmentsMonthly,
     installmentsCount: installments.length,
     categories,
-    cards: cycleInvoices.map((inv) => ({
-      cardId: inv.card.id,
-      invoiceTotal: inv.invoiceTotal,
-      limitUsedPct:
-        inv.card.limit > 0
-          ? Math.min(100, Math.round((inv.invoiceTotal / inv.card.limit) * 100))
-          : 0,
-      cycleStart: inv.cycleStart,
-      cycleEnd: inv.cycleEnd,
-      dueDate: inv.dueDate,
-      dueMonth: inv.dueMonth,
-      dueInSelectedMonth: inv.dueMonth === month,
-    })),
+    cards: cycleInvoices.map((inv) => {
+      // Limite: mesma visão da lista/detalhe/anel (cardLimitView).
+      // Conectado: consumido real do banco sobre o limite AJUSTADO
+      // (teto real de uso) — não a fatura do mês sobre o total, que
+      // não fechava consumido+disponível. Manual: fatura ÷ limite.
+      const account = ds.accounts.find((a) => a.pluggyId && a.pluggyId === inv.card.id);
+      const view = cardLimitView({
+        limit: inv.card.limit,
+        totalLimit: inv.card.totalLimit,
+        adjustedLimit: inv.card.adjustedLimit,
+        usedLimit: inv.card.usedLimit,
+        availableLimit: inv.card.availableLimit,
+        connectedBalance: account?.balance,
+        invoiceTotal: inv.invoiceTotal,
+      });
+      return {
+        cardId: inv.card.id,
+        invoiceTotal: inv.invoiceTotal,
+        limitUsedPct: Math.min(100, view.pct),
+        usedLimit: view.used,
+        availableLimit: view.available,
+        cycleStart: inv.cycleStart,
+        cycleEnd: inv.cycleEnd,
+        dueDate: inv.dueDate,
+        dueMonth: inv.dueMonth,
+        dueInSelectedMonth: inv.dueMonth === month,
+      };
+    }),
     history: historyFor(ds, month),
     incomeDay: INCOME_DAY,
     timeline: timeline.events,
@@ -799,7 +871,16 @@ export function cardsWithRecurringCost(
       recByCard.set(tx.cardId, round2((recByCard.get(tx.cardId) ?? 0) + tx.amount));
     }
   }
-  return ds.cards.map((c) => ({ ...c, recurringCost: recByCard.get(c.id) ?? 0 }));
+  const connectedIds = new Set(
+    ds.accounts.filter((a) => a.pluggyId).map((a) => a.pluggyId as string),
+  );
+  return ds.cards.map((c) => ({
+    ...c,
+    recurringCost: recByCard.get(c.id) ?? 0,
+    // Conectado = existe conta da conexão com o mesmo id (o sync grava
+    // o cartão com id = pluggyId da conta de cartão).
+    connected: c.connected ?? connectedIds.has(c.id),
+  }));
 }
 
 /** Descrições distintas recentes (autocomplete do Adicionar), com teto. */
@@ -816,7 +897,8 @@ export function descriptionHints(
     seen.add(key);
     out.push({
       description: tx.description,
-      category: tx.category,
+      // Só categoria padrão vira sugestão; pendente não sugere nada.
+      category: canonicalCategory(tx.category) ?? '',
       channel: tx.channel,
       cardId: tx.cardId,
       accountLabel: tx.accountLabel,

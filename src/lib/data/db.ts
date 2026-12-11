@@ -1,4 +1,4 @@
-import type { BootstrapData, FinanceProvider } from '@/lib/data/provider';
+import type { BootstrapData, CategorizeResult, FinanceProvider } from '@/lib/data/provider';
 import type {
   AccountSummary,
   Card,
@@ -40,6 +40,10 @@ import {
   type ManualAccountKind,
 } from '@/lib/data/engine';
 import { detectRecurrences, normalizeDescription } from '@/lib/data/recurrence';
+import {
+  canonicalCategory,
+  isLearnableDescriptionKey,
+} from '@/lib/categories';
 
 /** App de usuário único: userId fixo até existir login multiusuário. */
 const USER_ID = 'default';
@@ -96,6 +100,7 @@ export class DbFinanceProvider implements FinanceProvider {
       pluggyItems,
       goals,
       physicalAssets,
+      investmentPositions,
       dismissedSuggestions,
       confirmedSuggestions,
     ] = await Promise.all([
@@ -112,6 +117,9 @@ export class DbFinanceProvider implements FinanceProvider {
       extras !== 'none' ? this.repo.listPluggyItems(USER_ID) : Promise.resolve([]),
       extras === 'all' ? this.repo.listCategoryGoals(USER_ID) : Promise.resolve([]),
       extras === 'all' ? this.repo.listPhysicalAssets(USER_ID) : Promise.resolve([]),
+      extras === 'all'
+        ? this.repo.listActiveInvestmentPositions(USER_ID)
+        : Promise.resolve([]),
       extras === 'all' ? this.repo.listDismissedSuggestions(USER_ID) : Promise.resolve([]),
       extras === 'all' ? this.repo.listConfirmedSuggestions(USER_ID) : Promise.resolve([]),
     ]);
@@ -125,6 +133,9 @@ export class DbFinanceProvider implements FinanceProvider {
       currencyCode: a.currencyCode,
       itemId: a.itemId,
       pluggyId: a.pluggyId || undefined,
+      bankKey: a.bankKey,
+      bankName: a.bankName,
+      bankCode: a.bankCode,
     }));
 
     // Mês corrente fora do intervalo (mês selecionado longe): uma
@@ -169,6 +180,31 @@ export class DbFinanceProvider implements FinanceProvider {
         name: a.name,
         type: a.type as PhysicalAsset['type'],
         value: a.value,
+      })),
+      // Só os campos da tela (code/isin/CNPJ do emissor ficam no banco).
+      investmentPositions: investmentPositions.map((pos) => ({
+        id: pos.id,
+        itemId: pos.itemId,
+        name: pos.name,
+        type: pos.type,
+        subtype: pos.subtype,
+        currencyCode: pos.currencyCode,
+        balance: pos.balance,
+        amount: pos.amount,
+        amountOriginal: pos.amountOriginal,
+        amountProfit: pos.amountProfit,
+        amountWithdrawal: pos.amountWithdrawal,
+        taxes: pos.taxes,
+        taxes2: pos.taxes2,
+        rate: pos.rate,
+        rateType: pos.rateType,
+        ratePeriodicity: pos.ratePeriodicity,
+        fixedAnnualRate: pos.fixedAnnualRate,
+        taxExempt: pos.taxExempt,
+        issuer: pos.issuer,
+        dueDate: pos.dueDate,
+        purchaseDate: pos.purchaseDate,
+        status: pos.status,
       })),
       dismissedSuggestions,
       confirmedSuggestions,
@@ -217,13 +253,17 @@ export class DbFinanceProvider implements FinanceProvider {
       ds.transactions.filter((t) => t.date.slice(0, 7) >= hintFrom && t.date.slice(0, 7) <= month),
       50,
     );
+    const pendingAll = ds.transactions.filter((t) => t.categoryPending);
     return {
       ...dashboard,
       month,
       transactions,
+      pendingCategorization: pendingAll.slice(0, 300),
+      pendingCategorizationCount: pendingAll.length,
       suggestions,
       accounts: accountsForDisplay(ds, todayISODate()),
       physicalAssets: ds.physicalAssets,
+      investmentPositions: ds.investmentPositions,
       pluggyCount: ds.pluggyItems.length,
       bills: {
         fixed: ds.fixedBills.filter((b) => b.isFixed),
@@ -260,9 +300,10 @@ export class DbFinanceProvider implements FinanceProvider {
   // ── Cartões ────────────────────────────────────────────────────────────
 
   async getCards(): Promise<Card[]> {
-    const [cards, txs] = await Promise.all([
+    const [cards, txs, accounts] = await Promise.all([
       this.repo.listCards(USER_ID),
       this.getTransactions(currentMonthKey()),
+      this.repo.listAccounts(USER_ID),
     ]);
     const recByCard = new Map<string, number>();
     for (const tx of txs) {
@@ -270,7 +311,14 @@ export class DbFinanceProvider implements FinanceProvider {
         recByCard.set(tx.cardId, round2((recByCard.get(tx.cardId) ?? 0) + tx.amount));
       }
     }
-    return cards.map((c) => ({ ...c, recurringCost: recByCard.get(c.id) ?? 0 }));
+    const connectedIds = new Set(
+      accounts.filter((a) => a.pluggyId).map((a) => a.pluggyId),
+    );
+    return cards.map((c) => ({
+      ...c,
+      recurringCost: recByCard.get(c.id) ?? 0,
+      connected: c.connected ?? connectedIds.has(c.id),
+    }));
   }
 
   async updateCard(
@@ -280,6 +328,14 @@ export class DbFinanceProvider implements FinanceProvider {
     const cards = await this.repo.listCards(USER_ID);
     const current = cards.find((c) => c.id === id);
     if (!current) throw new Error('Cartão não encontrado.');
+    // Cartão conectado: fechamento/vencimento vêm do banco — a UI nem
+    // oferece edição, e o servidor também recusa (defesa em profundidade).
+    const accounts = await this.repo.listAccounts(USER_ID);
+    if (accounts.some((a) => a.pluggyId && a.pluggyId === id)) {
+      throw new Error(
+        'Este cartão é conectado via Open Finance: o fechamento e o vencimento vêm do banco e não são editáveis aqui.',
+      );
+    }
     const next: Card = { ...current, ...patch };
     if (
       patch.closeDay !== undefined &&
@@ -538,6 +594,26 @@ export class DbFinanceProvider implements FinanceProvider {
     return { cardId: undefined, channel, accountLabel: account.name };
   }
 
+  /** Aprende descrição→categoria (tarefa 7) sem apagar flags da regra. */
+  private async learnCategory(
+    description: string,
+    category: string,
+    fallback?: { isRecurring?: boolean; isFixed?: boolean },
+  ): Promise<boolean> {
+    const key = normalizeDescription(description);
+    if (!isLearnableDescriptionKey(key)) return false;
+    const prev = (await this.repo.listRecurrenceRules(USER_ID)).find(
+      (r) => r.descriptionKey === key,
+    );
+    await this.repo.saveRecurrenceRule(USER_ID, {
+      descriptionKey: key,
+      isRecurring: prev?.isRecurring ?? fallback?.isRecurring ?? false,
+      isFixed: prev?.isFixed ?? fallback?.isFixed ?? false,
+      category,
+    });
+    return true;
+  }
+
   async createTransaction(input: {
     description: string;
     amount: number;
@@ -558,8 +634,10 @@ export class DbFinanceProvider implements FinanceProvider {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(input.date)) {
       throw new Error('A data precisa estar no formato AAAA-MM-DD.');
     }
-    const category = input.category.trim();
-    if (!category) throw new Error('Informe a categoria do lançamento.');
+    const category = canonicalCategory(input.category);
+    if (!category) {
+      throw new Error('Escolha uma das categorias padrão do Settle.');
+    }
     if (input.type !== 'DEBIT' && input.type !== 'CREDIT') {
       throw new Error('O tipo precisa ser receita ou despesa.');
     }
@@ -587,6 +665,10 @@ export class DbFinanceProvider implements FinanceProvider {
       manual: true,
     };
     await this.repo.upsertTransactions(USER_ID, [tx]);
+    await this.learnCategory(description, category, {
+      isRecurring: tx.isRecurring,
+      isFixed: tx.isFixed,
+    });
     if (input.isRecurring !== undefined || input.isFixed !== undefined) {
       await this.repo.saveTxFlag(USER_ID, {
         txId: tx.id,
@@ -627,8 +709,8 @@ export class DbFinanceProvider implements FinanceProvider {
     if (patch.date !== undefined && !/^\d{4}-\d{2}-\d{2}$/.test(patch.date)) {
       throw new Error('A data precisa estar no formato AAAA-MM-DD.');
     }
-    if (patch.category !== undefined && patch.category.trim() === '') {
-      throw new Error('A categoria não pode ficar vazia.');
+    if (patch.category !== undefined && !canonicalCategory(patch.category)) {
+      throw new Error('Escolha uma das categorias padrão do Settle.');
     }
     if (patch.type !== undefined && patch.type !== 'DEBIT' && patch.type !== 'CREDIT') {
       throw new Error('O tipo precisa ser receita ou despesa.');
@@ -660,7 +742,7 @@ export class DbFinanceProvider implements FinanceProvider {
       amount:
         patch.amount !== undefined ? Math.round(patch.amount * 100) / 100 : current.amount,
       date: patch.date ?? current.date,
-      category: patch.category?.trim() ?? current.category,
+      category: patch.category !== undefined ? (canonicalCategory(patch.category) as string) : current.category,
       ...instrument,
       type: patch.type ?? current.type,
       isRecurring: patch.isRecurring ?? current.isRecurring ?? false,
@@ -671,6 +753,12 @@ export class DbFinanceProvider implements FinanceProvider {
           : current.recurrenceSource,
     };
     await this.repo.saveTxOverride(USER_ID, updated);
+    if (patch.category !== undefined) {
+      await this.learnCategory(updated.description, updated.category, {
+        isRecurring: updated.isRecurring,
+        isFixed: updated.isFixed,
+      });
+    }
     if (patch.isRecurring !== undefined || patch.isFixed !== undefined) {
       await this.repo.saveTxFlag(USER_ID, {
         txId: id,
@@ -684,6 +772,67 @@ export class DbFinanceProvider implements FinanceProvider {
       });
     }
     return updated;
+  }
+
+  async categorizeTransaction(id: string, categoryInput: string): Promise<CategorizeResult> {
+    const category = canonicalCategory(categoryInput);
+    if (!category) {
+      throw new Error('Escolha uma das categorias padrão do Settle.');
+    }
+    const current = await this.findTransaction(id);
+    const key = normalizeDescription(current.description);
+    const learned = isLearnableDescriptionKey(key);
+
+    // Estado da fila ANTES da escolha (janela do sync: 12 meses para
+    // trás, 12 para frente; uma consulta de intervalo por escolha):
+    // iguais pendentes saem junto, sem pedir um por um o mesmo
+    // estabelecimento.
+    const ref = currentMonthKey();
+    const [base, rules, flags, overrides] = await Promise.all([
+      this.repo.listTransactionsRange(USER_ID, addMonths(ref, -12), addMonths(ref, 12)),
+      this.repo.listRecurrenceRules(USER_ID),
+      this.repo.listTxFlags(USER_ID),
+      this.repo.listTxOverrides(USER_ID),
+    ]);
+    const merged = mergeTransactions(base, rules, flags, overrides);
+    const equals = learned
+      ? merged.filter(
+          (tx) =>
+            tx.id !== id &&
+            tx.categoryPending &&
+            normalizeDescription(tx.description) === key,
+        )
+      : [];
+    const remainingPending =
+      merged.filter((tx) => tx.categoryPending && tx.id !== id).length - equals.length;
+
+    // Classificação, não edição do dado bancário: preserva tudo do
+    // lançamento (valor, data, instrumento — mesmo rótulo desconhecido)
+    // e grava a escolha como override, que vence sync e regra. Os
+    // iguais ganham override próprio: persistem mesmo antes da
+    // migração da coluna da regra.
+    const updated: Transaction = {
+      ...current,
+      category,
+      categoryPending: false,
+      bankCategory: undefined,
+    };
+    await this.repo.saveTxOverride(USER_ID, updated);
+    for (const tx of equals) {
+      await this.repo.saveTxOverride(USER_ID, {
+        ...tx,
+        category,
+        categoryPending: false,
+        bankCategory: undefined,
+      });
+    }
+    if (learned) {
+      await this.learnCategory(current.description, category, {
+        isRecurring: current.isRecurring,
+        isFixed: current.isFixed,
+      });
+    }
+    return { transaction: updated, appliedTo: equals.length, learned, remainingPending };
   }
 
   async deleteTransaction(id: string, ownerId?: string): Promise<void> {
@@ -796,6 +945,9 @@ export class DbFinanceProvider implements FinanceProvider {
       currencyCode: a.currencyCode,
       itemId: a.itemId,
       pluggyId: a.pluggyId || undefined,
+      bankKey: a.bankKey,
+      bankName: a.bankName,
+      bankCode: a.bankCode,
     }));
     const manualNames = accounts
       .filter((a) => parseManualSubtype(a.subtype))

@@ -14,6 +14,7 @@ import type {
   DescriptionHint,
   FixedBill,
   PaymentMethod,
+  InvestmentPosition,
   PhysicalAsset,
   RecurrenceSuggestion,
   Transaction,
@@ -45,10 +46,14 @@ export interface BootstrapResponse extends DashboardResponse {
   suggestions: RecurrenceSuggestion[];
   accounts: AccountSummary[];
   physicalAssets: PhysicalAsset[];
+  /** Posições contáveis (tarefa 11); ausente em resposta antiga = []. */
+  investmentPositions?: InvestmentPosition[];
   pluggyCount: number;
   bills: FixedBillsResponse;
   goals: CategoryGoal[];
   descriptionHints: DescriptionHint[];
+  pendingCategorization: Transaction[];
+  pendingCategorizationCount: number;
 }
 
 export interface TransactionsResponse {
@@ -161,6 +166,25 @@ export async function updateTransaction(
     { method: 'PATCH', body: JSON.stringify(patch) },
   );
   return transaction;
+}
+
+/** Categoriza na revisão da fila (POST /api/transactions/categorize):
+ * aprende a regra e aplica aos iguais pendentes. */
+export interface CategorizeResult {
+  transaction: Transaction;
+  appliedTo: number;
+  learned: boolean;
+  remainingPending: number;
+}
+
+export async function categorizeTransaction(
+  id: string,
+  category: string,
+): Promise<CategorizeResult> {
+  return apiFetch<CategorizeResult>('/api/transactions/categorize', {
+    method: 'POST',
+    body: JSON.stringify({ id, category }),
+  });
 }
 
 /** Exclui um lançamento manual (DELETE /api/transactions/[id]).

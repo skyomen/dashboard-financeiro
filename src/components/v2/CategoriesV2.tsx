@@ -14,13 +14,10 @@
  * `/api/category-goals` (G3). As 6 categorias fixas de despesa da v2
  * (Moradia, Mercado, Transporte, Assinaturas, Saúde, Lazer) aparecem
  * sempre — com R$ 0 quando não há gasto — para que a meta possa ser
- * definida antes mesmo do primeiro gasto; categorias de texto livre da
- * Pluggy aparecem como linhas próprias. Sem gasto e sem meta, o estado
- * vazio é honesto.
- *
- * Ícones: as categorias da Pluggy são texto livre; cada uma é mapeada
- * para um dos 7 ícones fixos da v2 (exato, depois por palavra-chave) com
- * fallback genérico — nunca "Receita" como fallback.
+ * definida antes mesmo do primeiro gasto. Tarefa 7: só categorias
+ * padrão têm meta; "A categorizar" (estado pendente) e os agregados do
+ * motor aparecem com o gasto honesto — para o total fechar — sem
+ * botão de meta. Sem gasto e sem meta, o estado vazio é honesto.
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { formatBRL } from '@/lib/month';
@@ -41,6 +38,7 @@ import {
   IconClose,
 } from './icons';
 import MoneyInput from './MoneyInput';
+import { canonicalCategory, PENDING_CATEGORY } from '@/lib/categories';
 import { Scrim, Sheet } from './Sheet';
 
 export interface CategoriesV2Props {
@@ -240,7 +238,8 @@ export default function CategoriesV2(props: CategoriesV2Props) {
             </p>
           ) : (
             rows.map((row) => {
-              const goal = goalForCategory(goals, row.name);
+              const isStandard = canonicalCategory(row.name) !== null;
+              const goal = isStandard ? goalForCategory(goals, row.name) : null;
               const { Icon, cls } = resolveCategory(row.name);
               const over = goal !== null && row.spent > goal;
               const pct = goal !== null && goal > 0
@@ -257,7 +256,13 @@ export default function CategoriesV2(props: CategoriesV2Props) {
                     <div style={{ flex: 1, minWidth: 0 }}>
                       <p style={{ fontSize: 16, fontWeight: 600 }}>{row.name}</p>
                       <p style={{ fontSize: 13, color: 'var(--ink-55)' }}>
-                        {goal !== null ? `${pct}% da meta usada` : 'Sem meta definida'}
+                        {row.name === PENDING_CATEGORY
+                          ? 'Aguardando você categorizar em Movimentações'
+                          : goal !== null
+                            ? `${pct}% da meta usada`
+                            : isStandard
+                              ? 'Sem meta definida'
+                              : 'Total do mês'}
                       </p>
                     </div>
                     <p className="amt" style={{ fontWeight: 700, fontSize: 16 }}>
@@ -275,7 +280,13 @@ export default function CategoriesV2(props: CategoriesV2Props) {
                       gap: 10,
                     }}
                   >
-                    {goal === null ? (
+                    {!isStandard ? (
+                      <p className="goal-status">
+                        {row.name === PENDING_CATEGORY
+                          ? 'Some daqui conforme você categoriza.'
+                          : 'Agrupamento automático do mês.'}
+                      </p>
+                    ) : goal === null ? (
                       <p className="goal-status">Sem meta — defina um teto mensal para acompanhar.</p>
                     ) : over ? (
                       <p className="goal-status over">
@@ -287,14 +298,16 @@ export default function CategoriesV2(props: CategoriesV2Props) {
                         {formatBRL(goal)}
                       </p>
                     )}
-                    <button
-                      type="button"
-                      className="open-pill"
-                      style={{ flex: 'none' }}
-                      onClick={() => openGoalSheet(row)}
-                    >
-                      {goal === null ? 'Definir meta' : 'Editar meta'}
-                    </button>
+                    {isStandard && (
+                      <button
+                        type="button"
+                        className="open-pill"
+                        style={{ flex: 'none' }}
+                        onClick={() => openGoalSheet(row)}
+                      >
+                        {goal === null ? 'Definir meta' : 'Editar meta'}
+                      </button>
+                    )}
                   </div>
                 </div>
               );

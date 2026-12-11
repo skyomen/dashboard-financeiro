@@ -9,10 +9,16 @@
  * X no canto superior esquerdo), integração Pluggy "N de 5" (barras
  * verdes para as conexões usadas, vazias para o resto, sem listar
  * conexões), lista de cartões com skin/limite/consumido, detalhe do
- * cartão em sheet (ciclo, fechamento/vencimento editáveis, fatura atual,
- * sync por cartão) e anel de limite total (consumido × disponível de
+ * cartão em sheet e anel de limite total (consumido × disponível de
  * todos os cartões) no lugar onde ficava o antigo mini-mapa de caixas
  * (removido em 2026-12-11 por decisão do Meykson).
+ *
+ * Rodada 3.7 (tarefas 4–6): cartão CONECTADO não tem edição manual de
+ * fechamento/vencimento (vem do banco), mostra Limite total + Limite
+ * ajustado + consumido + disponível, banco identificado com cor/logo
+ * automáticos e layout sem quebra bagunçada. Cartão manual continua
+ * editável. Lista, detalhe, anel e Home leem os mesmos números via
+ * cardLimitView (limite efetivo = ajustado quando existe).
  *
  * Zero dados fictícios: cartões de GET /api/cards, fatura/consumo do mês
  * de GET /api/dashboard (summary.cards), conexões de GET /api/pluggy/items
@@ -40,8 +46,8 @@ import { createCard,
   type PluggyItem, friendlyError, isFriendlyErrorMessage } from '@/lib/v2/api';
 import PluggyConnectLauncher from '@/components/PluggyConnectLauncher';
 import { OpenFinanceLogo, OpenFinanceSymbol } from './OpenFinanceLogo';
-import { bankLogoSrc, brandLogo } from './cardLogos';
-import { cardSkin } from './HomeV2';
+import { BankMark, brandLogo, cardPresentation } from './cardLogos';
+import { cardLimitView } from '@/lib/card-limits';
 import { IconCheck, IconClose } from './icons';
 import { parseBRLInput } from '@/lib/money';
 import MoneyInput from './MoneyInput';
@@ -92,19 +98,35 @@ function formatLastSync(iso?: string | null): string {
   return dateBR(new Date(iso).toISOString().slice(0, 10));
 }
 
+/**
+ * Rótulo do ciclo em uma linha. Conectado sem fechamento informado:
+ * diz isso com honestidade, sem inventar dia. Manual sempre tem os
+ * dois dias (cadastro exige).
+ */
+function cycleLabel(card: Card, connected: boolean): string {
+  const closeKnown = card.closeDay > 0 && card.closeDayKnown !== false;
+  if (closeKnown && card.dueDay > 0) return `Fecha ${card.closeDay} · vence ${card.dueDay}`;
+  if (card.dueDay > 0)
+    return connected
+      ? `Vence ${card.dueDay} · fechamento não informado`
+      : `Vence ${card.dueDay}`;
+  if (closeKnown) return `Fecha ${card.closeDay} · vencimento não informado`;
+  return connected ? 'Ciclo não informado pelo banco' : 'Ciclo a definir';
+}
+
 type SheetId = 'add' | 'manual' | 'pluggy' | null;
 
 /**
  * Anel de limite total dos cartões (substitui o mini-mapa de caixas).
  *
- * Definições — as mesmas da lista/detalhe, sem fonte nova:
- * - limite total = soma de `card.limit` dos cartões com limite > 0;
- * - consumido = soma do `used` de cada cartão exatamente como a lista
- *   calcula (`limit × limitUsedPct / 100`, com o pct do summary.cards
- *   já limitado a 100 no servidor). Cartão sem limite informado não
- *   tem `used` na lista (mostra "Editar"), mas o consumo dele não é
- *   escondido: entra pelo `invoiceTotal` do mesmo summary e é
- *   sinalizado na nota abaixo do anel;
+ * Definições — as mesmas da lista/detalhe/Home, via cardLimitView:
+ * - limite total = soma do limite EFETIVO de cada cartão (o "Limite
+ *   ajustado" quando o cliente personalizou o teto — é o teto real de
+ *   uso e o valor com o qual consumido+disponível fecham; decisão do
+ *   Meykson na tarefa 4), senão o limite total do banco/manual;
+ * - consumido = consumido real do banco no conectado; fatura do mês
+ *   no manual. Cartão sem limite informado não esconde o consumo:
+ *   entra pelo consumido/fatura e é sinalizado na nota abaixo do anel;
  * - disponível = limite − consumido, exibido como é: se o consumido
  *   passar do limite informado (só acontece pelo consumo sem limite,
  *   já que o pct da lista trava em 100), o disponível aparece
@@ -279,24 +301,34 @@ export default function CardsV2(props: CardsV2Props) {
     for (const a of accounts) if (a.pluggyId) m.set(a.pluggyId, a);
     return m;
   }, [accounts]);
-  // Totais do anel de limite: mesma fonte da lista (cards + summary.cards
-  // já carregados — nenhuma chamada nova). Ver definições em LimitRing.
+  // Totais do anel de limite: mesma visão da lista/detalhe/Home
+  // (cardLimitView — limite efetivo = ajustado quando existe).
   const limitTotals = useMemo(() => {
     let totalLimit = 0;
     let totalUsed = 0;
     let usedNoLimit = 0;
     for (const card of cards) {
       const inv = invoiceByCard.get(card.id);
-      if (card.limit > 0) {
-        totalLimit += card.limit;
-        totalUsed += inv ? (card.limit * inv.limitUsedPct) / 100 : 0;
-      } else if (inv && inv.invoiceTotal > 0) {
-        usedNoLimit += inv.invoiceTotal;
-        totalUsed += inv.invoiceTotal;
+      const account = accountByCardId.get(card.id);
+      const view = cardLimitView({
+        limit: card.limit,
+        totalLimit: card.totalLimit,
+        adjustedLimit: card.adjustedLimit,
+        usedLimit: card.usedLimit,
+        availableLimit: card.availableLimit,
+        connectedBalance: account?.balance,
+        invoiceTotal: inv?.invoiceTotal,
+      });
+      if (view.hasLimit) {
+        totalLimit += view.limit;
+        totalUsed += view.used;
+      } else if (view.used > 0) {
+        usedNoLimit += view.used;
+        totalUsed += view.used;
       }
     }
     return { totalLimit, totalUsed, usedNoLimit };
-  }, [cards, invoiceByCard]);
+  }, [cards, invoiceByCard, accountByCardId]);
   const itemById = useMemo(() => new Map(items.map((i) => [i.itemId, i])), [items]);
   const activeItems = useMemo(() => items.filter((i) => i.status === 'ACTIVE'), [items]);
   const pluggyUsed = Math.min(activeItems.length, PLUGGY_LIMIT);
@@ -339,7 +371,7 @@ export default function CardsV2(props: CardsV2Props) {
   );
 
   const handleSync = useCallback(
-    async (card: Card) => {
+    async (card: Card, silent = false) => {
       const itemId = accountByCardId.get(card.id)?.itemId;
       if (!itemId || syncingId) return;
       setSyncingId(card.id);
@@ -353,9 +385,9 @@ export default function CardsV2(props: CardsV2Props) {
         if (syncedTimer.current) window.clearTimeout(syncedTimer.current);
         syncedTimer.current = window.setTimeout(() => setSyncedId(null), 2200);
         await Promise.all([loadAll(), onRefresh()]);
-        onToast('Cartão sincronizado.');
+        if (!silent) onToast('Cartão sincronizado.');
       } catch (err) {
-        onToast(friendlyError(err, 'Falha na sincronização.'));
+        if (!silent) onToast(friendlyError(err, 'Falha na sincronização.'));
       } finally {
         setSyncingId(null);
       }
@@ -363,7 +395,28 @@ export default function CardsV2(props: CardsV2Props) {
     [accountByCardId, syncingId, loadAll, onRefresh, onToast],
   );
 
-  /* ── Detalhe: edição de fechamento/vencimento ── */
+  // Cartão conectado sincronizado antes da rodada 3.7 (sem limite/
+  // banco gravados): atualiza UMA vez ao abrir Cartões, sem pedir
+  // nada manual. Depois do sync os campos existem e isto não repete.
+  const autoSyncedRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    if (!visible || syncingId) return;
+    const stale = cards.find((c) => {
+      const account = accountByCardId.get(c.id);
+      return (
+        account?.itemId &&
+        !autoSyncedRef.current.has(account.itemId) &&
+        (c.limit <= 0 || !c.bankKey)
+      );
+    });
+    const itemId = stale ? accountByCardId.get(stale.id)?.itemId : undefined;
+    if (stale && itemId) {
+      autoSyncedRef.current.add(itemId);
+      void handleSync(stale, true);
+    }
+  }, [visible, cards, accountByCardId, syncingId, handleSync]);
+
+  /* ── Detalhe: edição de fechamento/vencimento (só cartão manual) ── */
   const [editClose, setEditClose] = useState('');
   const [editDue, setEditDue] = useState('');
   const [savingCycle, setSavingCycle] = useState(false);
@@ -545,9 +598,17 @@ export default function CardsV2(props: CardsV2Props) {
           ) : (
             cards.map((card) => {
               const inv = invoiceByCard.get(card.id);
-              const used = inv && card.limit > 0 ? (card.limit * inv.limitUsedPct) / 100 : 0;
-              const pct = inv && card.limit > 0 ? Math.round(inv.limitUsedPct) : 0;
-              const bankSrc = bankLogoSrc(card.gradient);
+              const account = accountByCardId.get(card.id);
+              const pres = cardPresentation(card, account);
+              const view = cardLimitView({
+                limit: card.limit,
+                totalLimit: card.totalLimit,
+                adjustedLimit: card.adjustedLimit,
+                usedLimit: card.usedLimit,
+                availableLimit: card.availableLimit,
+                connectedBalance: account?.balance,
+                invoiceTotal: inv?.invoiceTotal,
+              });
               const brand = brandLogo(card.variant);
               return (
                 <button
@@ -556,53 +617,47 @@ export default function CardsV2(props: CardsV2Props) {
                   key={card.id}
                   onClick={() => setSelected(card)}
                 >
-                  <span className={`mini-card ${cardSkin(card.gradient)}`}>
-                    {/* TAREFA 6 · F6: logos em imagem, como na prévia —
-                        logo do banco em cima, bandeira embaixo à direita.
-                        Antes era texto ("NUBANK" / "Ultravioleta") e o
-                        chip amarelo (::after) cobria o texto da variant. */}
-                    {bankSrc ? (
-                      <span className="mc-logo" data-bank={card.gradient}>
-                        <img src={bankSrc} alt={card.name.split('·')[0].trim()} />
-                      </span>
-                    ) : (
-                      <span
-                        className="mc-logo"
-                        style={{ fontSize: 10, fontWeight: 800, color: '#fff', letterSpacing: '.06em', textTransform: 'uppercase' }}
-                      >
-                        {card.name.split('·')[0].trim()}
-                      </span>
-                    )}
+                  <span className="mini-card" style={{ background: pres.background }}>
+                    <BankMark presentation={pres} />
                     {brand ? (
                       <span className={`mc-brand ${brand.cls}`}>
                         <img src={brand.src} alt={brand.alt} />
                       </span>
                     ) : (
                       <span className="mc-brand" style={{ fontSize: 9.5, fontWeight: 700, color: 'rgba(255,255,255,.9)' }}>
-                        {card.variant || `final ${card.last4}`}
+                        {pres.variantLabel || `•• ${card.last4}`}
                       </span>
                     )}
                   </span>
                   <span className="grow">
                     <span className="n" style={{ display: 'block' }}>
-                      {card.name}
+                      {pres.displayName}
                     </span>
                     <span className="s" style={{ display: 'block' }}>
-                      {card.limit > 0
-                        ? `Fecha dia ${card.closeDay} · vence dia ${card.dueDay} · ${pct}% do limite`
-                        : 'Limite a definir · toque para editar o ciclo'}
+                      {view.hasLimit
+                        ? cycleLabel(card, pres.connected)
+                        : pres.connected
+                          ? `${cycleLabel(card, true)} · limite não informado pelo banco`
+                          : 'Limite a definir · toque para editar o ciclo'}
                     </span>
-                    {card.limit > 0 && (
+                    {view.hasLimit && (
                       <span className="bar" style={{ display: 'block' }}>
-                        <i style={{ width: `${pct}%` }} />
+                        <i style={{ width: `${Math.min(100, view.pct)}%` }} />
                       </span>
                     )}
                   </span>
-                  {card.limit > 0 ? (
+                  {view.hasLimit ? (
                     <span className="ccard-amt" style={{ textAlign: 'right' }}>
-                      <span style={{ display: 'block', fontWeight: 700 }}>{formatBRL(used)}</span>
-                      <span style={{ display: 'block', fontSize: 12.5, color: 'var(--ink-55)' }}>
-                        de {formatBRL(card.limit)}
+                      <span style={{ display: 'block', fontWeight: 700 }}>{formatBRL(view.used)}</span>
+                      <span className="amt-sub" style={{ display: 'block', fontSize: 12.5, color: 'var(--ink-55)' }}>
+                        de {formatBRL(view.limit)} · {view.pct}%
+                      </span>
+                    </span>
+                  ) : pres.connected ? (
+                    <span className="ccard-amt" style={{ textAlign: 'right' }}>
+                      <span style={{ display: 'block', fontWeight: 700 }}>{formatBRL(view.used)}</span>
+                      <span className="amt-sub" style={{ display: 'block', fontSize: 12.5, color: 'var(--ink-55)' }}>
+                        consumido
                       </span>
                     </span>
                   ) : (
@@ -764,149 +819,194 @@ export default function CardsV2(props: CardsV2Props) {
           (() => {
             const selected = detailCard;
             const inv = invoiceByCard.get(selected.id);
-            const used = inv && selected.limit > 0 ? (selected.limit * inv.limitUsedPct) / 100 : 0;
-            const pct = inv && selected.limit > 0 ? Math.round(inv.limitUsedPct) : 0;
-            const avail = selected.limit > 0 ? selected.limit - used : 0;
-            const bankSrc = bankLogoSrc(selected.gradient);
+            const account = accountByCardId.get(selected.id);
+            const pres = cardPresentation(selected, account);
+            const connected = pres.connected;
+            const view = cardLimitView({
+              limit: selected.limit,
+              totalLimit: selected.totalLimit,
+              adjustedLimit: selected.adjustedLimit,
+              usedLimit: selected.usedLimit,
+              availableLimit: selected.availableLimit,
+              connectedBalance: account?.balance,
+              invoiceTotal: inv?.invoiceTotal,
+            });
             const brand = brandLogo(selected.variant);
             const range = cycleRange(selected, month);
-            const account = accountByCardId.get(selected.id);
             const item = account?.itemId ? itemById.get(account.itemId) : undefined;
             const isSyncing = syncingId === selected.id;
             const isSynced = syncedId === selected.id;
+            const closeKnown = selected.closeDay > 0 && selected.closeDayKnown !== false;
             return (
               <>
                 <div className="sheet-scroll">
                   <div className="grab" />
-                  <div className={`big-card cc-${selected.gradient}`}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', position: 'relative', zIndex: 1 }}>
-                    {/* TAREFA 6 · F6: logo do banco em imagem (prévia) no
-                        lugar do nome em texto; sem logo, o nome em texto. */}
-                    {bankSrc ? (
-                      <span className="mc-logo" data-bank={selected.gradient}>
-                        <img src={bankSrc} alt={selected.name.split('·')[0].trim()} />
+                  <div className="big-card" style={{ background: pres.background }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12, position: 'relative', zIndex: 1 }}>
+                      <BankMark presentation={pres} size="big" />
+                      <span style={{ fontSize: 11.5, fontWeight: 700, letterSpacing: '.14em', textTransform: 'uppercase', opacity: 0.92, textAlign: 'right', whiteSpace: 'nowrap' }}>
+                        {pres.variantLabel}
                       </span>
-                    ) : (
-                      <span style={{ fontSize: 11.5, fontWeight: 700, letterSpacing: '.14em', textTransform: 'uppercase', opacity: 0.92 }}>
-                        {selected.name.split('·')[0].trim()}
+                    </div>
+                    <div className="bc-chip" />
+                    <p className="bc-num">•••• •••• •••• {selected.last4 || '••••'}</p>
+                    <p style={{ fontSize: 13.5, fontWeight: 600, opacity: 0.92, position: 'relative', zIndex: 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: '72%' }}>
+                      {pres.displayName}
+                    </p>
+                    {brand && (
+                      <span className={`mc-brand ${brand.cls}`}>
+                        <img src={brand.src} alt={brand.alt} />
                       </span>
                     )}
-                    <span style={{ fontSize: 11.5, fontWeight: 700, letterSpacing: '.14em', textTransform: 'uppercase', opacity: 0.92 }}>
-                      {selected.variant || ''}
-                    </span>
                   </div>
-                  <div className="bc-chip" />
-                  <p className="bc-num">•••• •••• •••• {selected.last4 || '••••'}</p>
-                  <p style={{ fontSize: 13.5, fontWeight: 600, opacity: 0.92, position: 'relative', zIndex: 1 }}>
-                    {selected.name}
-                  </p>
-                  {brand && (
-                    <span className={`mc-brand ${brand.cls}`}>
-                      <img src={brand.src} alt={brand.alt} />
-                    </span>
-                  )}
-                </div>
 
-                <div className="kv">
-                  <span>Ciclo da fatura</span>
-                  <strong>{formatCycleRange(range.start, range.end)}</strong>
-                </div>
-                <div className="kv">
-                  <span>Dia de fechamento</span>
-                  <strong>dia {selected.closeDay || '—'}</strong>
-                </div>
-                <div className="kv">
-                  <span>Vencimento</span>
-                  <strong>
-                    dia {selected.dueDay || '—'}
-                    {inv ? ` · ${dateBR(inv.dueDate)}` : ''}
-                  </strong>
-                </div>
-                <div className="kv">
-                  <span>Limite</span>
-                  <strong>{selected.limit > 0 ? formatBRL(selected.limit) : 'não informado'}</strong>
-                </div>
-                <div className="kv">
-                  <span>Limite consumido</span>
-                  <strong>
-                    {selected.limit > 0 ? `${formatBRL(used)} · ${pct}%` : '—'}
-                  </strong>
-                </div>
-                {selected.limit > 0 && (
-                  <>
-                    <div className="bar" style={{ margin: '12px 0 4px' }}>
-                      <i style={{ width: `${pct}%` }} />
+                  <div className="kv">
+                    <span>Ciclo da fatura</span>
+                    <strong>{closeKnown ? formatCycleRange(range.start, range.end) : 'não informado pelo banco'}</strong>
+                  </div>
+                  <div className="kv">
+                    <span>Dia de fechamento</span>
+                    <strong>{closeKnown ? `dia ${selected.closeDay}` : 'não informado pelo banco'}</strong>
+                  </div>
+                  <div className="kv">
+                    <span>Vencimento</span>
+                    <strong>
+                      {selected.dueDay > 0
+                        ? `dia ${selected.dueDay}${inv ? ` · ${dateBR(inv.dueDate)}` : ''}`
+                        : 'não informado pelo banco'}
+                    </strong>
+                  </div>
+                  {/* Limites (tarefa 4): conectado mostra Limite total e,
+                      quando existe, o Limite ajustado — consumido e
+                      disponível fecham com o ajustado. Sem ajustado,
+                      só o total. Manual: um limite só. */}
+                  {connected && view.totalLimit ? (
+                    <div className="kv">
+                      <span>Limite total</span>
+                      <strong>{formatBRL(view.totalLimit)}</strong>
                     </div>
-                    <p style={{ fontSize: 13, color: 'var(--ink-55)' }}>
-                      Disponível: {formatBRL(avail)} · o consumido é liberado conforme as faturas são pagas.
-                    </p>
-                  </>
-                )}
-
-                {item ? (
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginTop: 16, background: 'rgba(255,255,255,.06)', border: '1px solid rgba(255,255,255,.09)', borderRadius: 16, padding: '13px 15px' }}>
-                    <span className="sync-dot" />
-                    <div style={{ flex: 1, minWidth: 0 }}>
-                      <p style={{ fontSize: 14.5, fontWeight: 600 }}>Conectado via Open Finance</p>
-                      <p style={{ fontSize: 13, color: 'var(--ink-55)' }}>
-                        Última sincronização: {formatLastSync(item.lastSyncAt)}
+                  ) : null}
+                  {connected && view.adjustedLimit ? (
+                    <div className="kv">
+                      <span>Limite ajustado</span>
+                      <strong>{formatBRL(view.adjustedLimit)}</strong>
+                    </div>
+                  ) : null}
+                  {!connected || (!view.totalLimit && !view.adjustedLimit) ? (
+                    <div className="kv">
+                      <span>Limite</span>
+                      <strong>{view.hasLimit ? formatBRL(view.limit) : 'não informado'}</strong>
+                    </div>
+                  ) : null}
+                  <div className="kv">
+                    <span>Limite consumido</span>
+                    <strong>
+                      {view.hasLimit ? `${formatBRL(view.used)} · ${view.pct}%` : formatBRL(view.used)}
+                    </strong>
+                  </div>
+                  <div className="kv">
+                    <span>Disponível</span>
+                    <strong>{view.hasLimit ? formatBRL(view.available) : '—'}</strong>
+                  </div>
+                  {connected && selected.minimumPayment ? (
+                    <div className="kv">
+                      <span>Pagamento mínimo</span>
+                      <strong>{formatBRL(selected.minimumPayment)}</strong>
+                    </div>
+                  ) : null}
+                  {connected && selected.additionalLast4?.length ? (
+                    <div className="kv">
+                      <span>Cartão adicional</span>
+                      <strong>final {selected.additionalLast4.join(', final ')}</strong>
+                    </div>
+                  ) : null}
+                  {view.hasLimit && (
+                    <>
+                      <div className="bar" style={{ margin: '12px 0 4px' }}>
+                        <i style={{ width: `${Math.min(100, view.pct)}%` }} />
+                      </div>
+                      <p className="kv-note">
+                        {view.adjustedLimit
+                          ? 'Consumido e disponível fecham com o Limite ajustado, o teto que você definiu no banco. '
+                          : ''}
+                        O consumido é liberado conforme as faturas são pagas.
                       </p>
+                    </>
+                  )}
+
+                  {connected ? (
+                    <div className="sync-card">
+                      <span className="sync-dot" />
+                      <div className="sync-text">
+                        <p className="sync-title">Conectado via Open Finance</p>
+                        <p className="sync-sub">
+                          Última sincronização: {formatLastSync(item?.lastSyncAt)}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        className={`open-pill sync-btn${isSyncing ? ' syncing' : ''}${isSynced ? ' done' : ''}`}
+                        onClick={() => void handleSync(selected)}
+                        disabled={isSyncing || !account?.itemId}
+                        style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}
+                      >
+                        <span className="sync-ic">
+                          {isSynced ? (
+                            <IconCheck />
+                          ) : (
+                            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
+                              <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+                              <path d="M21 3v6h-6" />
+                            </svg>
+                          )}
+                        </span>
+                        {isSyncing ? 'Sincronizando…' : isSynced ? 'Sincronizado' : 'Sincronizar'}
+                      </button>
                     </div>
-                    <button
-                      type="button"
-                      className={`open-pill sync-btn${isSyncing ? ' syncing' : ''}${isSynced ? ' done' : ''}`}
-                      onClick={() => void handleSync(selected)}
-                      disabled={isSyncing}
-                      style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}
-                    >
-                      <span className="sync-ic">
-                        {isSynced ? (
-                          <IconCheck />
-                        ) : (
-                          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
-                            <path d="M21 12a9 9 0 1 1-2.64-6.36" />
-                            <path d="M21 3v6h-6" />
-                          </svg>
-                        )}
-                      </span>
-                      {isSyncing ? 'Sincronizando…' : isSynced ? 'Sincronizado' : 'Sincronizar'}
-                    </button>
-                  </div>
-                ) : (
-                  <p style={{ fontSize: 13, color: 'var(--ink-55)', marginTop: 14 }}>
-                    Cartão sem conexão com o banco — atualizado manualmente.
+                  ) : (
+                    <p style={{ fontSize: 13, color: 'var(--ink-55)', marginTop: 14 }}>
+                      Cartão sem conexão com o banco — atualizado manualmente.
+                    </p>
+                  )}
+
+                  <p style={{ fontSize: 15, fontWeight: 700, margin: '18px 0 2px' }}>
+                    Fatura atual: {formatBRL(inv ? inv.invoiceTotal : 0)}
                   </p>
-                )}
-
-                <p style={{ fontSize: 15, fontWeight: 700, margin: '18px 0 2px' }}>
-                  Fatura atual: {formatBRL(inv ? inv.invoiceTotal : 0)}
-                </p>
-                <p style={{ fontSize: 13, color: 'var(--ink-55)' }}>
-                  {inv
-                    ? `Vence em ${dateBR(inv.dueDate)} · ciclo ${formatCycleRange(range.start, range.end)}`
-                    : 'Sem fatura neste mês.'}
-                </p>
-
+                  <p style={{ fontSize: 13, color: 'var(--ink-55)' }}>
+                    {inv
+                      ? `Vence em ${dateBR(inv.dueDate)}${closeKnown ? ` · ciclo ${formatCycleRange(range.start, range.end)}` : ''}`
+                      : 'Sem fatura neste mês.'}
+                  </p>
                 </div>
+                {/* Rodapé: conectado NÃO tem edição de ciclo (vem do
+                    banco) — só Fechar. Manual mantém Fecha/Vence. */}
                 <div className="sheet-foot">
-                  <div className="frow">
-                    <div className="field">
-                      <label htmlFor="cd-close">Fecha dia</label>
-                      <input id="cd-close" type="number" min={1} max={31} value={editClose} onChange={(e) => setEditClose(e.target.value)} />
-                    </div>
-                    <div className="field">
-                      <label htmlFor="cd-due">Vence dia</label>
-                      <input id="cd-due" type="number" min={1} max={31} value={editDue} onChange={(e) => setEditDue(e.target.value)} />
-                    </div>
-                  </div>
-                  <div style={{ display: 'flex', gap: 10 }}>
-                    <button type="button" className="cta ghosty" style={{ flex: 1 }} onClick={() => setSelected(null)}>
+                  {connected ? (
+                    <button type="button" className="cta ghosty" style={{ width: '100%' }} onClick={() => setSelected(null)}>
                       Fechar
                     </button>
-                    <button type="button" className="cta" style={{ flex: 1.4 }} onClick={() => void saveCycle()} disabled={savingCycle}>
-                      {savingCycle ? 'Salvando…' : 'Salvar ciclo'}
-                    </button>
-                  </div>
+                  ) : (
+                    <>
+                      <div className="frow">
+                        <div className="field">
+                          <label htmlFor="cd-close">Fecha dia</label>
+                          <input id="cd-close" type="number" min={1} max={31} value={editClose} onChange={(e) => setEditClose(e.target.value)} />
+                        </div>
+                        <div className="field">
+                          <label htmlFor="cd-due">Vence dia</label>
+                          <input id="cd-due" type="number" min={1} max={31} value={editDue} onChange={(e) => setEditDue(e.target.value)} />
+                        </div>
+                      </div>
+                      <div style={{ display: 'flex', gap: 10 }}>
+                        <button type="button" className="cta ghosty" style={{ flex: 1 }} onClick={() => setSelected(null)}>
+                          Fechar
+                        </button>
+                        <button type="button" className="cta" style={{ flex: 1.4 }} onClick={() => void saveCycle()} disabled={savingCycle}>
+                          {savingCycle ? 'Salvando…' : 'Salvar ciclo'}
+                        </button>
+                      </div>
+                    </>
+                  )}
                 </div>
                 <div className="sheet-topblur" aria-hidden />
               </>

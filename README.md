@@ -71,7 +71,7 @@ Tempo estimado: 30–45 minutos. Tudo abaixo usa plano gratuito. Você vai preci
 ### Passo 6 — Webhook da Pluggy (para os dados atualizarem sozinhos)
 
 1. No painel da Pluggy (aplicação → **Webhooks**), cadastre `https://<seu-domínio>/api/pluggy/webhook` com o mesmo `PLUGGY_WEBHOOK_SECRET` do Passo 3.
-2. No app, abra a **tela de Cartões** (ícone no topo da Home) e toque em **Adicionar via OpenFinance**: conecte pelo widget escolhendo **MeuPluggy** (não o banco direto, não o Sandbox) e autorize. Pronto: contas e transações passam a sincronizar e o dashboard lê do banco.
+2. No app, abra a **tela de Cartões** (ícone no topo da Home) e toque em **Adicionar via OpenFinance**: o widget já abre direto no conector **MeuPluggy** (o servidor descobre o conector e pula a lista de instituições; banco direto não entra no plano gratuito). Aceite os termos e autorize na sua conta Meu Pluggy — esse login é parte do fluxo gratuito e não dá para pular sem plano pago; no iPhone, a autorização pode abrir em outra guia do Safari e voltar ao app ao concluir. Pronto: contas, cartões, transações e posições de investimento passam a sincronizar e o dashboard lê do banco.
 
 ### Passo 7 — Conferir se deu tudo certo
 

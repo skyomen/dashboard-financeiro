@@ -380,3 +380,107 @@
   font-size: 14.5px;
   line-height: 1.5;
 }
+
+/* ── Rodada 3.7 · tarefas 5–6: marca do banco, layout do card ──
+   Wordmark desenhado (banco sem PNG oficial no app): texto da marca
+   em branco sobre a cor do banco; .big é o cartão do detalhe. */
+.v2 .mc-wordmark {
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: .04em;
+  color: #fff;
+  text-shadow: 0 1px 3px rgba(0,0,0,.35);
+  max-width: 64px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.v2 .mc-wordmark.big { font-size: 17px; max-width: 180px; }
+.v2 .big-card .mc-wordmark { position: static; padding: 0; }
+
+/* Lista de cartões: nome e subtítulo em UMA linha com truncamento
+   elegante — nome longo de banco/cartão não quebra o card (390px). */
+.v2 .ccard .n,
+.v2 .ccard .s {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.v2 .ccard-amt { flex: none; }
+.v2 .ccard-amt .amt-sub { white-space: nowrap; }
+
+/* Card "Conectado via Open Finance" do detalhe: hierarquia em duas
+   linhas curtas (título / última sincronização), botão fixo à
+   direita sem espremer o texto; truncamento em vez de quebra
+   bagunçada quando o nome/tempo é longo. */
+.v2 .sync-card {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  column-gap: 12px;
+  row-gap: 12px;
+  margin-top: 16px;
+  background: rgba(255,255,255,.06);
+  border: 1px solid rgba(255,255,255,.09);
+  border-radius: 16px;
+  padding: 13px 15px;
+}
+.v2 .sync-card .sync-text { flex: 1; min-width: 0; }
+.v2 .sync-card .sync-title {
+  font-size: 14.5px;
+  font-weight: 600;
+  line-height: 1.3;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.v2 .sync-card .sync-sub {
+  font-size: 13px;
+  color: var(--ink-55);
+  line-height: 1.35;
+  margin-top: 2px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.v2 .sync-card .sync-btn { grid-column: 1 / -1; justify-self: end; }
+
+/* Detalhe: valores do kv não quebram; rótulo pode truncar. */
+.v2 .kv span { min-width: 0; }
+.v2 .kv strong { white-space: nowrap; flex: none; }
+.v2 .kv-note {
+  font-size: 13px;
+  color: var(--ink-55);
+  line-height: 1.5;
+  margin-top: 10px;
+}
+
+/* Lista de cartões em 390px: mini um pouco menor e fontes enxutas
+   para nome ("Nubank Ultravioleta") e subtítulo caberem em uma linha
+   ao lado do valor, sem truncar o essencial. */
+.v2 .ccard { gap: 11px; padding: 15px; }
+.v2 .ccard .mini-card { width: 58px; height: 42px; }
+.v2 .ccard .mini-card::after { top: 24px; }
+.v2 .ccard .n { font-size: 15px; }
+.v2 .ccard .s { font-size: 12.5px; }
+.v2 .ccard-amt > span:first-child { font-size: 14.5px; white-space: nowrap; }
+
+/* Estrutura do card da lista: mini à esquerda; nome na primeira
+   linha (largura toda), ciclo e valor na segunda, barra na terceira.
+   Nome longo trunca com reticências sem empurrar o valor. */
+.v2 .ccard {
+  display: grid;
+  grid-template-columns: 58px minmax(0, 1fr) auto;
+  column-gap: 12px;
+  row-gap: 3px;
+  align-items: center;
+}
+.v2 .ccard .mini-card { grid-row: 1 / span 3; }
+.v2 .ccard .grow { display: contents; }
+.v2 .ccard .n { grid-column: 2 / -1; grid-row: 1; }
+.v2 .ccard .s { grid-column: 2; grid-row: 2; align-self: start; padding-top: 2px; font-size: 12px; }
+.v2 .ccard .ccard-amt, .v2 .ccard .open-pill {
+  grid-column: 3; grid-row: 2; align-self: start;
+}
+.v2 .ccard .ccard-amt .amt-sub { font-size: 11.5px !important; }
+.v2 .ccard .bar { grid-column: 2 / -1; grid-row: 3; margin-top: 5px; }

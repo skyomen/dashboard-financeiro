@@ -33,11 +33,13 @@ import type {
   AccountSummary,
   CategoryGoal,
   DescriptionHint,
+  InvestmentPosition,
   PhysicalAsset,
   RecurrenceSuggestion,
   Transaction,
 } from '@/lib/types';
 import {
+  categorizeTransaction as categorizeTransactionApi,
   deleteTransaction as deleteTransactionApi,
   fetchBootstrap,
   fetchProfile,
@@ -49,6 +51,7 @@ import {
   friendlyError,
 } from '@/lib/v2/api';
 import { loadPrefs, savePrefs, type V2Prefs } from '@/lib/v2/prefs';
+import { normalizeDescription } from '@/lib/data/recurrence';
 import AnalysisDeck from './AnalysisDeck';
 import AnalysisV2 from './AnalysisV2';
 import AddTransactionSheet from './AddTransactionSheet';
@@ -83,8 +86,15 @@ export default function V2Shell() {
   const [data, setData] = useState<DashboardResponse | null>(null);
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [suggestions, setSuggestions] = useState<RecurrenceSuggestion[]>([]);
+  // Fila de categorização (tarefa 7): pendentes de todos os meses da
+  // janela, não só do mês selecionado.
+  const [pendingCategorization, setPendingCategorization] = useState<Transaction[]>([]);
+  const [pendingCategorizationCount, setPendingCategorizationCount] = useState(0);
   const [accounts, setAccounts] = useState<AccountSummary[]>([]);
   const [physicalAssets, setPhysicalAssets] = useState<PhysicalAsset[]>([]);
+  // Posições de investimento contáveis (tarefa 11) — Home, Patrimônio,
+  // Análise e deck leem daqui, com o computeWealth único.
+  const [investmentPositions, setInvestmentPositions] = useState<InvestmentPosition[]>([]);
   // null = ainda não sabemos (carregando ou falha): o card da Pluggy só
   // aparece com ZERO conexões conhecidas; havendo conexão, nunca aparece
   // (regra do usuário, 2026-12-11). Antes o inicial era 0 e o card
@@ -434,8 +444,11 @@ export default function V2Shell() {
     setData(b);
     setTransactions(b.transactions);
     setSuggestions(b.suggestions ?? []);
+    setPendingCategorization(b.pendingCategorization ?? []);
+    setPendingCategorizationCount(b.pendingCategorizationCount ?? 0);
     setAccounts(b.accounts);
     setPhysicalAssets(b.physicalAssets);
+    setInvestmentPositions(b.investmentPositions ?? []);
     setPluggyCount(b.pluggyCount);
     setBills(b.bills);
     setGoals(b.goals);
@@ -494,8 +507,11 @@ export default function V2Shell() {
           setData(null);
           setTransactions([]);
           setSuggestions([]);
+          setPendingCategorization([]);
+          setPendingCategorizationCount(0);
           setAccounts([]);
           setPhysicalAssets([]);
+          setInvestmentPositions([]);
           setBills({ fixed: [], recurringOnly: [] });
           setGoals([]);
           setHints([]);
@@ -575,6 +591,51 @@ export default function V2Shell() {
       return load(month, { force: true, silentError: true });
     },
     [load, month, transactions],
+  );
+
+  /* Categorizar na revisão (tarefa 7): salva no servidor (aprende a
+     regra e aplica aos iguais), tira da fila na hora e atualiza a
+     lista do mês. Os totais por categoria revalidam quando a revisão
+     fecha (onRefresh da tela) — sem um bootstrap por toque. */
+  const handleCategorize = useCallback(
+    async (tx: Transaction, category: string) => {
+      const result = await categorizeTransactionApi(tx.id, category);
+      const key = normalizeDescription(tx.description);
+      const isSame = (t: Transaction) =>
+        t.id === tx.id ||
+        (result.learned && t.categoryPending && normalizeDescription(t.description) === key);
+      setPendingCategorization((prev) => prev.filter((t) => !isSame(t)));
+      setPendingCategorizationCount((prev) =>
+        Math.max(0, prev - 1 - result.appliedTo),
+      );
+      setTransactions((prev) =>
+        prev.map((t) =>
+          isSame(t) ? { ...t, category, categoryPending: false, bankCategory: undefined } : t,
+        ),
+      );
+      // Cache de outros meses pode ter fila/totais velhos: invalida.
+      for (const k of [...cacheRef.current.keys()]) {
+        if (k !== month) cacheRef.current.delete(k);
+      }
+      const cached = cacheRef.current.get(month);
+      if (cached) {
+        cacheRef.current.set(month, {
+          ...cached,
+          pendingCategorization: cached.pendingCategorization.filter((t) => !isSame(t)),
+          pendingCategorizationCount: Math.max(
+            0,
+            cached.pendingCategorizationCount - 1 - result.appliedTo,
+          ),
+          transactions: cached.transactions.map((t) =>
+            isSame(t)
+              ? { ...t, category, categoryPending: false, bankCategory: undefined }
+              : t,
+          ),
+        });
+      }
+      return result;
+    },
+    [month],
   );
 
   /* Conta manual criada: entra na lista na hora; bootstrap revalida. */
@@ -683,6 +744,7 @@ export default function V2Shell() {
               transactions={transactions}
               accounts={accounts}
               physicalAssets={physicalAssets}
+              investmentPositions={investmentPositions}
               pluggyCount={pluggyCount}
               loading={loading}
               loadError={loadError}
@@ -716,6 +778,9 @@ export default function V2Shell() {
               onToast={showToast}
               onOpenAdd={() => setAddOpen(true)}
               onDeleteTransaction={handleTransactionDeleted}
+              pendingCategorization={pendingCategorization}
+              pendingCategorizationCount={pendingCategorizationCount}
+              onCategorize={handleCategorize}
             />
           </div>
         )}
@@ -728,6 +793,7 @@ export default function V2Shell() {
               transactions={transactions}
               accounts={accounts}
               physicalAssets={physicalAssets}
+              investmentPositions={investmentPositions}
               goals={goals}
               loading={loading}
               loadError={loadError}
@@ -789,6 +855,7 @@ export default function V2Shell() {
           transactions={transactions}
           accounts={accounts}
           physicalAssets={physicalAssets}
+              investmentPositions={investmentPositions}
           goals={goals}
           onOpenCashFlow={() => {
             setDeckOpen(false);
@@ -850,6 +917,7 @@ export default function V2Shell() {
           onClose={() => setWealthOpen(false)}
           accounts={accounts}
           physicalAssets={physicalAssets}
+              investmentPositions={investmentPositions}
           onRefresh={refresh}
           onToast={showToast}
           onOpenCards={() => {

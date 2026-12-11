@@ -6,6 +6,17 @@
 
 export type MonthKey = string; // 'YYYY-MM', ex.: '2026-12'
 
+/**
+ * A conta é a conta de um cartão de crédito conectado? O saldo dela é
+ * DÍVIDA (consumido do limite), nunca saldo em conta — somá-lo no
+ * "Saldo em contas"/patrimônio inflaria o número (achado da rodada
+ * 3.7 com a primeira conexão real: R$ 10.424,24 de fatura entrando
+ * como saldo positivo).
+ */
+export function isCreditCardAccount(a: { type: string; subtype?: string }): boolean {
+  return a.type === 'CREDIT_CARD' || a.type === 'CREDIT' || a.subtype === 'CREDIT_CARD';
+}
+
 /** Forma de pagamento de uma conta ou movimentação. */
 export type PaymentMethod = 'cartao' | 'pix' | 'boleto' | 'debito';
 
@@ -21,13 +32,47 @@ export interface Card {
   name: string;
   variant: string;
   last4: string;
-  /** Gradiente do cartão (chave em globals.css: .cc-nubank, .cc-btg...). */
-  gradient: 'nubank' | 'btg' | 'xp' | 'itau' | 'default';
+  /**
+   * Skin do cartão: chave do banco identificado (src/lib/banks.ts —
+   * 'nubank', 'nubank-ultraviolet', 'itau', 'bradesco'...) ou cor
+   * manual legada ('nubank' | 'btg' | 'xp' | 'itau' | 'default', as
+   * opções de cor do cartão manual). Cartão conectado: quem manda é a
+   * identificação do banco; manual: a cor escolhida pelo usuário.
+   */
+  gradient: string;
+  /**
+   * Limite EFETIVO: o "Limite ajustado" quando o cliente personalizou
+   * o teto, senão o limite total (ver src/lib/card-limits.ts).
+   * Consumido + disponível fecham com este valor. 0 = não informado.
+   */
   limit: number;
+  /** Dia de fechamento 1–31; 0 = banco não informou (só conectado). */
   closeDay: number;
+  /** Dia de vencimento 1–31; 0 = banco não informou (só conectado). */
   dueDay: number;
   /** Custo recorrente mensal que cai sempre neste cartão (assinaturas etc.). */
   recurringCost: number;
+  // ── Cartão conectado (Open Finance): dados que vêm do banco ──
+  /** true = cartão de uma conexão com o banco (sem edição manual). */
+  connected?: boolean;
+  /** Chave do banco identificado (src/lib/banks.ts). */
+  bankKey?: string;
+  /** Nome curto do banco identificado (ex.: "Nubank"). */
+  bankName?: string;
+  /** Limite total do banco (creditLimit), quando informado. */
+  totalLimit?: number;
+  /** "Limite ajustado" (customizedLimitAmount), só quando existe. */
+  adjustedLimit?: number;
+  /** Consumido/bloqueado agora, como o banco informou. */
+  usedLimit?: number;
+  /** Disponível agora, como o banco informou. */
+  availableLimit?: number;
+  /** Pagamento mínimo da fatura, quando informado. */
+  minimumPayment?: number;
+  /** Finais dos cartões adicionais (ex.: ["8723"]). */
+  additionalLast4?: string[];
+  /** false = fechamento não informado pelo banco (closeDay é fallback de cálculo). */
+  closeDayKnown?: boolean;
 }
 
 export interface CardInvoice {
@@ -35,8 +80,15 @@ export interface CardInvoice {
   /** Total da fatura do mês selecionado: soma dos gastos do ciclo que fecha
    * nele (movimentações por data + parcelas que caem no ciclo). */
   invoiceTotal: number;
-  /** % do limite comprometido pela fatura. */
+  /**
+   * % do limite efetivo consumido. Cartão conectado: consumido real do
+   * banco ÷ limite ajustado (ou total). Manual: fatura ÷ limite.
+   */
   limitUsedPct: number;
+  /** Consumido do limite (banco, no conectado; fatura, no manual). */
+  usedLimit: number;
+  /** Disponível do limite efetivo. */
+  availableLimit: number;
   /** Ciclo da fatura ('YYYY-MM-DD'): do dia seguinte ao fechamento anterior
    * até o dia de fechamento deste mês. */
   cycleStart: string;
@@ -87,6 +139,11 @@ export interface AccountSummary {
   dueDay?: number;
   /** Saldo inicial da conta manual (o `balance` já vem derivado). */
   initialBalance?: number;
+  /** Banco identificado da conta conectada (src/lib/banks.ts). */
+  bankKey?: string;
+  bankName?: string;
+  /** Código de compensação (ex.: "260"), quando informado. */
+  bankCode?: string;
 }
 
 /** Definição de parcelamento (sem a visão de um mês específico). */
@@ -121,6 +178,63 @@ export interface UserProfile {
   email: string | null;
   photoUrl: string | null;
   hasPassword: boolean;
+}
+
+/**
+ * Posição de investimento individual vinda da conexão com o banco
+ * (tabela investment_positions, tarefa 11): CDB, LCI, fundo etc., no
+ * padrão da API de investimentos (type/subtype, balance, amount,
+ * amountOriginal, amountProfit, amountWithdrawal, taxes, rate/
+ * rateType/fixedAnnualRate, dueDate, issuer, status).
+ *
+ * O bootstrap só carrega posições CONTÁVEIS: status ACTIVE, saldo > 0
+ * e moeda BRL (ver src/lib/investments.ts). Posição resgatada
+ * (TOTAL_WITHDRAWAL) ou zerada é histórico no banco do provedor —
+ * nunca aparece na lista nem entra em total nenhum.
+ */
+export interface InvestmentPosition {
+  id: string;
+  /** Conexão (item) de origem — liga a posição à conta INVESTMENT do
+   * mesmo item para não contar duas vezes (ver computeWealth). */
+  itemId?: string;
+  /** Nome como o banco apresenta (ex.: "CDB - BANCO EXEMPLO S.A."). */
+  name: string;
+  /** FIXED_INCOME | MUTUAL_FUND | EQUITY | SECURITY | COE | ETF | OTHER */
+  type: string;
+  /** CDB | LCI | LCA | TREASURY | ... quando informado. */
+  subtype?: string;
+  currencyCode: string;
+  /** Saldo atual da posição (valor real hoje) — é o que conta no patrimônio. */
+  balance: number;
+  /** Valor bruto atual, antes de impostos, quando informado. */
+  amount?: number;
+  /** Valor aplicado (original), quando informado. */
+  amountOriginal?: number;
+  /** Rendimento como o banco informou, quando informado. */
+  amountProfit?: number;
+  /** Líquido disponível para saque, quando informado. */
+  amountWithdrawal?: number;
+  /** Impostos (IR etc.), quando informados. */
+  taxes?: number;
+  taxes2?: number;
+  /** Taxa contratada (ex.: 120 = 120% do índice), quando informada. */
+  rate?: number;
+  /** Índice da taxa: CDI | SELIC | IPCA | IGPM | ... */
+  rateType?: string;
+  /** Periodicidade da taxa como veio (DAILY | YEARLY | ...), quando informada. */
+  ratePeriodicity?: string;
+  /** Taxa fixa anual (prefixado ou spread sobre índice), quando informada. */
+  fixedAnnualRate?: number;
+  /** Isento de imposto (LCI/LCA/CRI/CRA...), quando informado. */
+  taxExempt?: boolean;
+  /** Emissor (ex.: banco do CDB), quando informado. */
+  issuer?: string;
+  /** Vencimento 'YYYY-MM-DD', quando informado. */
+  dueDate?: string;
+  /** Data da aplicação 'YYYY-MM-DD', quando informada. */
+  purchaseDate?: string;
+  /** ACTIVE | PENDING | TOTAL_WITHDRAWAL */
+  status?: string;
 }
 
 /** Bem físico (tabela physical_assets): imóvel, veículo ou outro. */
@@ -163,6 +277,14 @@ export interface Transaction {
    * Pluggy nunca vai para a tela. Ausente = origem desconhecida, tratado
    * como importado (não excluível) por segurança. */
   manual?: boolean;
+  /** true = aguardando categorização (tarefa 7): a categoria da conexão
+   * não teve correspondência clara com uma padrão e ele ainda não
+   * classificou. `category` vale 'A categorizar' (estado, não
+   * categoria selecionável) até a revisão. */
+  categoryPending?: boolean;
+  /** Rótulo cru que o banco deu, só quando pendente — pista na revisão
+   * ("o banco chamou de …"), nunca exibido como categoria do app. */
+  bankCategory?: string;
 }
 
 /** Prefixo dos ids de lançamento criado manualmente no app

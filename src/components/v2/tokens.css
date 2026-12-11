@@ -51,6 +51,17 @@
   font-family: var(--font-v2-body);
   font-variant-numeric: tabular-nums;
 }
+/* Tarefa 9 — zoom 100%: NENHUM campo focável abaixo de 16px. Abaixo
+   disso o iOS Safari dá zoom automático ao focar e a página fica
+   desregulada (não volta nem atualizando). Esta é a rede de segurança;
+   os campos específicos (.field, buscas, login) declaram 16px+ por
+   cima. Sem maximumScale/userScalable: acessibilidade preservada, a
+   correção é a fonte. */
+.v2 input,
+.v2 select,
+.v2 textarea {
+  font-size: 16px;
+}
 .v2 .bg-layer {
   position: absolute;
   inset: 0;
