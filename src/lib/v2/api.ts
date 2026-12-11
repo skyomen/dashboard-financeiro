@@ -20,6 +20,7 @@ import type {
   Transaction,
 } from '@/lib/types';
 import { friendlyErrorMessage, isFriendlyErrorMessage } from '@/lib/friendly-error';
+import { syncRetryDelayMs } from '@/lib/v2/auto-sync';
 
 /**
  * Item 14 da finalização (2026-12-10): segunda barreira contra texto
@@ -70,7 +71,11 @@ async function apiFetch<T>(input: string, init?: RequestInit): Promise<T> {
       ...init,
       headers: { 'Content-Type': 'application/json', ...(init?.headers ?? {}) },
     });
-  } catch {
+  } catch (err) {
+    // Abort nosso (bootstrap substituído por uma navegação mais nova,
+    // §8.17): sobe como está para quem chamou descartar em silêncio —
+    // nunca vira erro na tela nem retry.
+    if (err instanceof DOMException && err.name === 'AbortError') throw err;
     // Falha de rede (sem resposta do servidor): texto claro, sem o
     // TypeError cru ("Failed to fetch") na tela.
     throw new Error('Não foi possível falar com o servidor. Verifique sua conexão e tente de novo.');
@@ -115,8 +120,13 @@ export async function fetchDashboard(
   );
 }
 
-export async function fetchBootstrap(month: string): Promise<BootstrapResponse> {
-  return apiFetch<BootstrapResponse>(`/api/bootstrap?month=${encodeURIComponent(month)}`);
+export async function fetchBootstrap(
+  month: string,
+  signal?: AbortSignal,
+): Promise<BootstrapResponse> {
+  return apiFetch<BootstrapResponse>(`/api/bootstrap?month=${encodeURIComponent(month)}`, {
+    signal,
+  });
 }
 
 export async function fetchTransactions(month: string): Promise<TransactionsResponse> {
@@ -531,12 +541,37 @@ export interface PluggySyncResult {
    */
   investments?: { total: number; active: number } | null;
   lastSyncAt?: string;
+  /**
+   * ISO da última coleta na fonte (§8.16) — de quando o número
+   * realmente é; null/ausente = fonte não informou.
+   */
+  sourceUpdatedAt?: string | null;
   error?: string;
 }
 
+/**
+ * Sync de um item com retry em falha transitória (§8.16): rede,
+ * 408/429/5xx (inclui o 503 de timeout de pool quando o sync
+ * concorre com o bootstrap na conexão única) repetem até 3
+ * tentativas com backoff (decisão pura em auto-sync.ts). Vale para
+ * o auto-sync ao abrir e para os botões manuais — quem chama mantém
+ * o estado "sincronizando" durante as repetições. O sync é
+ * idempotente (upserts por id), repetir não duplica nada. Falha
+ * não-transitória (401/400/404) sobe na hora, com `status` no erro
+ * para o shell classificar a tentativa.
+ */
 export async function syncPluggyItem(itemId: string): Promise<PluggySyncResult> {
-  return apiFetch<PluggySyncResult>('/api/pluggy/sync', {
-    method: 'POST',
-    body: JSON.stringify({ itemId }),
-  });
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await apiFetch<PluggySyncResult>('/api/pluggy/sync', {
+        method: 'POST',
+        body: JSON.stringify({ itemId }),
+      });
+    } catch (err) {
+      const status = (err as { status?: number })?.status;
+      const delay = syncRetryDelayMs(status, attempt);
+      if (delay === null) throw err;
+      await new Promise((r) => setTimeout(r, delay));
+    }
+  }
 }

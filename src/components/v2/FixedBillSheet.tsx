@@ -123,9 +123,10 @@ export default function FixedBillSheet({ state, cards, month, onClose, onSaved, 
       };
       if (bill) await updateFixedBill(bill.id, payload);
       else await createFixedBill(payload);
-      await onSaved();
+      // Fecha/confirma na hora (§8.17); totais revalidam atrás.
       onClose();
       onToast(bill ? 'Conta atualizada' : 'Conta adicionada');
+      void onSaved();
     } catch (err) {
       setError(friendlyError(err, 'Falha ao salvar conta.'));
     } finally {
@@ -139,8 +140,8 @@ export default function FixedBillSheet({ state, cards, month, onClose, onSaved, 
     setError(null);
     try {
       await deleteFixedBill(bill.id, scope, month);
-      await onSaved();
       onClose();
+      void onSaved();
       onToast(
         scope === 'month'
           ? `Excluída só em ${monthLabel(month).split(' de ')[0].toLowerCase()}`

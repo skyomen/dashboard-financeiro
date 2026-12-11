@@ -13,6 +13,11 @@ import { requireSession } from '@/lib/auth/sessions';
  * movimentação (ex.: tx:2026-12:tim-controle).
  */
 export const dynamic = 'force-dynamic';
+// Banco em sa-east-1 (São Paulo): a função roda em gru1 para cada
+// consulta não pagar o RTT até outra região (connection_limit=1
+// serializa as consultas do bootstrap — ver docs/port-v2-plan.md §8.17).
+export const preferredRegion = 'gru1';
+
 
 type TxPatch = Parameters<
   ReturnType<typeof getFinanceProvider>['updateTransaction']

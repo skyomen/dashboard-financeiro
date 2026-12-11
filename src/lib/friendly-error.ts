@@ -90,6 +90,27 @@ export function friendlyErrorMessage(err: unknown, fallback: string): string {
   return isFriendlyErrorMessage(raw) ? raw.trim() : fallback;
 }
 
+/**
+ * Falha transitória de banco (§8.16): timeout da fila do pool
+ * (connection_limit=1, pool_timeout=20 — P2024), conexão fechada/
+ * inalcançável (P1017/P1001/P1002) ou conexões demais (P2037).
+ * Repetir depois que o pedido concorrente assenta costuma resolver;
+ * a rota de sync devolve 503 nesses casos para o cliente repetir com
+ * backoff, em vez de 500 definitivo. O código/mensagem técnicos
+ * nunca vão para a tela — só decidem o status.
+ */
+const TRANSIENT_DB_CODES = new Set(['P2024', 'P1017', 'P1001', 'P1002', 'P2037']);
+
+export function isTransientDbError(err: unknown): boolean {
+  if (typeof err !== 'object' || err === null) return false;
+  const code = (err as { code?: unknown }).code;
+  if (typeof code === 'string' && TRANSIENT_DB_CODES.has(code)) return true;
+  const message = err instanceof Error ? err.message : '';
+  return /timed out fetching a new connection|server has closed the connection|too many connections|can't reach database/i.test(
+    message,
+  );
+}
+
 /** Registra o detalhe técnico no log do servidor (nunca na tela). */
 export function logApiError(tag: string, err: unknown): void {
   console.error(tag, err);

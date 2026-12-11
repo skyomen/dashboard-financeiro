@@ -284,10 +284,10 @@ export default function WealthV2(props: WealthV2Props) {
     setSavingAsset(true);
     try {
       await createPhysicalAsset({ name, type: assetType, value });
-      await onRefresh();
       setAssetName('');
       setAssetValue('');
       onToast('Bem adicionado ao patrimônio');
+      void onRefresh();
     } catch (err) {
       onToast(friendlyError(err, 'Não foi possível cadastrar o bem.'));
     } finally {
@@ -303,9 +303,9 @@ export default function WealthV2(props: WealthV2Props) {
     setDeletingId(asset.id);
     try {
       await deletePhysicalAsset(asset.id);
-      await onRefresh();
       setConfirmDeleteId(null);
       onToast(`Bem ${asset.name} removido`);
+      void onRefresh();
     } catch (err) {
       onToast(friendlyError(err, 'Não foi possível remover o bem.'));
     } finally {

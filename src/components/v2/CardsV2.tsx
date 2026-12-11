@@ -103,6 +103,10 @@ export interface CardsV2Props {
    *  lista para limites/última sincronização refletirem o sync. */
   autoSyncing?: boolean;
   autoSyncVersion?: number;
+  /** Conexões do bootstrap do shell (§8.17): semeia a lista na
+   * abertura — Cartões não espera rede para mostrar o que o app já
+   * sabe; a revalidação corre em segundo plano. */
+  connections?: { itemId: string; status: string; lastSyncAt?: string | null }[];
 }
 
 /** Limite de conexões do Meu Pluggy (o "de 5" da prévia). */
@@ -317,7 +321,7 @@ function LimitRing({
 }
 
 export default function CardsV2(props: CardsV2Props) {
-  const { open, onClose, initialCardId, onInitialCardConsumed, month, data, accounts, dataLoading = false, dataError = false, onRefresh, onToast, autoSyncing = false, autoSyncVersion = 0 } =
+  const { open, onClose, initialCardId, onInitialCardConsumed, month, data, accounts, dataLoading = false, dataError = false, onRefresh, onToast, autoSyncing = false, autoSyncVersion = 0, connections = [] } =
     props;
 
   /* ── Overlay: montagem + zoom de entrada / reverso ao fechar ── */
@@ -335,24 +339,71 @@ export default function CardsV2(props: CardsV2Props) {
     return () => window.clearTimeout(t);
   }, [open, visible]);
 
-  /* ── Dados ── */
+  /* ── Dados ──
+     §8.17: abre com o que o bootstrap já trouxe (cartões + conexões
+     do shell) — antes cada abertura disparava /api/cards (6
+     consultas) + /api/pluggy/items e a tela esperava a rede com
+     skeleton, mesmo com o dado já conhecido. A revalidação corre
+     em segundo plano só quando a última passou de 45s (ou forçada
+     após sync/edição/conexão nova); falha em segundo plano mantém
+     o dado conhecido, sem trocar a tela por erro. */
   const [cards, setCards] = useState<Card[]>([]);
   const [items, setItems] = useState<PluggyItem[]>([]);
   const [loadingCards, setLoadingCards] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const lastLoadAtRef = useRef(0);
+  const loadInFlightRef = useRef<Promise<void> | null>(null);
+  const seededRef = useRef(false);
 
-  const loadAll = useCallback(async () => {
-    setLoadingCards(true);
-    setLoadError(null);
-    try {
-      const [cs, its] = await Promise.all([fetchCards(), fetchPluggyItems()]);
-      setCards(cs);
-      setItems(its);
-    } catch (err) {
-      setLoadError(friendlyError(err, 'Falha ao carregar os cartões.'));
-    } finally {
-      setLoadingCards(false);
+  // Semeia/atualiza do bootstrap enquanto nenhuma busca própria
+  // concluiu nesta abertura (depois dela, a lista própria manda).
+  useEffect(() => {
+    if (seededRef.current) return;
+    if (data?.cards) setCards(data.cards);
+    if (connections.length > 0) {
+      setItems(
+        connections.map((c) => ({
+          id: c.itemId,
+          itemId: c.itemId,
+          status: c.status,
+          lastSyncAt: c.lastSyncAt ?? null,
+        })),
+      );
     }
+  }, [data, connections]);
+
+  const loadAll = useCallback(async (force = false) => {
+    if (loadInFlightRef.current) return loadInFlightRef.current;
+    if (!force && Date.now() - lastLoadAtRef.current < 45_000) return;
+    const run = (async () => {
+      setLoadingCards(true);
+      try {
+        // Sequencial, não paralelo (§8.16): com connection_limit=1 os
+        // dois pedidos só disputam a fila do pool (risco de P2024) —
+        // o servidor serializa de qualquer jeito.
+        const cs = await fetchCards();
+        const its = await fetchPluggyItems();
+        seededRef.current = true;
+        lastLoadAtRef.current = Date.now();
+        setCards(cs);
+        setItems(its);
+        setLoadError(null);
+      } catch (err) {
+        // Com dado conhecido na tela, erro de revalidação não apaga
+        // nada; sem dado nenhum, mostra o erro honesto.
+        setCards((prev) => {
+          if (prev.length === 0) {
+            setLoadError(friendlyError(err, 'Falha ao carregar os cartões.'));
+          }
+          return prev;
+        });
+      } finally {
+        setLoadingCards(false);
+        loadInFlightRef.current = null;
+      }
+    })();
+    loadInFlightRef.current = run;
+    return run;
   }, []);
 
   useEffect(() => {
@@ -366,7 +417,7 @@ export default function CardsV2(props: CardsV2Props) {
   useEffect(() => {
     if (autoSyncVersion === autoSyncVersionRef.current) return;
     autoSyncVersionRef.current = autoSyncVersion;
-    if (visible) void loadAll();
+    if (visible) void loadAll(true);
   }, [autoSyncVersion, visible, loadAll]);
 
   const invoiceByCard = useMemo(
@@ -478,7 +529,10 @@ export default function CardsV2(props: CardsV2Props) {
         setSyncedId(card.id);
         if (syncedTimer.current) window.clearTimeout(syncedTimer.current);
         syncedTimer.current = window.setTimeout(() => setSyncedId(null), 2200);
-        await Promise.all([loadAll(), onRefresh()]);
+        // Sequencial (§8.16): lista e bootstrap um de cada vez na
+        // conexão única, sem disputar a fila do pool.
+        await loadAll(true);
+        await onRefresh();
         setLimitSync((prev) => ({ ...prev, [itemId]: 'done' }));
         if (!silent) {
           onToast(
@@ -606,8 +660,8 @@ export default function CardsV2(props: CardsV2Props) {
     try {
       const updated = await updateCard(selected.id, { closeDay, dueDay });
       setSelected(updated);
-      await Promise.all([loadAll(), onRefresh()]);
       onToast('Ciclo do cartão atualizado.');
+      void (async () => { await loadAll(true); await onRefresh(); })();
     } catch (err) {
       onToast(friendlyError(err, 'Falha ao salvar o ciclo.'));
     } finally {
@@ -657,8 +711,8 @@ export default function CardsV2(props: CardsV2Props) {
       setMcDue('');
       setMcGradient('default');
       setSheet(null);
-      await Promise.all([loadAll(), onRefresh()]);
       onToast('Cartão adicionado.');
+      void (async () => { await loadAll(true); await onRefresh(); })();
     } catch (err) {
       onToast(friendlyError(err, 'Falha ao adicionar o cartão.'));
     } finally {
@@ -741,7 +795,7 @@ export default function CardsV2(props: CardsV2Props) {
               <p style={{ fontSize: '14.5px', color: 'var(--ink-55)', lineHeight: 1.5 }}>
                 Não foi possível carregar os cartões.
               </p>
-              <button type="button" className="cta" style={{ marginTop: 12 }} onClick={() => void loadAll()}>
+              <button type="button" className="cta" style={{ marginTop: 12 }} onClick={() => void loadAll(true)}>
                 Tentar de novo
               </button>
             </div>
@@ -1112,7 +1166,7 @@ export default function CardsV2(props: CardsV2Props) {
           onToast={onToast}
           onModalOpen={() => setSheet(null)}
           onConnected={async () => {
-            await Promise.all([loadAll(), onRefresh()]);
+            await loadAll(true); await onRefresh();
             setSheet(null);
             onToast('Conta conectada e sincronizada.');
           }}

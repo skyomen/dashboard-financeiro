@@ -124,6 +124,10 @@ model Transaction {
   updatedAt         DateTime @updatedAt
 
   @@index([userId, date])
+  // Saldo de conta manual busca por accountLabel em qualquer data
+  // (listTransactionsForAccountLabels) — sem índice era seq scan
+  // na tabela que mais cresce (§8.17).
+  @@index([userId, accountLabel])
   @@map("transactions")
 }
 

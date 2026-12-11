@@ -207,6 +207,9 @@ export interface FinanceRepository {
    * movimentações geradas (mock) ou sincronizadas (Pluggy). */
   listTxOverrides(userId: string): Promise<Transaction[]>;
   saveTxOverride(userId: string, tx: Transaction): Promise<Transaction>;
+  /** Vários overrides numa ida só ao banco (categorização em lote dos
+   * iguais, §8.17) — nada de um upsert sequencial por lançamento. */
+  saveTxOverrides(userId: string, txs: Transaction[]): Promise<void>;
   /** Apaga o lançamento e suas referências diretas (tx_override e
    * tx_flag daquele id), sempre escopado por userId. A regra aprendida
    * genérica (recurrence_rules, por descrição) NÃO é apagada: ela vale
@@ -234,6 +237,8 @@ export interface FinanceRepository {
   listFixedBillOverrides(userId: string): Promise<FixedBill[]>;
   // Recorrência: regras aprendidas e flags manuais
   listRecurrenceRules(userId: string): Promise<RecurrenceRule[]>;
+  /** Uma regra pela chave (edição/aprendizado sem listar todas, §8.17). */
+  getRecurrenceRule(userId: string, descriptionKey: string): Promise<RecurrenceRule | null>;
   saveRecurrenceRule(userId: string, rule: RecurrenceRule): Promise<RecurrenceRule>;
   listTxFlags(userId: string): Promise<TxFlag[]>;
   saveTxFlag(userId: string, flag: TxFlag): Promise<TxFlag>;
@@ -242,6 +247,11 @@ export interface FinanceRepository {
   dismissSuggestion(userId: string, id: string): Promise<void>;
   listConfirmedSuggestions(userId: string): Promise<string[]>;
   confirmSuggestion(userId: string, id: string): Promise<void>;
+  /** Dispensadas + confirmadas numa consulta só (bootstrap, §8.17):
+   * com connection_limit=1 cada consulta extra é uma fila a mais. */
+  listSuggestionResolutions(
+    userId: string,
+  ): Promise<{ dismissed: string[]; confirmed: string[] }>;
   // Conexões Pluggy
   listPluggyItems(userId: string): Promise<PluggyItemRecord[]>;
   savePluggyItem(item: Omit<PluggyItemRecord, 'createdAt' | 'updatedAt'>): Promise<PluggyItemRecord>;

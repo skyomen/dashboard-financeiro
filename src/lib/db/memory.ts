@@ -84,6 +84,9 @@ export class MemoryRepository implements FinanceRepository {
     this.txOverrides.set(tx.id, { ...tx });
     return tx;
   }
+  async saveTxOverrides(_userId: string, txs: Transaction[]): Promise<void> {
+    for (const tx of txs) this.txOverrides.set(tx.id, { ...tx });
+  }
   async deleteTransaction(_userId: string, id: string): Promise<boolean> {
     // Usuário único em memória (mesmo padrão dos demais métodos daqui);
     // o escopo de dono é conferido no provedor/rota.
@@ -142,6 +145,12 @@ export class MemoryRepository implements FinanceRepository {
   async listRecurrenceRules(_userId: string): Promise<RecurrenceRule[]> {
     return [...this.recurrenceRules.values()];
   }
+  async getRecurrenceRule(
+    _userId: string,
+    descriptionKey: string,
+  ): Promise<RecurrenceRule | null> {
+    return this.recurrenceRules.get(descriptionKey) ?? null;
+  }
   async saveRecurrenceRule(_userId: string, rule: RecurrenceRule): Promise<RecurrenceRule> {
     const prev = this.recurrenceRules.get(rule.descriptionKey);
     const merged: RecurrenceRule = {
@@ -171,6 +180,14 @@ export class MemoryRepository implements FinanceRepository {
   }
   async confirmSuggestion(_userId: string, id: string): Promise<void> {
     this.confirmedSuggestions.add(id);
+  }
+  async listSuggestionResolutions(
+    _userId: string,
+  ): Promise<{ dismissed: string[]; confirmed: string[] }> {
+    return {
+      dismissed: [...this.dismissedSuggestions],
+      confirmed: [...this.confirmedSuggestions],
+    };
   }
 
   async listPluggyItems(userId: string): Promise<PluggyItemRecord[]> {

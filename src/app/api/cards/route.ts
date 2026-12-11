@@ -11,6 +11,11 @@ import { requireSession } from '@/lib/auth/sessions';
  * devolvem 400. (PATCH /api/cards/[id] continua cuidando das edições.)
  */
 export const dynamic = 'force-dynamic';
+// Banco em sa-east-1 (São Paulo): a função roda em gru1 para cada
+// consulta não pagar o RTT até outra região (connection_limit=1
+// serializa as consultas do bootstrap — ver docs/port-v2-plan.md §8.17).
+export const preferredRegion = 'gru1';
+
 
 /**
  * GET /api/cards — lista os cartões do usuário (ordem do repositório).

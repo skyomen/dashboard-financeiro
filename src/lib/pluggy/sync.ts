@@ -34,6 +34,13 @@
  * O sync nunca apaga edições do usuário: `tx_overrides`, `tx_flags` e
  * `recurrence_rules` são camadas por cima e não são tocadas aqui.
  *
+ * Sem disparo de atualização na fonte (§8.16): só GETs. A conexão é
+ * o conector MeuPluggy (gratuito); pela doc oficial, o item proxy
+ * não pode ser atualizado manualmente (sem PATCH/updateItem) e
+ * reflete o item original, coletado automaticamente a cada 24h.
+ * O resultado carrega `sourceUpdatedAt` (hora da coleta na fonte)
+ * para a tela rotular de quando o número é, sem fingir frescor.
+ *
  * Dependência do outro agente (banco): `listAccounts`/`upsertAccount` e
  * `upsertRevenue` já existem na interface `FinanceRepository`
  * (`src/lib/db/repository.ts`); se a implementação devolvida por
@@ -88,6 +95,15 @@ export interface SyncItemResult {
   installments: number;
   revenues: { month: string; amount: number }[];
   lastSyncAt: Date;
+  /**
+   * ISO da última coleta NA FONTE (item.lastUpdatedAt, §8.16): de
+   * quando o número realmente é. No MeuPluggy a fonte coleta 1×/24h
+   * e o item proxy não aceita atualização manual (sem PATCH — doc
+   * oficial em src/lib/pluggy/client.ts), então copiar agora não
+   * torna o dado de agora; a tela rotula com esta hora. null = a
+   * fonte não informou / leitura do item falhou (sync segue).
+   */
+  sourceUpdatedAt: string | null;
 }
 
 export interface SyncAllResult {
@@ -188,7 +204,17 @@ export async function syncItem(itemId: string, userId = 'default'): Promise<Sync
   const nowMonth = currentMonthKey();
 
   // ── 1. Contas → Account (+ Card para cartões) ──────────────────────
-  const accounts = await listAccounts(itemId);
+  // Item lido junto (GET sem banco, best-effort): dá a hora da coleta
+  // na fonte (sourceUpdatedAt, §8.16) e o nome do conector como
+  // último recurso de identificação do banco. Falhar aqui não
+  // derruba o sync — só o rótulo fica sem a hora da fonte.
+  const [accounts, itemInfo] = await Promise.all([
+    listAccounts(itemId),
+    fetchItemInfo(itemId).catch((err) => {
+      console.warn(`[pluggy-sync] não foi possível ler o item ${itemId}:`, err);
+      return null;
+    }),
+  ]);
   const accountById = new Map(accounts.map((a) => [a.id, a]));
   const existingCards = new Map((await repo.listCards(userId)).map((c) => [c.id, c]));
 
@@ -206,13 +232,8 @@ export async function syncItem(itemId: string, userId = 'default'): Promise<Sync
       }) ?? itemBank;
     if (itemBank && a.bankData?.transferNumber) break;
   }
-  if (!itemBank) {
-    try {
-      const info = await fetchItemInfo(itemId);
-      if (info) itemBank = identifyBank({ connectorName: info.connectorName });
-    } catch (err) {
-      console.warn(`[pluggy-sync] não foi possível ler o item ${itemId}:`, err);
-    }
+  if (!itemBank && itemInfo) {
+    itemBank = identifyBank({ connectorName: itemInfo.connectorName });
   }
 
   // Cartões cujo fechamento ainda não foi derivado (segunda passada
@@ -450,6 +471,7 @@ export async function syncItem(itemId: string, userId = 'default'): Promise<Sync
     installments: installmentsUpserted,
     revenues,
     lastSyncAt: now,
+    sourceUpdatedAt: itemInfo?.lastUpdatedAt ?? null,
   };
 }
 

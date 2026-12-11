@@ -383,13 +383,28 @@ export async function listBills(accountId: string): Promise<PluggyBill[]> {
 
 /**
  * Dados resumidos de um Item (para o webhook e para o sync): nome do
- * conector (banco) e status atual. Devolve `null` quando o item não existe.
+ * conector (banco), status atual e a hora da última coleta na fonte
+ * (`lastUpdatedAt` — "last connection sync date with the
+ * institution" nos tipos do SDK; é de quando o número realmente é,
+ * §8.16). Devolve `null` quando o item não existe.
+ *
+ * NÃO há disparo de atualização aqui de propósito (§8.16): o SDK
+ * expõe `updateItem` (PATCH /items/:id), mas a conexão do usuário é
+ * o conector MeuPluggy (gratuito) e a doc oficial diz que o item
+ * proxy do MeuPluggy não pode ser atualizado manualmente (sem
+ * PATCH) — ele reflete o item original, atualizado automaticamente
+ * a cada 24h (https://docs.pluggy.ai/pt/docs/connections/item).
+ * Quem sincroniza faz GETs do que a fonte já coletou.
  */
 export async function fetchItemInfo(itemId: string): Promise<{
   id: string;
   connectorId: number;
   connectorName: string;
   status: SdkItem['status'];
+  /** ISO da última coleta na instituição; null = nunca coletou. */
+  lastUpdatedAt: string | null;
+  /** ISO da próxima auto-sincronização da fonte, quando houver. */
+  nextAutoSyncAt: string | null;
 } | null> {
   try {
     const client = getPluggyClient();
@@ -399,6 +414,8 @@ export async function fetchItemInfo(itemId: string): Promise<{
       connectorId: item.connector.id,
       connectorName: item.connector.name,
       status: item.status,
+      lastUpdatedAt: item.lastUpdatedAt ? item.lastUpdatedAt.toISOString() : null,
+      nextAutoSyncAt: item.nextAutoSyncAt ? item.nextAutoSyncAt.toISOString() : null,
     };
   } catch (err) {
     if (/404|not found/i.test(sdkErrorMessage(err))) return null;

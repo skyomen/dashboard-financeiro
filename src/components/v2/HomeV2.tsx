@@ -33,6 +33,7 @@ import type {
   Transaction,
 } from '@/lib/types';
 import { computeWealth } from '@/lib/v2/analysis';
+import { syncStatusLabel, type SyncLabelState } from '@/lib/v2/auto-sync';
 import { nonExpenseLabel } from '@/lib/categories';
 import type { DashboardResponse } from '@/lib/v2/api';
 import { BankMark, brandLogo, cardPresentation } from './cardLogos';
@@ -87,6 +88,10 @@ export interface HomeV2Props {
   onOpenAdd: () => void;
   onBgChange: (cls: string) => void;
   onPtrPulling: (pulling: boolean) => void;
+  /** Estado da sincronização com o banco (§8.15/§8.16): brilho no
+   *  total enquanto sincroniza e rótulo honesto de quando o número
+   *  é, perto do hero — sem trocar de tela para ver atualizar. */
+  syncState?: SyncLabelState;
 }
 
 /** 24 meses do strip: jan/2026 – dez/2027 (contínuo, como na prévia). */
@@ -162,6 +167,7 @@ export default function HomeV2(props: HomeV2Props) {
     onOpenAdd,
     onBgChange,
     onPtrPulling,
+    syncState,
   } = props;
 
   const summary = data?.summary ?? null;
@@ -175,6 +181,27 @@ export default function HomeV2(props: HomeV2Props) {
   // skeleton, nunca o zero inicial nem o número do mês anterior.
   // Erro sem dado mostra "—": zero só quando o dado real é zero.
   const valuesError = !!loadError && !data;
+  // Rótulo honesto perto do total (§8.16): sincronizando / dados do
+  // banco de HH:MM (coleta na fonte) / atualizado às HH:MM. O número
+  // atualiza no lugar quando o sync conclui (bootstrap revalida no
+  // shell) — sem trocar de tela.
+  const syncLabel = syncState
+    ? syncStatusLabel(
+        syncState,
+        (iso) =>
+          new Date(iso).toLocaleTimeString('pt-BR', {
+            hour: '2-digit',
+            minute: '2-digit',
+          }),
+        (iso) =>
+          new Date(iso).toLocaleDateString('pt-BR', {
+            day: '2-digit',
+            month: '2-digit',
+          }),
+        Date.now(),
+      )
+    : null;
+  const syncing = !!syncState?.syncing && !loading;
   const currentKey = currentMonthKey();
   const monthName = monthLabel(month).split(' de ')[0].toLowerCase();
   const nextMonthName = monthLabel(addMonths(month, 1)).split(' de ')[0].toLowerCase();
@@ -535,7 +562,7 @@ export default function HomeV2(props: HomeV2Props) {
                   </p>
                   <p className="balance">
                     <small>R$</small> 
-                    <LoadingValue loading={loading} error={valuesError} width="3.8em">
+                    <LoadingValue loading={loading} error={valuesError} syncing={syncing} width="3.8em">
                       {fmtNum(totalExpensesShown)}
                     </LoadingValue>
                   </p>
@@ -582,6 +609,18 @@ export default function HomeV2(props: HomeV2Props) {
                       <br />conta, manuais e fixas de {monthName} abaixo
                     </p>
                   )}
+                  {/* De quando o número é (§8.16): sincronizando com
+                      brilho no total, ou a hora da coleta no banco /
+                      da última atualização. Sem conexão, sem rótulo. */}
+                  {syncLabel && !loading && (
+                    <p
+                      className="hero-sub"
+                      style={{ lineHeight: 1.55, marginTop: 2 }}
+                      aria-live="polite"
+                    >
+                      {syncLabel}
+                    </p>
+                  )}
                 </div>
               </div>
               <div className="slide" aria-hidden={slide !== 1}>
@@ -589,7 +628,7 @@ export default function HomeV2(props: HomeV2Props) {
                   <p className="acct-label">Saldo atual · todas as contas</p>
                   <p className="balance">
                     <small>R$</small> 
-                    <LoadingValue loading={loading} error={valuesError} width="3.8em">
+                    <LoadingValue loading={loading} error={valuesError} syncing={syncing} width="3.8em">
                       {fmtNum(balanceShown)}
                     </LoadingValue>
                   </p>
@@ -604,7 +643,7 @@ export default function HomeV2(props: HomeV2Props) {
                   <p className="acct-label">Saldo previsto · fim do mês</p>
                   <p className="balance">
                     <small>R$</small> 
-                    <LoadingValue loading={loading} error={valuesError} width="3.8em">
+                    <LoadingValue loading={loading} error={valuesError} syncing={syncing} width="3.8em">
                       {fmtNum(projectedShown)}
                     </LoadingValue>
                   </p>

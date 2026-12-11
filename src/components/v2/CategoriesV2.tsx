@@ -175,9 +175,9 @@ export default function CategoriesV2(props: CategoriesV2Props) {
       } else {
         await setCategoryGoal(goalSheet.name, value);
       }
-      await onRefresh();
       setGoalSheet(null);
       onToast(`Meta de ${goalSheet.name} atualizada`);
+      void onRefresh();
     } catch (err) {
       onToast(friendlyError(err, 'Não foi possível salvar a meta.'));
     } finally {

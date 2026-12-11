@@ -36,11 +36,9 @@ import { createPortal } from 'react-dom';
 import { currentMonthKey, formatBRL, monthLabel, monthShort, toMonthKey } from '@/lib/month';
 import type { AccountSummary, Card, MonthSummary, RecurrenceSuggestion, Transaction } from '@/lib/types';
 import {
-  flagTransaction,
-  resolveSuggestion,
-  updateTransaction,
   friendlyError,
   type CategorizeResult,
+  type UpdateTransactionPatch,
 } from '@/lib/v2/api';
 import { categoryIcon, IconAdd, IconCheck } from './icons';
 import { parseBRLInput } from '@/lib/money';
@@ -51,6 +49,7 @@ import { Scrim, Sheet } from './Sheet';
 import { accountDisplayName, cardPresentation } from './cardLogos';
 import { LoadingValue, SkeletonLine } from './LoadingValue';
 import { isCreditCardAccount } from '@/lib/types';
+import { syncStatusLabel, type SyncLabelState } from '@/lib/v2/auto-sync';
 
 export interface MovesV2Props {
   month: string;
@@ -72,6 +71,21 @@ export interface MovesV2Props {
    * mas a revalidação falhou (totais podem estar velhos). Rejeita =
    * nada foi excluído e a lista já voltou ao que era. */
   onDeleteTransaction: (tx: Transaction) => Promise<boolean>;
+  /** Edição otimista (§8.17): reflete na lista na hora, grava em
+   * segundo plano no shell, rollback + toast se o servidor recusar. */
+  onUpdateTransaction: (edited: Transaction, patch: UpdateTransactionPatch) => void;
+  /** Marcação recorrente/fixa otimista (§8.17), idem. */
+  onFlagTransaction: (
+    edited: Transaction,
+    flags: { isRecurring?: boolean; isFixed?: boolean },
+    onRollback?: () => void,
+  ) => void;
+  /** Sugestão resolvida otimista (§8.17), idem. */
+  onResolveSuggestion: (
+    id: string,
+    action: 'confirm' | 'dismiss',
+    kind?: 'fixed' | 'recurring',
+  ) => void;
   /** Fila de categorização (tarefa 7): pendentes de todos os meses. */
   pendingCategorization: Transaction[];
   pendingCategorizationCount: number;
@@ -79,12 +93,7 @@ export interface MovesV2Props {
   /** Estado da sincronização com o banco (§8.15): o número na tela
    *  sempre diz de quando é — sincronizando, atualizado às HH:MM ou
    *  falha mostrando a última atualização. */
-  syncState?: {
-    syncing: boolean;
-    failed: boolean;
-    lastSyncAt: string | null;
-    hasConnection: boolean;
-  };
+  syncState?: SyncLabelState;
 }
 
 /** 24 meses do strip da Home: jan/2026 – dez/2027. */
@@ -161,6 +170,9 @@ export default function MovesV2(props: MovesV2Props) {
     onToast,
     onOpenAdd,
     onDeleteTransaction,
+    onUpdateTransaction,
+    onFlagTransaction,
+    onResolveSuggestion,
     pendingCategorization,
     pendingCategorizationCount,
     onCategorize,
@@ -204,14 +216,11 @@ export default function MovesV2(props: MovesV2Props) {
   const [edType, setEdType] = useState<'in' | 'out'>('out');
   const [edCategory, setEdCategory] = useState('');
   const [edSource, setEdSource] = useState<SourceKey>('');
-  const [saving, setSaving] = useState(false);
-  const [flagging, setFlagging] = useState(false);
   /* Exclusão de lançamento manual: confirmação dentro da própria
      sheet de edição (troca o conteúdo, sem empilhar outra folha). */
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
 
-  const [resolvingId, setResolvingId] = useState<string | null>(null);
   // Sugestões de recorrência recolhidas por padrão (tarefa 8): a ação
   // não pode ocupar o lugar do lançamento/valor na lista.
   const [suggOpen, setSuggOpen] = useState(false);
@@ -551,7 +560,7 @@ export default function MovesV2(props: MovesV2Props) {
   }
 
   async function saveEdit() {
-    if (!editing || saving) return;
+    if (!editing) return;
     const amount = parseBRLInput(edAmount);
     if (!Number.isFinite(amount) || amount <= 0) {
       onToast('Informe um valor maior que zero');
@@ -569,7 +578,7 @@ export default function MovesV2(props: MovesV2Props) {
       onToast('Escolha uma das categorias padrão');
       return;
     }
-    const patch: Parameters<typeof updateTransaction>[1] = {
+    const patch: UpdateTransactionPatch = {
       description: edDesc.trim(),
       amount: Math.round(amount * 100) / 100,
       date: edDate,
@@ -593,41 +602,47 @@ export default function MovesV2(props: MovesV2Props) {
       onToast('Escolha um cartão ou uma conta para este lançamento');
       return;
     }
-    setSaving(true);
-    try {
-      await updateTransaction(editing.id, patch);
-      setEditing(null);
-      onToast('Lançamento salvo');
-      await onRefresh();
-    } catch (err) {
-      onToast(friendlyError(err, 'Não consegui salvar a edição.'));
-    } finally {
-      setSaving(false);
-    }
+    // Otimista (§8.17): fecha e reflete na lista AGORA; a gravação
+    // corre em segundo plano no shell (rollback + toast se falhar).
+    // Antes: PATCH + bootstrap inteiro com a sheet aberta — era o
+    // "editar demora muito" relatado.
+    const edited: Transaction = {
+      ...editing,
+      description: patch.description ?? editing.description,
+      amount: patch.amount ?? editing.amount,
+      date: patch.date ?? editing.date,
+      category: patch.category ?? editing.category,
+      categoryPending: false,
+      bankCategory: undefined,
+      type: patch.type ?? editing.type,
+      cardId: patch.cardId,
+      channel: patch.channel,
+      accountLabel: patch.accountLabel,
+    };
+    setEditing(null);
+    onToast('Lançamento salvo');
+    onUpdateTransaction(edited, patch);
   }
 
-  async function toggleFlag(flag: 'isRecurring' | 'isFixed') {
-    if (!editing || flagging) return;
+  function toggleFlag(flag: 'isRecurring' | 'isFixed') {
+    if (!editing) return;
+    const prev = editing;
     const next = !(flag === 'isRecurring' ? editing.isRecurring : editing.isFixed);
-    setFlagging(true);
-    try {
-      const updated = await flagTransaction(editing.id, { [flag]: next });
-      setEditing(updated);
-      onToast(
-        next
-          ? flag === 'isRecurring'
-            ? 'Marcado como recorrente — próximos iguais já chegam classificados'
-            : 'Marcado como conta fixa'
-          : flag === 'isRecurring'
-            ? 'Desmarcado como recorrente'
-            : 'Desmarcado como conta fixa',
-      );
-      await onRefresh();
-    } catch (err) {
-      onToast(friendlyError(err, 'Não consegui marcar o lançamento.'));
-    } finally {
-      setFlagging(false);
-    }
+    const edited: Transaction = { ...editing, [flag]: next, recurrenceSource: 'manual' };
+    setEditing(edited);
+    onToast(
+      next
+        ? flag === 'isRecurring'
+          ? 'Marcado como recorrente — próximos iguais já chegam classificados'
+          : 'Marcado como conta fixa'
+        : flag === 'isRecurring'
+          ? 'Desmarcado como recorrente'
+          : 'Desmarcado como conta fixa',
+    );
+    onFlagTransaction(edited, { [flag]: next }, () => {
+      // Rollback: se a sheet ainda está neste lançamento, volta.
+      setEditing((cur) => (cur && cur.id === prev.id ? prev : cur));
+    });
   }
 
   async function confirmDelete() {
@@ -654,36 +669,35 @@ export default function MovesV2(props: MovesV2Props) {
   }
 
   /* ── Sugestões de recorrência ── */
-  async function resolve(id: string, action: 'confirm' | 'dismiss', kind?: 'fixed' | 'recurring') {
-    if (resolvingId) return;
-    setResolvingId(id);
-    try {
-      await resolveSuggestion(id, action, kind);
-      onToast(
-        action === 'dismiss'
-          ? 'Sugestão dispensada'
-          : kind === 'fixed'
-            ? 'Virou conta fixa — próximos meses já chegam classificados'
-            : 'Virou recorrente — próximos meses já chegam classificados',
-      );
-      await onRefresh();
-    } catch (err) {
-      onToast(friendlyError(err, 'Não consegui resolver a sugestão.'));
-    } finally {
-      setResolvingId(null);
-    }
+  function resolve(id: string, action: 'confirm' | 'dismiss', kind?: 'fixed' | 'recurring') {
+    onToast(
+      action === 'dismiss'
+        ? 'Sugestão dispensada'
+        : kind === 'fixed'
+          ? 'Virou conta fixa — próximos meses já chegam classificados'
+          : 'Virou recorrente — próximos meses já chegam classificados',
+    );
+    onResolveSuggestion(id, action, kind);
   }
 
   const monthName = monthLabel(month).toLowerCase();
-  const syncLabel = !syncState?.hasConnection
-    ? null
-    : syncState.syncing
-      ? 'Sincronizando com o banco…'
-      : syncState.lastSyncAt
-        ? `${syncState.failed ? 'Última atualização' : 'Atualizado'} às ${new Date(
-            syncState.lastSyncAt,
-          ).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}`
-        : 'Ainda não sincronizado';
+  // Mesmo rótulo honesto da Home (§8.16, decisão pura em auto-sync.ts).
+  const syncLabel = syncState
+    ? syncStatusLabel(
+        syncState,
+        (iso) =>
+          new Date(iso).toLocaleTimeString('pt-BR', {
+            hour: '2-digit',
+            minute: '2-digit',
+          }),
+        (iso) =>
+          new Date(iso).toLocaleDateString('pt-BR', {
+            day: '2-digit',
+            month: '2-digit',
+          }),
+        Date.now(),
+      )
+    : null;
   // §8.10 tarefa 1: skeleton enquanto o mês não chegou (nunca o zero
   // inicial nem os totais do mês anterior); erro sem dado = "—".
   const valuesError = !!loadError && !summary;
@@ -936,8 +950,7 @@ export default function MovesV2(props: MovesV2Props) {
               <button
                 type="button"
                 className={`mv-flag${editingShown.isRecurring ? ' on' : ''}`}
-                disabled={flagging}
-                onClick={() => toggleFlag('isRecurring')}
+                                onClick={() => toggleFlag('isRecurring')}
                 aria-pressed={!!editingShown.isRecurring}
               >
                 <span className="mv-flag-dot" />
@@ -946,8 +959,7 @@ export default function MovesV2(props: MovesV2Props) {
               <button
                 type="button"
                 className={`mv-flag${editingShown.isFixed ? ' on' : ''}`}
-                disabled={flagging}
-                onClick={() => toggleFlag('isFixed')}
+                                onClick={() => toggleFlag('isFixed')}
                 aria-pressed={!!editingShown.isFixed}
               >
                 <span className="mv-flag-dot" />
@@ -963,8 +975,8 @@ export default function MovesV2(props: MovesV2Props) {
               <button type="button" className="cta ghosty" style={{ flex: 1 }} onClick={() => setEditing(null)}>
                 Cancelar
               </button>
-              <button type="button" className="cta" style={{ flex: 1.4 }} onClick={saveEdit} disabled={saving}>
-                {saving ? 'Salvando…' : 'Salvar'}
+              <button type="button" className="cta" style={{ flex: 1.4 }} onClick={saveEdit}>
+                Salvar
               </button>
             </div>
 
@@ -1319,7 +1331,6 @@ export default function MovesV2(props: MovesV2Props) {
                     <button
                       type="button"
                       className="mv-sugg-btn"
-                      disabled={resolvingId === s.id}
                       onClick={() => resolve(s.id, 'confirm', 'fixed')}
                     >
                       Conta fixa
@@ -1327,7 +1338,6 @@ export default function MovesV2(props: MovesV2Props) {
                     <button
                       type="button"
                       className="mv-sugg-btn"
-                      disabled={resolvingId === s.id}
                       onClick={() => resolve(s.id, 'confirm', 'recurring')}
                     >
                       Recorrente
@@ -1335,7 +1345,6 @@ export default function MovesV2(props: MovesV2Props) {
                     <button
                       type="button"
                       className="mv-sugg-x"
-                      disabled={resolvingId === s.id}
                       onClick={() => resolve(s.id, 'dismiss')}
                       aria-label={`Dispensar sugestão ${s.description}`}
                     >

@@ -771,9 +771,8 @@ export class PrismaFinanceRepository implements FinanceRepository {
     return rows.map(toTransactionOverride);
   }
 
-  async saveTxOverride(userId: string, tx: Transaction): Promise<Transaction> {
-    await this.ensureDefaultUser();
-    const data = {
+  private txOverrideData(userId: string, tx: Transaction) {
+    return {
       userId,
       description: tx.description,
       category: tx.category,
@@ -791,6 +790,11 @@ export class PrismaFinanceRepository implements FinanceRepository {
       billForecast: tx.billForecast ?? null,
       paymentType: tx.paymentType ?? null,
     };
+  }
+
+  async saveTxOverride(userId: string, tx: Transaction): Promise<Transaction> {
+    await this.ensureDefaultUser();
+    const data = this.txOverrideData(userId, tx);
     const row = await this.db.txOverride.upsert({
       where: { txId: tx.id },
       update: data,
@@ -798,6 +802,25 @@ export class PrismaFinanceRepository implements FinanceRepository {
       select: TX_OVERRIDE_SELECT,
     });
     return toTransactionOverride(row);
+  }
+
+  /** Lote numa transação só (categorizar iguais, §8.17): antes era um
+   * upsert aguardado por lançamento igual — N idas sequenciais ao
+   * banco numa conexão só. */
+  async saveTxOverrides(userId: string, txs: Transaction[]): Promise<void> {
+    if (txs.length === 0) return;
+    await this.ensureDefaultUser();
+    await this.db.$transaction(
+      txs.map((tx) => {
+        const data = this.txOverrideData(userId, tx);
+        return this.db.txOverride.upsert({
+          where: { txId: tx.id },
+          update: data,
+          create: { txId: tx.id, ...data },
+          select: { id: true },
+        });
+      }),
+    );
   }
 
   async deleteTransaction(userId: string, id: string): Promise<boolean> {
@@ -904,12 +927,19 @@ export class PrismaFinanceRepository implements FinanceRepository {
 
   // ── Contas fixas ───────────────────────────────────────────────────────
 
-  private async fixedBillRows(userId: string): Promise<FixedBillRow[]> {
+  private async fixedBillRows(
+    userId: string,
+    paidMonth?: string,
+  ): Promise<(FixedBillRow & { payments?: { fixedBillId: string }[] })[]> {
+    // paidMonth: traz junto os pagamentos daquele mês (1 consulta só).
+    const payments = paidMonth
+      ? { payments: { where: { userId, month: paidMonth }, select: { fixedBillId: true } } }
+      : {};
     try {
       return await this.db.fixedBill.findMany({
         where: { userId },
         orderBy: { day: 'asc' },
-        select: FIXED_BILL_SELECT,
+        select: { ...FIXED_BILL_SELECT, ...payments },
       });
     } catch (err) {
       // Migração 20261211_fixed_bill_window.sql ainda não aplicada:
@@ -918,21 +948,17 @@ export class PrismaFinanceRepository implements FinanceRepository {
       return this.db.fixedBill.findMany({
         where: { userId },
         orderBy: { day: 'asc' },
-        select: FIXED_BILL_SELECT_LEGACY,
+        select: { ...FIXED_BILL_SELECT_LEGACY, ...payments },
       });
     }
   }
 
   async listFixedBills(userId: string, month: string): Promise<FixedBill[]> {
-    const [rows, paid] = await Promise.all([
-      this.fixedBillRows(userId),
-      this.db.fixedBillPayment.findMany({
-        where: { userId, month },
-        select: { fixedBillId: true },
-      }),
-    ]);
-    const paidIds = new Set(paid.map((p) => p.fixedBillId));
-    return rows.map((row) => toFixedBill(row, paidIds.has(row.id)));
+    // Pagamentos do mês vêm na MESMA consulta (relação payments,
+    // §8.17): com connection_limit=1 o Promise.all anterior enfileirava
+    // duas idas ao banco por carregamento.
+    const rows = await this.fixedBillRows(userId, month);
+    return rows.map((row) => toFixedBill(row, (row.payments?.length ?? 0) > 0));
   }
 
   async upsertFixedBill(userId: string, bill: FixedBill): Promise<FixedBill> {
@@ -1043,6 +1069,31 @@ export class PrismaFinanceRepository implements FinanceRepository {
     }
   }
 
+  /** Uma regra pela chave única (userId, descriptionKey) — sem listar
+   * todas para achar uma (§8.17). Pré-migração da coluna category: lê
+   * sem ela, mesmo fallback da listagem. */
+  async getRecurrenceRule(
+    userId: string,
+    descriptionKey: string,
+  ): Promise<RecurrenceRule | null> {
+    try {
+      const row = await this.db.recurrenceRule.findUnique({
+        where: { userId_descriptionKey: { userId, descriptionKey } },
+        select: { descriptionKey: true, isRecurring: true, isFixed: true, category: true },
+      });
+      return row
+        ? { ...row, category: row.category ?? undefined }
+        : null;
+    } catch (err) {
+      if (!isConnectedCardColumnsMissing(err)) throw err;
+      const row = await this.db.recurrenceRule.findUnique({
+        where: { userId_descriptionKey: { userId, descriptionKey } },
+        select: { descriptionKey: true, isRecurring: true, isFixed: true },
+      });
+      return row ?? null;
+    }
+  }
+
   async saveRecurrenceRule(userId: string, rule: RecurrenceRule): Promise<RecurrenceRule> {
     await this.ensureDefaultUser();
     // Preserva a categoria aprendida quando quem salva é a marcação
@@ -1050,9 +1101,7 @@ export class PrismaFinanceRepository implements FinanceRepository {
     // que o chamador mandou (ele lê a regra atual antes, quando importa).
     let category = rule.category;
     if (category === undefined) {
-      const prev = (await this.listRecurrenceRules(userId)).find(
-        (r) => r.descriptionKey === rule.descriptionKey,
-      );
+      const prev = await this.getRecurrenceRule(userId, rule.descriptionKey);
       category = prev?.category;
     }
     const merged: RecurrenceRule = { ...rule, category };
@@ -1140,6 +1189,20 @@ export class PrismaFinanceRepository implements FinanceRepository {
 
   async listConfirmedSuggestions(userId: string): Promise<string[]> {
     return this.listSuggestionIds(userId, 'confirm');
+  }
+
+  /** Dispensadas + confirmadas numa consulta só (§8.17). */
+  async listSuggestionResolutions(
+    userId: string,
+  ): Promise<{ dismissed: string[]; confirmed: string[] }> {
+    const rows = await this.db.suggestionResolution.findMany({
+      where: { userId },
+      select: { suggestionId: true, action: true },
+    });
+    return {
+      dismissed: rows.filter((r) => r.action === 'dismiss').map((r) => r.suggestionId),
+      confirmed: rows.filter((r) => r.action === 'confirm').map((r) => r.suggestionId),
+    };
   }
 
   async confirmSuggestion(userId: string, id: string): Promise<void> {

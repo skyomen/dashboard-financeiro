@@ -42,6 +42,10 @@ import {
   categorizeTransaction as categorizeTransactionApi,
   deleteTransaction as deleteTransactionApi,
   fetchBootstrap,
+  flagTransaction as flagTransactionApi,
+  resolveSuggestion as resolveSuggestionApi,
+  updateTransaction as updateTransactionApi,
+  type UpdateTransactionPatch,
   fetchProfile,
   syncPluggyItem,
   setPassword,
@@ -53,26 +57,59 @@ import {
 } from '@/lib/v2/api';
 import { loadPrefs, savePrefs, type V2Prefs } from '@/lib/v2/prefs';
 import {
+  AUTO_SYNC_SCHEDULED_RETRY_DELAY_MS,
   latestSyncAt,
+  shouldScheduleAutoSyncRetry,
   staleConnectionIds,
+  syncAttemptOutcome,
+  type AutoSyncAttempt,
   type ConnectionSyncState,
 } from '@/lib/v2/auto-sync';
 import { normalizeDescription } from '@/lib/data/recurrence';
-import AnalysisDeck from './AnalysisDeck';
+import {
+  applyOptimisticTx,
+  isBootstrapCacheFresh,
+  pendingEqualsCount,
+} from '@/lib/v2/perf';
+import dynamic from 'next/dynamic';
 import AnalysisV2 from './AnalysisV2';
-import AddTransactionSheet from './AddTransactionSheet';
-import AddAccountSheet from './AddAccountSheet';
-import CardsV2 from './CardsV2';
-import CashFlowV2 from './CashFlowV2';
-import CategoriesV2 from './CategoriesV2';
-import FixedV2 from './FixedV2';
 import HomeV2, { type V1PageId } from './HomeV2';
 import MovesV2 from './MovesV2';
-import OnboardingV2, { type OnboardingData } from './OnboardingV2';
-import ParcelsV2 from './ParcelsV2';
-import ProfileV2, { type ProfileData, type ProfileView } from './ProfileV2';
-import SearchV2 from './SearchV2';
-import WealthV2 from './WealthV2';
+import type { OnboardingData } from './OnboardingV2';
+import type { ProfileData, ProfileView } from './ProfileV2';
+
+/* Overlays fora do bundle inicial (§8.17): a página carregava os 12
+ * overlays + logos de banco num chunk só (~443KB) antes da primeira
+ * pintura no iPhone. As 3 abas ficam estáticas; overlay carrega sob
+ * demanda e é pré-carregado em idle logo após a abertura, então
+ * abrir continua instantâneo sem pesar o primeiro carregamento. */
+const AnalysisDeck = dynamic(() => import('./AnalysisDeck'), { ssr: false });
+const AddTransactionSheet = dynamic(() => import('./AddTransactionSheet'), { ssr: false });
+const AddAccountSheet = dynamic(() => import('./AddAccountSheet'), { ssr: false });
+const CardsV2 = dynamic(() => import('./CardsV2'), { ssr: false });
+const CashFlowV2 = dynamic(() => import('./CashFlowV2'), { ssr: false });
+const CategoriesV2 = dynamic(() => import('./CategoriesV2'), { ssr: false });
+const FixedV2 = dynamic(() => import('./FixedV2'), { ssr: false });
+const OnboardingV2 = dynamic(() => import('./OnboardingV2'), { ssr: false });
+const ParcelsV2 = dynamic(() => import('./ParcelsV2'), { ssr: false });
+const ProfileV2 = dynamic(() => import('./ProfileV2'), { ssr: false });
+const SearchV2 = dynamic(() => import('./SearchV2'), { ssr: false });
+const WealthV2 = dynamic(() => import('./WealthV2'), { ssr: false });
+
+const preloadOverlays = () => {
+  void import('./AnalysisDeck');
+  void import('./AddTransactionSheet');
+  void import('./AddAccountSheet');
+  void import('./CardsV2');
+  void import('./CashFlowV2');
+  void import('./CategoriesV2');
+  void import('./FixedV2');
+  void import('./OnboardingV2');
+  void import('./ParcelsV2');
+  void import('./ProfileV2');
+  void import('./SearchV2');
+  void import('./WealthV2');
+};
 import { Scrim, Sheet } from './Sheet';
 import { SETTLE_LOGO_CREME_SVG } from './logo';
 import {
@@ -112,6 +149,10 @@ export default function V2Shell() {
   const [autoSyncing, setAutoSyncing] = useState(false);
   const [autoSyncFailed, setAutoSyncFailed] = useState(false);
   const [autoSyncVersion, setAutoSyncVersion] = useState(0);
+  // Hora da última coleta na fonte (§8.16), informada pelo sync:
+  // alimenta o rótulo honesto ("Dados do banco de HH:MM") na Home e
+  // em Movimentações. null até o primeiro sync da sessão informar.
+  const [sourceUpdatedAt, setSourceUpdatedAt] = useState<string | null>(null);
   const [bills, setBills] = useState<FixedBillsResponse>({ fixed: [], recurringOnly: [] });
   const [goals, setGoals] = useState<CategoryGoal[]>([]);
   const [hints, setHints] = useState<DescriptionHint[]>([]);
@@ -403,6 +444,17 @@ export default function V2Shell() {
      abertura, tela ativa no topo a cada troca de aba e overlays no
      topo a cada abertura. */
   useEffect(() => {
+    // Pré-carrega os overlays em idle (§8.17): primeiro toque já
+    // encontra o chunk pronto, sem pesar a abertura.
+    const idle = window.requestIdleCallback?.(() => preloadOverlays(), { timeout: 2500 });
+    const timer = idle === undefined ? window.setTimeout(preloadOverlays, 1200) : undefined;
+    return () => {
+      if (idle !== undefined) window.cancelIdleCallback?.(idle);
+      if (timer !== undefined) window.clearTimeout(timer);
+    };
+  }, []);
+
+  useEffect(() => {
     if ('scrollRestoration' in window.history) {
       window.history.scrollRestoration = 'manual';
     }
@@ -446,12 +498,17 @@ export default function V2Shell() {
      dados devolve zeros/isEmpty (estado vazio, sem banner); banner só
      quando não há dado nenhum para mostrar. Sem polling. */
   const cacheRef = useRef(new Map<string, BootstrapResponse>());
+  // Quando cada mês foi buscado da rede (§8.17): cache fresco não
+  // revalida — trocar de mês/aba dentro da janela é instantâneo e
+  // sem rede. Mutação/auto-sync/pull-to-refresh forçam (force).
+  const cacheAtRef = useRef(new Map<string, number>());
   const monthRef = useRef(month);
   monthRef.current = month;
   const loadSeqRef = useRef(0);
 
-  const applyBootstrap = useCallback((b: BootstrapResponse) => {
+  const applyBootstrap = useCallback((b: BootstrapResponse, fromNetwork = false) => {
     cacheRef.current.set(b.month, b);
+    if (fromNetwork) cacheAtRef.current.set(b.month, Date.now());
     if (monthRef.current !== b.month) return;
     setData(b);
     setTransactions(b.transactions);
@@ -469,17 +526,23 @@ export default function V2Shell() {
     setLoadError(null);
   }, []);
 
-  const load = useCallback(
+  const loadOnce = useCallback(
     async (
       m: string,
       opts?: { force?: boolean; silentError?: boolean },
+      signal?: AbortSignal,
     ): Promise<boolean> => {
       const seq = ++loadSeqRef.current;
       const cached = cacheRef.current.get(m);
       if (cached && !opts?.force) {
-        // Instantâneo do cache; revalida em background sem apagar nada.
+        // Instantâneo do cache, sem apagar nada. Fresco (§8.17): nem
+        // revalida — era um bootstrap de 10–12s por troca de mês,
+        // disputando a conexão única com sync e edições.
         applyBootstrap(cached);
         setLoading(false);
+        if (isBootstrapCacheFresh(cacheAtRef.current.get(m), Date.now())) {
+          return true;
+        }
       } else if (!cached) {
         setLoading(true);
       }
@@ -487,9 +550,10 @@ export default function V2Shell() {
         let lastErr: unknown;
         for (let i = 0; i < 3; i++) {
           try {
-            return await fetchBootstrap(m);
+            return await fetchBootstrap(m, signal);
           } catch (err) {
             lastErr = err;
+            if (signal?.aborted) throw err;
             const status = (err as { status?: number })?.status;
             const transient = status === undefined || status >= 500;
             if (!transient || i === 2) throw err;
@@ -501,12 +565,16 @@ export default function V2Shell() {
       try {
         const b = await attempt();
         cacheRef.current.set(m, b);
+        cacheAtRef.current.set(m, Date.now());
         if (seq === loadSeqRef.current) {
-          applyBootstrap(b);
+          applyBootstrap(b, true);
           setLoading(false);
         }
         return true;
       } catch (err) {
+        // Abort nosso (navegação mais nova substituiu este load):
+        // descarta em silêncio, sem erro nem toast.
+        if (signal?.aborted) return false;
         if (seq !== loadSeqRef.current || monthRef.current !== m) return false;
         setLoading(false);
         if (cacheRef.current.has(m)) {
@@ -536,6 +604,48 @@ export default function V2Shell() {
     [applyBootstrap, showToast],
   );
 
+  /* Bootstrap em voo (§8.16): o auto-sync espera ele assentar antes
+     de disparar o POST de sync — os dois disputando a conexão única
+     (connection_limit=1) foi o que matou o sync das 19:20 de 11/dez
+     (P2024 na conferência de sessão, pool_timeout de 20s estourado
+     atrás do bootstrap de ~10s). */
+  const loadInFlightRef = useRef<Promise<boolean> | null>(null);
+  // Single-flight (§8.17): um bootstrap por vez. Pedido igual ao que
+  // já está em voo junta nele (troca de aba/mês + auto-sync +
+  // refresh não empilham 3 bootstraps na conexão única); pedido mais
+  // novo (outro mês, ou force pós-mutação) aborta o anterior em vez
+  // de deixá-lo terminar disputando o banco.
+  const loadFlightRef = useRef<{
+    month: string;
+    force: boolean;
+    controller: AbortController;
+    promise: Promise<boolean>;
+  } | null>(null);
+  const load = useCallback(
+    (m: string, opts?: { force?: boolean; silentError?: boolean }) => {
+      const current = loadFlightRef.current;
+      if (
+        current &&
+        current.month === m &&
+        (!opts?.force || current.force)
+      ) {
+        return current.promise;
+      }
+      current?.controller.abort();
+      const controller = new AbortController();
+      const p = loadOnce(m, opts, controller.signal);
+      const flight = { month: m, force: !!opts?.force, controller, promise: p };
+      loadFlightRef.current = flight;
+      loadInFlightRef.current = p;
+      void p.finally(() => {
+        if (loadFlightRef.current === flight) loadFlightRef.current = null;
+        if (loadInFlightRef.current === p) loadInFlightRef.current = null;
+      });
+      return p;
+    },
+    [loadOnce],
+  );
+
   useEffect(() => {
     load(month);
   }, [month, load]);
@@ -544,7 +654,7 @@ export default function V2Shell() {
     await load(month, { force: true });
   }, [load, month]);
 
-  /* ── Auto-sync ao abrir (§8.15) ──
+  /* ── Auto-sync ao abrir (§8.15 + §8.16) ──
      A fatura do banco muda com cada compra; sem sincronizar, o app
      mostrava o número do último sync como se fosse o atual (11/dez:
      R$ 4.745,10 na tela × R$ 4.899,66 no banco — R$ 154,56 de
@@ -552,51 +662,131 @@ export default function V2Shell() {
      Cartões ou Movimentações, conexão ativa sem sync há 15 min ou
      mais sincroniza UMA vez (sequencial, sem polling, sem
      reconectar) e o bootstrap revalida: fatura, lista e totais
-     fecham com o banco pela mesma fonte única. Tentativa dentro da
-     janela não repete (nem em falha); reabrir depois dela tenta de
-     novo. Falha avisa e mantém o rótulo da última atualização —
-     número velho nunca se apresenta como atual. */
-  const autoSyncAttemptsRef = useRef(new Map<string, number>());
+     fecham com o banco pela mesma fonte única. Falha avisa e mantém
+     o rótulo da última atualização — número velho nunca se apresenta
+     como atual.
+     §8.16 (sync disparava e morria): espera o bootstrap em voo
+     assentar antes de disparar (conexão única!), o POST repete com
+     backoff em falha transitória (syncPluggyItem) e falha
+     transitória não consome a janela de 15 min — só cooldown de
+     60s + até 3 repetições agendadas; depois, só reabrir/trocar de
+     tela tenta de novo. */
+  const autoSyncAttemptsRef = useRef(new Map<string, AutoSyncAttempt>());
   const autoSyncRunningRef = useRef(false);
+  const autoSyncTransientStreakRef = useRef(0);
+  const autoSyncRetryTimerRef = useRef<number | null>(null);
+  const connectionsRef = useRef(connections);
+  connectionsRef.current = connections;
+  const runAutoSyncRef = useRef<() => Promise<void>>(async () => {});
   const runAutoSync = useCallback(async () => {
     if (autoSyncRunningRef.current) return;
-    const stale = staleConnectionIds(
-      connections,
-      Date.now(),
-      autoSyncAttemptsRef.current,
-    );
-    if (stale.length === 0) return;
     autoSyncRunningRef.current = true;
-    setAutoSyncing(true);
-    let failed = false;
     try {
-      for (const itemId of stale) {
-        autoSyncAttemptsRef.current.set(itemId, Date.now());
-        try {
-          const res = await syncPluggyItem(itemId);
-          if (!res.ok) failed = true;
-        } catch {
-          failed = true;
+      // Feedback já na abertura (§8.16): havendo sync pendente, o
+      // total da Home ganha o brilho de sincronizando desde já, mesmo
+      // enquanto esperamos o bootstrap assentar para disparar.
+      const pending = staleConnectionIds(
+        connectionsRef.current,
+        Date.now(),
+        autoSyncAttemptsRef.current,
+      );
+      if (pending.length === 0) {
+        autoSyncTransientStreakRef.current = 0;
+        return;
+      }
+      setAutoSyncing(true);
+      // Sequencia com o bootstrap (§8.16): nunca sync + bootstrap
+      // disputando a conexão única ao mesmo tempo. Se outro load
+      // começar enquanto esperamos (troca de mês), espera ele também.
+      while (loadInFlightRef.current) {
+        await loadInFlightRef.current.catch(() => false);
+      }
+      // Reavalia com as conexões frescas do bootstrap que assentou.
+      const stale = staleConnectionIds(
+        connectionsRef.current,
+        Date.now(),
+        autoSyncAttemptsRef.current,
+      );
+      if (stale.length === 0) {
+        autoSyncTransientStreakRef.current = 0;
+        setAutoSyncing(false);
+        return;
+      }
+      let failed = false;
+      let transientFailed = false;
+      try {
+        for (const itemId of stale) {
+          try {
+            const res = await syncPluggyItem(itemId);
+            const outcome = syncAttemptOutcome(res.ok, undefined);
+            autoSyncAttemptsRef.current.set(itemId, {
+              atMs: Date.now(),
+              outcome,
+            });
+            if (!res.ok) failed = true;
+            if (res.sourceUpdatedAt) {
+              const src = res.sourceUpdatedAt;
+              setSourceUpdatedAt((prev) =>
+                prev && prev > src ? prev : src,
+              );
+            }
+          } catch (err) {
+            const status = (err as { status?: number })?.status;
+            const outcome = syncAttemptOutcome(false, status);
+            autoSyncAttemptsRef.current.set(itemId, {
+              atMs: Date.now(),
+              outcome,
+            });
+            failed = true;
+            if (outcome === 'transient') transientFailed = true;
+          }
         }
+        // Dado novo pode ter entrado em qualquer mês: cache inteiro
+        // invalida e o mês atual revalida do servidor (sequencial,
+        // depois do sync — nunca em paralelo com ele).
+        for (const key of [...cacheRef.current.keys()]) {
+          if (key !== monthRef.current) cacheRef.current.delete(key);
+        }
+        await load(monthRef.current, { force: true, silentError: true });
+        setAutoSyncVersion((v) => v + 1);
+        setAutoSyncFailed(failed);
+        if (failed) {
+          showToast(
+            'Não consegui sincronizar agora — mostrando a última atualização.',
+          );
+        }
+      } finally {
+        setAutoSyncing(false);
       }
-      // Dado novo pode ter entrado em qualquer mês: cache inteiro
-      // invalida e o mês atual revalida do servidor.
-      for (const key of [...cacheRef.current.keys()]) {
-        if (key !== monthRef.current) cacheRef.current.delete(key);
-      }
-      await load(monthRef.current, { force: true, silentError: true });
-      setAutoSyncVersion((v) => v + 1);
-      setAutoSyncFailed(failed);
-      if (failed) {
-        showToast(
-          'Não consegui sincronizar agora — mostrando a última atualização.',
-        );
+      // Falha transitória persistente: agenda a próxima tentativa
+      // (limitada — decisão pura em auto-sync.ts), sem polling.
+      if (transientFailed) {
+        autoSyncTransientStreakRef.current += 1;
+        if (
+          shouldScheduleAutoSyncRetry(autoSyncTransientStreakRef.current) &&
+          autoSyncRetryTimerRef.current === null
+        ) {
+          autoSyncRetryTimerRef.current = window.setTimeout(() => {
+            autoSyncRetryTimerRef.current = null;
+            void runAutoSyncRef.current();
+          }, AUTO_SYNC_SCHEDULED_RETRY_DELAY_MS);
+        }
+      } else {
+        autoSyncTransientStreakRef.current = 0;
       }
     } finally {
       autoSyncRunningRef.current = false;
-      setAutoSyncing(false);
     }
-  }, [connections, load, showToast]);
+  }, [load, showToast]);
+  runAutoSyncRef.current = runAutoSync;
+  useEffect(
+    () => () => {
+      if (autoSyncRetryTimerRef.current !== null) {
+        window.clearTimeout(autoSyncRetryTimerRef.current);
+      }
+    },
+    [],
+  );
 
   useEffect(() => {
     if (tab === 'moves' || cardsOpen || data) void runAutoSync();
@@ -667,27 +857,147 @@ export default function V2Shell() {
     [load, month, transactions],
   );
 
-  /* Categorizar na revisão (tarefa 7): salva no servidor (aprende a
-     regra e aplica aos iguais), tira da fila na hora e atualiza a
-     lista do mês. Os totais por categoria revalidam quando a revisão
-     fecha (onRefresh da tela) — sem um bootstrap por toque. */
+  /* Editar lançamento (§8.17): a tela reflete na hora (otimista,
+     <1s percebido — antes esperava o PATCH ~11 consultas + um
+     bootstrap inteiro de 10–12s com a sheet aberta). A gravação
+     corre em segundo plano; se o servidor recusar, rollback
+     completo (lista + cache) e toast amigável. Confirmado, os
+     outros meses invalidam e o atual revalida em segundo plano —
+     os totais fecham pela fonte única sem travar a navegação. */
+  const handleTransactionUpdated = useCallback(
+    (edited: Transaction, patch: UpdateTransactionPatch) => {
+      const prevTransactions = transactions;
+      const prevCache = new Map(cacheRef.current);
+      // Bootstrap em voo é anterior à edição: aborta para não
+      // sobrescrever o otimista com o dado velho.
+      loadFlightRef.current?.controller.abort();
+      loadSeqRef.current += 1;
+      const next = applyOptimisticTx(prevTransactions, edited, month);
+      setTransactions(next);
+      const cached = cacheRef.current.get(month);
+      if (cached) cacheRef.current.set(month, { ...cached, transactions: next });
+      void (async () => {
+        try {
+          const saved = await updateTransactionApi(edited.id, patch);
+          for (const k of [...cacheRef.current.keys()]) {
+            if (k !== month) cacheRef.current.delete(k);
+          }
+          cacheAtRef.current.delete(saved.date.slice(0, 7));
+          // Versão do servidor na lista (se continua neste mês) e
+          // totais revalidando em segundo plano.
+          if (monthRef.current === month) {
+            setTransactions((prev) => applyOptimisticTx(prev, saved, month));
+          }
+          void load(month, { force: true, silentError: true });
+        } catch (err) {
+          setTransactions(prevTransactions);
+          cacheRef.current = prevCache;
+          showToast(friendlyError(err, 'Não consegui salvar a edição.'));
+        }
+      })();
+    },
+    [load, month, showToast, transactions],
+  );
+
+  /* Marcar recorrente/fixa (§8.17): mesmo padrão otimista da edição.
+     `onRollback` devolve a sheet de edição ao estado anterior se ela
+     ainda estiver aberta no mesmo lançamento. */
+  const handleTransactionFlagged = useCallback(
+    (
+      edited: Transaction,
+      flags: { isRecurring?: boolean; isFixed?: boolean },
+      onRollback?: () => void,
+    ) => {
+      const prevTransactions = transactions;
+      const prevCache = new Map(cacheRef.current);
+      loadFlightRef.current?.controller.abort();
+      loadSeqRef.current += 1;
+      const next = applyOptimisticTx(prevTransactions, edited, month);
+      setTransactions(next);
+      const cached = cacheRef.current.get(month);
+      if (cached) cacheRef.current.set(month, { ...cached, transactions: next });
+      void (async () => {
+        try {
+          await flagTransactionApi(edited.id, flags);
+          for (const k of [...cacheRef.current.keys()]) {
+            if (k !== month) cacheRef.current.delete(k);
+          }
+          void load(month, { force: true, silentError: true });
+        } catch (err) {
+          setTransactions(prevTransactions);
+          cacheRef.current = prevCache;
+          onRollback?.();
+          showToast(friendlyError(err, 'Não consegui marcar o lançamento.'));
+        }
+      })();
+    },
+    [load, month, showToast, transactions],
+  );
+
+  /* Sugestão de recorrência (§8.17): some da lista na hora, grava em
+     segundo plano, rollback + toast se falhar. */
+  const handleResolveSuggestion = useCallback(
+    (id: string, action: 'confirm' | 'dismiss', kind?: 'fixed' | 'recurring') => {
+      const prevSuggestions = suggestions;
+      const prevCache = new Map(cacheRef.current);
+      loadFlightRef.current?.controller.abort();
+      loadSeqRef.current += 1;
+      setSuggestions(prevSuggestions.filter((sg) => sg.id !== id));
+      const cached = cacheRef.current.get(month);
+      if (cached) {
+        cacheRef.current.set(month, {
+          ...cached,
+          suggestions: cached.suggestions.filter((sg) => sg.id !== id),
+        });
+      }
+      void (async () => {
+        try {
+          await resolveSuggestionApi(id, action, kind);
+          for (const k of [...cacheRef.current.keys()]) {
+            if (k !== month) cacheRef.current.delete(k);
+          }
+          void load(month, { force: true, silentError: true });
+        } catch (err) {
+          setSuggestions(prevSuggestions);
+          cacheRef.current = prevCache;
+          showToast(friendlyError(err, 'Não consegui resolver a sugestão.'));
+        }
+      })();
+    },
+    [load, month, showToast, suggestions],
+  );
+
+  /* Categorizar na revisão (tarefa 7 + §8.17 otimista): sai da fila
+     e entra na lista na hora; o servidor aprende a regra e aplica
+     aos iguais em segundo plano. Falha = rollback completo + toast.
+     Os totais por categoria revalidam quando a revisão fecha
+     (onRefresh da tela) — sem um bootstrap por toque. O resultado
+     devolvido é a estimativa otimista (iguais pendentes da fila);
+     a revalidação reconcilia qualquer diferença. */
   const handleCategorize = useCallback(
     async (tx: Transaction, category: string) => {
-      const result = await categorizeTransactionApi(tx.id, category);
       const key = normalizeDescription(tx.description);
+      const appliedTo = pendingEqualsCount(
+        pendingCategorization,
+        tx.id,
+        key,
+        normalizeDescription,
+      );
       const isSame = (t: Transaction) =>
         t.id === tx.id ||
-        (result.learned && t.categoryPending && normalizeDescription(t.description) === key);
-      setPendingCategorization((prev) => prev.filter((t) => !isSame(t)));
-      setPendingCategorizationCount((prev) =>
-        Math.max(0, prev - 1 - result.appliedTo),
+        (t.categoryPending && normalizeDescription(t.description) === key);
+      const prevPending = pendingCategorization;
+      const prevCount = pendingCategorizationCount;
+      const prevTransactions = transactions;
+      const prevCache = new Map(cacheRef.current);
+      loadFlightRef.current?.controller.abort();
+      loadSeqRef.current += 1;
+      setPendingCategorization(prevPending.filter((t) => !isSame(t)));
+      setPendingCategorizationCount(Math.max(0, prevCount - 1 - appliedTo));
+      const nextTransactions = prevTransactions.map((t) =>
+        isSame(t) ? { ...t, category, categoryPending: false, bankCategory: undefined } : t,
       );
-      setTransactions((prev) =>
-        prev.map((t) =>
-          isSame(t) ? { ...t, category, categoryPending: false, bankCategory: undefined } : t,
-        ),
-      );
-      // Cache de outros meses pode ter fila/totais velhos: invalida.
+      setTransactions(nextTransactions);
       for (const k of [...cacheRef.current.keys()]) {
         if (k !== month) cacheRef.current.delete(k);
       }
@@ -698,18 +1008,26 @@ export default function V2Shell() {
           pendingCategorization: cached.pendingCategorization.filter((t) => !isSame(t)),
           pendingCategorizationCount: Math.max(
             0,
-            cached.pendingCategorizationCount - 1 - result.appliedTo,
+            cached.pendingCategorizationCount - 1 - appliedTo,
           ),
-          transactions: cached.transactions.map((t) =>
-            isSame(t)
-              ? { ...t, category, categoryPending: false, bankCategory: undefined }
-              : t,
-          ),
+          transactions: nextTransactions,
         });
       }
-      return result;
+      void categorizeTransactionApi(tx.id, category).catch((err) => {
+        setPendingCategorization(prevPending);
+        setPendingCategorizationCount(prevCount);
+        setTransactions(prevTransactions);
+        cacheRef.current = prevCache;
+        showToast(friendlyError(err, 'Não consegui salvar a categoria.'));
+      });
+      return {
+        transaction: { ...tx, category, categoryPending: false },
+        appliedTo,
+        learned: key.length > 0,
+        remainingPending: Math.max(0, prevCount - 1 - appliedTo),
+      };
     },
-    [month],
+    [month, pendingCategorization, pendingCategorizationCount, showToast, transactions],
   );
 
   /* Conta manual criada: entra na lista na hora; bootstrap revalida. */
@@ -833,6 +1151,13 @@ export default function V2Shell() {
               onOpenAdd={() => setAddOpen(true)}
               onBgChange={handleBgChange}
               onPtrPulling={setPtrPulling}
+              syncState={{
+                syncing: autoSyncing,
+                failed: autoSyncFailed,
+                lastSyncAt: latestSyncAt(connections),
+                sourceUpdatedAt,
+                hasConnection: connections.length > 0,
+              }}
             />
           </div>
         )}
@@ -853,6 +1178,9 @@ export default function V2Shell() {
               onToast={showToast}
               onOpenAdd={() => setAddOpen(true)}
               onDeleteTransaction={handleTransactionDeleted}
+              onUpdateTransaction={handleTransactionUpdated}
+              onFlagTransaction={handleTransactionFlagged}
+              onResolveSuggestion={handleResolveSuggestion}
               pendingCategorization={pendingCategorization}
               pendingCategorizationCount={pendingCategorizationCount}
               onCategorize={handleCategorize}
@@ -860,6 +1188,7 @@ export default function V2Shell() {
                 syncing: autoSyncing,
                 failed: autoSyncFailed,
                 lastSyncAt: latestSyncAt(connections),
+                sourceUpdatedAt,
                 hasConnection: connections.length > 0,
               }}
             />
@@ -905,6 +1234,7 @@ export default function V2Shell() {
           onToast={showToast}
           autoSyncing={autoSyncing}
           autoSyncVersion={autoSyncVersion}
+          connections={connections}
         />
 
         {/* Parcelas v2 (Fase 4) — overlay sobre a Home */}

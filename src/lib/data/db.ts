@@ -106,8 +106,7 @@ export class DbFinanceProvider implements FinanceProvider {
       goals,
       physicalAssets,
       investmentPositions,
-      dismissedSuggestions,
-      confirmedSuggestions,
+      suggestionResolutions,
     ] = await Promise.all([
       this.repo.listCards(USER_ID),
       this.repo.listAccounts(USER_ID),
@@ -125,8 +124,9 @@ export class DbFinanceProvider implements FinanceProvider {
       extras === 'all'
         ? this.repo.listActiveInvestmentPositions(USER_ID)
         : Promise.resolve([]),
-      extras === 'all' ? this.repo.listDismissedSuggestions(USER_ID) : Promise.resolve([]),
-      extras === 'all' ? this.repo.listConfirmedSuggestions(USER_ID) : Promise.resolve([]),
+      extras === 'all'
+        ? this.repo.listSuggestionResolutions(USER_ID)
+        : Promise.resolve({ dismissed: [], confirmed: [] }),
     ]);
 
     const accounts: AccountSummary[] = accountRows.map((a) => ({
@@ -216,8 +216,8 @@ export class DbFinanceProvider implements FinanceProvider {
         purchaseDate: pos.purchaseDate,
         status: pos.status,
       })),
-      dismissedSuggestions,
-      confirmedSuggestions,
+      dismissedSuggestions: suggestionResolutions.dismissed,
+      confirmedSuggestions: suggestionResolutions.confirmed,
     };
   }
 
@@ -585,14 +585,14 @@ export class DbFinanceProvider implements FinanceProvider {
   }
 
   async getRecurrenceSuggestions(month: MonthKey): Promise<RecurrenceSuggestion[]> {
-    const [base, rules, flags, overrides, dismissed, confirmed] = await Promise.all([
+    const [base, rules, flags, overrides, resolutions] = await Promise.all([
       this.repo.listTransactionsRange(USER_ID, addMonths(month, -5), month),
       this.repo.listRecurrenceRules(USER_ID),
       this.repo.listTxFlags(USER_ID),
       this.repo.listTxOverrides(USER_ID),
-      this.repo.listDismissedSuggestions(USER_ID),
-      this.repo.listConfirmedSuggestions(USER_ID),
+      this.repo.listSuggestionResolutions(USER_ID),
     ]);
+    const { dismissed, confirmed } = resolutions;
     const txs = mergeTransactions(base, rules, flags, overrides).filter((t) => {
       const m = t.date.slice(0, 7);
       return m >= addMonths(month, -5) && m <= month;
@@ -631,27 +631,57 @@ export class DbFinanceProvider implements FinanceProvider {
     channel?: PaymentMethod;
     accountLabel?: string;
   }): Promise<{ cardId?: string; channel: PaymentMethod; accountLabel?: string }> {
-    const [cards, accountRows] = await Promise.all([
-      this.repo.listCards(USER_ID),
-      this.repo.listAccounts(USER_ID),
-    ]);
-    const brlAccounts = accountRows.filter((a) => (a.currencyCode || 'BRL') === 'BRL');
-    if (cards.length === 0 && brlAccounts.length === 0) {
-      throw new Error(
-        'Cadastre um cartão ou uma conta antes de lançar uma movimentação.',
-      );
-    }
+    // Só a lista do instrumento escolhido (§8.17): antes cartões E
+    // contas eram listados em toda criação/edição — com
+    // connection_limit=1, uma ida a mais na fila por salvamento. A
+    // recusa "sem nenhum instrumento cadastrado" continua valendo:
+    // lista vazia do lado escolhido + nenhum instrumento válido cai
+    // nas mesmas mensagens de escolha abaixo; o caso totalmente
+    // vazio é conferido só quando o lado escolhido está vazio.
     const wantsCard =
       input.channel === 'cartao' || (input.channel === undefined && Boolean(input.cardId));
     if (wantsCard) {
       if (!input.cardId) throw new Error('Escolha um cartão para este lançamento.');
-      if (!cards.some((c) => c.id === input.cardId)) throw new Error('Cartão não encontrado.');
+      const cards = await this.repo.listCards(USER_ID);
+      if (!cards.some((c) => c.id === input.cardId)) {
+        const accountRows = await this.repo.listAccounts(USER_ID);
+        if (
+          cards.length === 0 &&
+          !accountRows.some((a) => (a.currencyCode || 'BRL') === 'BRL')
+        ) {
+          throw new Error(
+            'Cadastre um cartão ou uma conta antes de lançar uma movimentação.',
+          );
+        }
+        throw new Error('Cartão não encontrado.');
+      }
       return { cardId: input.cardId, channel: 'cartao', accountLabel: undefined };
     }
+    const accountRows = await this.repo.listAccounts(USER_ID);
+    const brlAccounts = accountRows.filter((a) => (a.currencyCode || 'BRL') === 'BRL');
     const label = input.accountLabel?.trim();
-    if (!label) throw new Error('Escolha um cartão ou uma conta para este lançamento.');
+    if (!label) {
+      // Sem instrumento escolhido E sem nada cadastrado: a mensagem é
+      // a de cadastro (a consulta extra só acontece neste erro).
+      if (brlAccounts.length === 0 && (await this.repo.listCards(USER_ID)).length === 0) {
+        throw new Error(
+          'Cadastre um cartão ou uma conta antes de lançar uma movimentação.',
+        );
+      }
+      throw new Error('Escolha um cartão ou uma conta para este lançamento.');
+    }
     const account = brlAccounts.find((a) => a.name === label);
-    if (!account) throw new Error('Conta não encontrada. Escolha uma conta cadastrada.');
+    if (!account) {
+      if (brlAccounts.length === 0) {
+        const cards = await this.repo.listCards(USER_ID);
+        if (cards.length === 0) {
+          throw new Error(
+            'Cadastre um cartão ou uma conta antes de lançar uma movimentação.',
+          );
+        }
+      }
+      throw new Error('Conta não encontrada. Escolha uma conta cadastrada.');
+    }
     const channel =
       input.channel && input.channel !== 'cartao'
         ? input.channel
@@ -669,9 +699,7 @@ export class DbFinanceProvider implements FinanceProvider {
   ): Promise<boolean> {
     const key = normalizeDescription(description);
     if (!isLearnableDescriptionKey(key)) return false;
-    const prev = (await this.repo.listRecurrenceRules(USER_ID)).find(
-      (r) => r.descriptionKey === key,
-    );
+    const prev = await this.repo.getRecurrenceRule(USER_ID, key);
     await this.repo.saveRecurrenceRule(USER_ID, {
       descriptionKey: key,
       isRecurring: prev?.isRecurring ?? fallback?.isRecurring ?? false,
@@ -884,15 +912,17 @@ export class DbFinanceProvider implements FinanceProvider {
       categoryPending: false,
       bankCategory: undefined,
     };
-    await this.repo.saveTxOverride(USER_ID, updated);
-    for (const tx of equals) {
-      await this.repo.saveTxOverride(USER_ID, {
+    // Um lote só (§8.17): o escolhido + os iguais, sem um upsert
+    // aguardado por lançamento.
+    await this.repo.saveTxOverrides(USER_ID, [
+      updated,
+      ...equals.map((tx) => ({
         ...tx,
         category,
         categoryPending: false,
         bankCategory: undefined,
-      });
-    }
+      })),
+    ]);
     if (learned) {
       await this.learnCategory(current.description, category, {
         isRecurring: current.isRecurring,
