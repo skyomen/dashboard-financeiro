@@ -165,6 +165,10 @@ export default function HomeV2(props: HomeV2Props) {
   } = props;
 
   const summary = data?.summary ?? null;
+  // isEmpty = banco conectado, mas ainda sem dados (estado vazio honesto).
+  // Com loadError (falha real de conexão) data é null e isEmpty cairia em
+  // true — por isso o uso abaixo exige !loadError: erro de conexão e
+  // "sem dados" são mensagens diferentes e nunca aparecem juntas.
   const isEmpty = data?.isEmpty ?? true;
   const currentKey = currentMonthKey();
   const monthName = monthLabel(month).split(' de ')[0].toLowerCase();
@@ -633,7 +637,7 @@ export default function HomeV2(props: HomeV2Props) {
                 {timeline.length === 0 ? (
                   <p style={{ fontSize: '14.5px', color: 'var(--ink-55)', lineHeight: 1.5 }}>
                     Nenhum vencimento neste mês.
-                    {isEmpty && ' Conecte suas contas ou cadastre lançamentos — até lá, os números ficam em zero.'}
+                    {isEmpty && !loadError && ' Conecte suas contas ou cadastre lançamentos — até lá, os números ficam em zero.'}
                   </p>
                 ) : (
                   <>

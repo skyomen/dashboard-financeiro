@@ -358,11 +358,18 @@ export default function V2Shell() {
     [tab],
   );
 
-  /* ── Carregamento (tudo junto; erro → estados vazios + banner) ── */
+  /* ── Carregamento (tudo junto; erro → estados vazios + banner) ──
+     Uma segunda tentativa automática antes de mostrar o banner: as
+     falhas reais vistas em produção são transitórias do pooler do
+     banco (conexão recusada/fechada num burst de pedidos paralelos);
+     repetir uma vez resolve sem o usuário ver erro. Se falhar de novo,
+     aí sim é falha de verdade e o banner aparece. Banco conectado mas
+     sem dados NÃO é erro: as rotas devolvem zeros/isEmpty e a Home
+     mostra o estado vazio honesto, sem banner. */
   const load = useCallback(async (m: string) => {
     setLoading(true);
     setLoadError(null);
-    try {
+    const attempt = async () => {
       /* projectionMonths=66: a API devolve 6 meses de histórico antes do
          mês de referência (com `actual`) + 60 meses à frente — o
          horizonte de 60 meses do Fluxo de Caixa e do deck. */
@@ -383,15 +390,23 @@ export default function V2Shell() {
       setPluggyCount(pluggy);
       setBills(fb);
       setGoals(gls);
-    } catch (err) {
-      setData(null);
-      setTransactions([]);
-      setSuggestions([]);
-      setAccounts([]);
-      setPhysicalAssets([]);
-      setBills({ fixed: [], recurringOnly: [] });
-      setGoals([]);
-      setLoadError(friendlyError(err, 'Falha ao carregar os dados.'));
+    };
+    try {
+      await attempt();
+    } catch {
+      try {
+        await new Promise((r) => setTimeout(r, 700));
+        await attempt();
+      } catch (err) {
+        setData(null);
+        setTransactions([]);
+        setSuggestions([]);
+        setAccounts([]);
+        setPhysicalAssets([]);
+        setBills({ fixed: [], recurringOnly: [] });
+        setGoals([]);
+        setLoadError(friendlyError(err, 'Falha ao carregar os dados.'));
+      }
     } finally {
       setLoading(false);
     }

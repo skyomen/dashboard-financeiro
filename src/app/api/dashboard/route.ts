@@ -44,7 +44,9 @@ export async function GET(req: NextRequest) {
     logApiError('[api/dashboard] GET falhou:', err);
     return NextResponse.json(
       { error: friendlyErrorMessage(err, 'Erro ao carregar o dashboard.') },
-      { status: 501 },
+      // 500 como todas as outras rotas (era 501, que significa "não
+      // implementado" — a falha aqui é de infraestrutura, ex.: pooler).
+      { status: 500 },
     );
   }
 }

@@ -47,10 +47,101 @@ import type { Card, FixedBill, Installment, Transaction } from '@/lib/types';
 export const DEFAULT_USER_ID = 'default';
 const DEFAULT_USER_EMAIL = 'local@dashboard';
 
+/**
+ * Parâmetros do pool quando a conexão passa pelo PgBouncer (Transaction
+ * pooler do Supabase, porta 6543 + `pgbouncer=true`).
+ *
+ * CAUSA RAIZ do banner "Não consegui carregar seus dados" no primeiro
+ * acesso do usuário (2026-12-11 ~07:38): a role `dashboard_app` tem
+ * CONNECTION LIMIT 10 e a DATABASE_URL não trazia `connection_limit` —
+ * cada instância de função no Vercel abria o pool padrão do Prisma
+ * (nº de CPUs × 2 + 1 conexões). A Home dispara 7 requisições de API em
+ * paralelo (dashboard, transactions, accounts, physical-assets,
+ * pluggy/items, fixed-bills, category-goals), cada uma podendo cair
+ * numa instância própria: o burst estourava o limite da role
+ * (P2037 "too many connections for role dashboard_app", seguido de
+ * P1017 "Server has closed the connection") e TODAS as rotas de leitura
+ * falhavam juntas. Login/setup funcionavam porque são pedidos únicos e
+ * sequenciais. Não era a migração de auth nem dado vazio.
+ *
+ * Correção (recomendação oficial do Prisma para serverless + PgBouncer
+ * em modo transaction): `connection_limit=1` por instância — o
+ * PgBouncer multiplexa; 7 pedidos em paralelo usam no máximo 7
+ * conexões do servidor, abaixo do limite 10 da role. `pool_timeout=20`
+ * dá folga para as consultas de um mesmo pedido enfileirarem na única
+ * conexão (o padrão de 10s pode estourar no /api/dashboard, que faz
+ * dezenas de consultas). Os parâmetros são anexados aqui, no código,
+ * para a DATABASE_URL do ambiente continuar sendo só a credencial —
+ * e só quando `pgbouncer=true` está presente (conexão direta não muda).
+ */
+function withPoolParams(url: string): string {
+  if (!url.includes('pgbouncer=true')) return url;
+  let out = url;
+  if (!out.includes('connection_limit=')) out += '&connection_limit=1';
+  if (!out.includes('pool_timeout=')) out += '&pool_timeout=20';
+  return out;
+}
+
+/** Códigos transitórios do pooler: vale tentar de novo (só leitura). */
+const TRANSIENT_CODES = new Set(['P1017', 'P2037', 'P2024']);
+const READ_OPERATIONS = new Set([
+  'findMany',
+  'findUnique',
+  'findUniqueOrThrow',
+  'findFirst',
+  'findFirstOrThrow',
+  'count',
+  'aggregate',
+  'groupBy',
+]);
+
+function isTransientPoolError(err: unknown): boolean {
+  const code = (err as { code?: unknown } | null)?.code;
+  return typeof code === 'string' && TRANSIENT_CODES.has(code);
+}
+
+/**
+ * Cliente Prisma com retry curto nas LEITURAS quando o pooler derruba ou
+ * recusa a conexão (P1017/P2037/P2024): são falhas transitórias de
+ * infraestrutura e leitura é idempotente. Escritas NÃO são repetidas —
+ * se a conexão cair no meio de uma escrita, repetir poderia duplicar
+ * (ex.: create de bem físico); a escrita falha com erro amigável e o
+ * usuário tenta de novo.
+ */
+function buildClient() {
+  const url = process.env.DATABASE_URL;
+  const base = new PrismaClient(
+    url ? { datasources: { db: { url: withPoolParams(url) } } } : undefined,
+  );
+  return base.$extends({
+    query: {
+      $allModels: {
+        async $allOperations({ operation, args, query }) {
+          if (!READ_OPERATIONS.has(operation)) return query(args);
+          let lastErr: unknown;
+          for (let attempt = 0; attempt < 3; attempt++) {
+            try {
+              return await query(args);
+            } catch (err) {
+              lastErr = err;
+              if (!isTransientPoolError(err) || attempt === 2) throw err;
+              await new Promise((r) =>
+                setTimeout(r, 200 * (attempt + 1) + Math.random() * 200),
+              );
+            }
+          }
+          throw lastErr;
+        },
+      },
+    },
+  });
+}
+
+export type DbClient = ReturnType<typeof buildClient>;
+
 /** Singleton do PrismaClient (padrão recomendado para Next.js). */
-const globalForPrisma = globalThis as unknown as { prisma?: PrismaClient };
-export const prisma: PrismaClient =
-  globalForPrisma.prisma ?? new PrismaClient();
+const globalForPrisma = globalThis as unknown as { prisma?: DbClient };
+export const prisma: DbClient = globalForPrisma.prisma ?? buildClient();
 if (process.env.NODE_ENV !== 'production') globalForPrisma.prisma = prisma;
 
 // ── Conversões ───────────────────────────────────────────────────────────
@@ -225,11 +316,11 @@ function toPhysicalAsset(row: {
 }
 
 export class PrismaFinanceRepository implements FinanceRepository {
-  private db: PrismaClient;
+  private db: DbClient;
   /** Promessa única da criação do usuário default (recriada se falhar). */
   private userPromise: Promise<void> | null = null;
 
-  constructor(client: PrismaClient = prisma) {
+  constructor(client: DbClient = prisma) {
     this.db = client;
   }
 
