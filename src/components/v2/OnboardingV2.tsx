@@ -27,6 +27,7 @@ import { fileToProfilePhoto } from '@/lib/v2/photo';
 import { isValidEmail, passwordIssues } from '@/lib/auth/password-rules';
 import PasswordChecklist from './PasswordChecklist';
 import { IconCamera } from './icons';
+import { Scrim, Sheet } from './Sheet';
 
 export interface OnboardingData {
   firstName: string;
@@ -345,13 +346,8 @@ export default function OnboardingV2({
       </div>
 
       {/* ── Folha da foto (mesma do Perfil) ── */}
-      {photoSheet && <div className="scrim on" onClick={() => setPhotoSheet(false)} aria-hidden />}
-      <div
-        className={`sheet${photoSheet ? ' on' : ''}`}
-        role="dialog"
-        aria-label="Foto do perfil"
-        aria-hidden={!photoSheet}
-      >
+      <Scrim open={photoSheet} onClick={() => setPhotoSheet(false)} />
+      <Sheet open={photoSheet} keepMounted ariaLabel="Foto do perfil">
         <div className="grab" />
         <h3>Foto do perfil</h3>
         <p className="sub">A foto aparece no perfil e no avatar do topo das telas.</p>
@@ -405,7 +401,7 @@ export default function OnboardingV2({
         <button type="button" className="cta ghosty" style={{ marginTop: 10 }} onClick={() => setPhotoSheet(false)}>
           Cancelar
         </button>
-      </div>
+      </Sheet>
       <input
         ref={galleryRef}
         type="file"

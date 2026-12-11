@@ -16,22 +16,13 @@
  * Contas pagas no cartão ganham o selo "Na fatura" e não somam no total,
  * para não contar duas vezes (já estão dentro da fatura do cartão).
  */
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { Card, FixedBill, PaymentMethod } from '@/lib/types';
 import { PAYMENT_METHOD_LABELS } from '@/lib/types';
 import { createFixedBill, deleteFixedBill, updateFixedBill, friendlyError } from '@/lib/v2/api';
-
-/** "1.234,56" / "150.50" / "150,50" → número (ou NaN). Regra da prévia. */
-export function parseBRLInput(raw: string): number {
-  const s = raw.trim().replace(/\s/g, '');
-  if (!s) return NaN;
-  if (s.includes(',')) return Number(s.replace(/\./g, '').replace(',', '.'));
-  const parts = s.split('.');
-  if (parts.length > 2 || (parts.length === 2 && parts[1].length === 3)) {
-    return Number(s.replace(/\./g, ''));
-  }
-  return Number(s);
-}
+import { parseBRLInput } from '@/lib/money';
+import MoneyInput from './MoneyInput';
+import { Scrim, Sheet } from './Sheet';
 
 export interface FixedBillSheetProps {
   /** null = fechado; { bill: null } = nova conta; { bill } = editar. */
@@ -44,7 +35,11 @@ export interface FixedBillSheetProps {
 }
 
 export default function FixedBillSheet({ state, cards, onClose, onSaved, onToast }: FixedBillSheetProps) {
-  const bill = state?.bill ?? null;
+  // Último estado aberto: durante a animação de saída o conteúdo não
+  // pode trocar/vanish (state já voltou a null).
+  const lastStateRef = useRef(state);
+  if (state) lastStateRef.current = state;
+  const bill = (state ?? lastStateRef.current)?.bill ?? null;
   const [name, setName] = useState('');
   const [amount, setAmount] = useState('');
   const [day, setDay] = useState('');
@@ -77,7 +72,6 @@ export default function FixedBillSheet({ state, cards, onClose, onSaved, onToast
     }
   }, [state, bill, cards]);
 
-  if (!state) return null;
 
   async function handleSave() {
     const trimmed = name.trim();
@@ -137,8 +131,8 @@ export default function FixedBillSheet({ state, cards, onClose, onSaved, onToast
 
   return (
     <>
-      <div className="scrim on" onClick={onClose} aria-hidden />
-      <div className="sheet on" role="dialog" aria-label={bill ? 'Editar conta' : 'Nova conta'}>
+      <Scrim open={!!state} onClick={onClose} />
+      <Sheet open={!!state} ariaLabel={bill ? 'Editar conta' : 'Nova conta'}>
         <div className="grab" />
         <h3>{bill ? 'Editar conta' : 'Nova conta'}</h3>
         <p className="sub">Entra no total recorrente do mês e na projeção.</p>
@@ -160,14 +154,8 @@ export default function FixedBillSheet({ state, cards, onClose, onSaved, onToast
         </div>
         <div className="frow">
           <div className="field">
-            <label htmlFor="fx-amount">Valor (R$)</label>
-            <input
-              id="fx-amount"
-              inputMode="decimal"
-              value={amount}
-              onChange={(e) => setAmount(e.target.value)}
-              placeholder="0,00"
-            />
+            <label htmlFor="fx-amount">Valor</label>
+            <MoneyInput id="fx-amount" value={amount} onChange={setAmount} />
           </div>
           <div className="field">
             <label htmlFor="fx-day">Dia do mês</label>
@@ -237,7 +225,7 @@ export default function FixedBillSheet({ state, cards, onClose, onSaved, onToast
             {saving ? 'Salvando…' : 'Salvar'}
           </button>
         </div>
-      </div>
+      </Sheet>
     </>
   );
 }

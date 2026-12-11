@@ -38,6 +38,7 @@ import type { Card, FixedBill, Installment } from '@/lib/types';
 import type { DashboardResponse, FixedBillsResponse } from '@/lib/v2/api';
 import FixedBillSheet from './FixedBillSheet';
 import { IconClose } from './icons';
+import { Scrim, Sheet } from './Sheet';
 
 export interface ParcelsV2Props {
   open: boolean;
@@ -444,13 +445,8 @@ export default function ParcelsV2(props: ParcelsV2Props) {
       </div>
 
       {/* ── Filtros (sheet): só cartão + ordenação ── */}
-      {filtersOpen && <div className="scrim on" onClick={() => setFiltersOpen(false)} aria-hidden />}
-      <div
-        className={`sheet${filtersOpen ? ' on' : ''}`}
-        role="dialog"
-        aria-label="Filtros das parcelas"
-        aria-hidden={!filtersOpen}
-      >
+      <Scrim open={filtersOpen} onClick={() => setFiltersOpen(false)} />
+      <Sheet open={filtersOpen} keepMounted ariaLabel="Filtros das parcelas">
         <div className="grab" />
         <h3>Filtros</h3>
         <p className="sub">
@@ -506,7 +502,7 @@ export default function ParcelsV2(props: ParcelsV2Props) {
             Ver resultados
           </button>
         </div>
-      </div>
+      </Sheet>
 
       {/* ── Editor de conta fixa/recorrente ── */}
       <FixedBillSheet

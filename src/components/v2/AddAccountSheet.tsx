@@ -15,19 +15,9 @@
 import { useEffect, useState } from 'react';
 import type { AccountSummary } from '@/lib/types';
 import { createAccount, friendlyError } from '@/lib/v2/api';
-import { parseBRLInput } from './FixedBillSheet';
-
-/** Máscara BRL enquanto digita: só dígitos viram centavos ("123456" →
- * "1.234,56"). Vazio continua vazio (saldo inicial é opcional). */
-export function maskBRLInput(raw: string): string {
-  const digits = raw.replace(/\D/g, '').slice(0, 15);
-  if (!digits) return '';
-  const cents = Number(digits);
-  return (cents / 100).toLocaleString('pt-BR', {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  });
-}
+import { parseBRLInput } from '@/lib/money';
+import MoneyInput from './MoneyInput';
+import { Scrim, Sheet } from './Sheet';
 
 export interface AddAccountSheetProps {
   open: boolean;
@@ -95,12 +85,10 @@ export default function AddAccountSheet({ open, onClose, onCreated, onToast }: A
     }
   }
 
-  if (!open) return null;
-
   return (
     <>
-      <div className="scrim on" onClick={onClose} aria-hidden />
-      <div className="sheet on" role="dialog" aria-label="Nova conta">
+      <Scrim open={open} onClick={onClose} />
+      <Sheet open={open} ariaLabel="Nova conta">
         <div className="grab" />
         <h3>Nova conta</h3>
         <p className="sub">
@@ -136,14 +124,8 @@ export default function AddAccountSheet({ open, onClose, onCreated, onToast }: A
             </select>
           </div>
           <div className="field">
-            <label htmlFor="acc-balance">Saldo inicial (R$)</label>
-            <input
-              id="acc-balance"
-              inputMode="numeric"
-              value={initialBalance}
-              onChange={(e) => setInitialBalance(maskBRLInput(e.target.value))}
-              placeholder="0,00"
-            />
+            <label htmlFor="acc-balance">Saldo inicial</label>
+            <MoneyInput id="acc-balance" value={initialBalance} onChange={setInitialBalance} />
           </div>
         </div>
 
@@ -193,7 +175,7 @@ export default function AddAccountSheet({ open, onClose, onCreated, onToast }: A
             {saving ? 'Salvando…' : 'Adicionar conta'}
           </button>
         </div>
-      </div>
+      </Sheet>
     </>
   );
 }

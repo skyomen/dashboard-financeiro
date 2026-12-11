@@ -22,13 +22,13 @@
  * para um dos 7 ícones fixos da v2 (exato, depois por palavra-chave) com
  * fallback genérico — nunca "Receita" como fallback.
  */
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { formatBRL } from '@/lib/month';
 import type { CategoryGoal } from '@/lib/types';
 import type { DashboardResponse } from '@/lib/v2/api';
 import { setCategoryGoal, updateCategoryGoal, friendlyError } from '@/lib/v2/api';
 import { goalForCategory, monthLabelLong } from '@/lib/v2/analysis';
-import { parseBRLInput } from './FixedBillSheet';
+import { parseBRLInput } from '@/lib/money';
 import {
   categoryIcon,
   IconCatAssinaturas,
@@ -40,6 +40,8 @@ import {
   IconCatTransporte,
   IconClose,
 } from './icons';
+import MoneyInput from './MoneyInput';
+import { Scrim, Sheet } from './Sheet';
 
 export interface CategoriesV2Props {
   open: boolean;
@@ -115,6 +117,10 @@ export default function CategoriesV2(props: CategoriesV2Props) {
     spent: number;
   } | null>(null);
   const [goalValue, setGoalValue] = useState('');
+  // Última meta aberta: a sheet não esvazia durante a saída.
+  const lastGoalRef = useRef<typeof goalSheet>(null);
+  if (goalSheet) lastGoalRef.current = goalSheet;
+  const goalShown = goalSheet ?? lastGoalRef.current;
   const [savingGoal, setSavingGoal] = useState(false);
 
   useEffect(() => {
@@ -299,23 +305,17 @@ export default function CategoriesV2(props: CategoriesV2Props) {
       </div>
 
       {/* ── Sheet da meta (como a #sheet-goal da prévia) ── */}
-      {goalSheet && <div className="scrim on" onClick={() => setGoalSheet(null)} aria-hidden />}
-      <div className={`sheet${goalSheet ? ' on' : ''}`} role="dialog" aria-label="Meta da categoria">
+      <Scrim open={!!goalSheet} onClick={() => setGoalSheet(null)} />
+      <Sheet open={!!goalSheet} keepMounted ariaLabel="Meta da categoria">
         <div className="grab" />
-        <h3>Meta · {goalSheet?.name}</h3>
+        <h3>Meta · {goalShown?.name}</h3>
         <p className="sub">
-          Gasto atual: {formatBRL(goalSheet?.spent ?? 0)} em {monthName}. Defina o máximo que quer
+          Gasto atual: {formatBRL(goalShown?.spent ?? 0)} em {monthName}. Defina o máximo que quer
           gastar no mês nesta categoria.
         </p>
         <div className="field">
-          <label htmlFor="goal-value">Meta mensal (R$)</label>
-          <input
-            id="goal-value"
-            inputMode="decimal"
-            placeholder="0,00"
-            value={goalValue}
-            onChange={(e) => setGoalValue(e.target.value)}
-          />
+          <label htmlFor="goal-value">Meta mensal</label>
+          <MoneyInput id="goal-value" value={goalValue} onChange={setGoalValue} />
         </div>
         <div style={{ display: 'flex', gap: 10 }}>
           <button type="button" className="cta ghosty" style={{ flex: 1 }} onClick={() => setGoalSheet(null)}>
@@ -331,7 +331,7 @@ export default function CategoriesV2(props: CategoriesV2Props) {
             {savingGoal ? 'Salvando…' : 'Salvar meta'}
           </button>
         </div>
-      </div>
+      </Sheet>
     </div>
   );
 }

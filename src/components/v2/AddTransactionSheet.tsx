@@ -44,17 +44,16 @@ import { useEffect, useMemo, useState } from 'react';
 import type { AccountSummary, Card, DescriptionHint, Transaction } from '@/lib/types';
 import { addMonths, monthShort } from '@/lib/month';
 import { createTransaction } from '@/lib/v2/api';
-import { parseBRLInput } from './FixedBillSheet';
-
-/** As 6 categorias fixas de despesa da v2 (a 7ª, Receita, não tem meta). */
-const FIXED_EXPENSE_CATEGORIES = [
-  'Moradia',
-  'Mercado',
-  'Transporte',
-  'Assinaturas',
-  'Saúde',
-  'Lazer',
-] as const;
+import { parseBRLInput } from '@/lib/money';
+import {
+  categoryOptions,
+  descriptionSuggestions,
+  suggestCategory,
+} from '@/lib/categories';
+import MoneyInput from './MoneyInput';
+import CategoryPicker from './CategoryPicker';
+import { Scrim, Sheet } from './Sheet';
+import { categoryIcon } from './icons';
 
 type SourceKey = '' | `card:${string}` | `account:${string}`;
 
@@ -126,6 +125,10 @@ export default function AddTransactionSheet({
   const [amount, setAmount] = useState('');
   const [date, setDate] = useState('');
   const [category, setCategory] = useState<string>('Moradia');
+  // Categoria escolhida à mão nunca é sobrescrita pela sugestão.
+  const [categoryManual, setCategoryManual] = useState(false);
+  const [categorySuggested, setCategorySuggested] = useState(false);
+  const [acOpen, setAcOpen] = useState(false);
   const [source, setSource] = useState<SourceKey>('');
   const [accountChannel, setAccountChannel] = useState<'pix' | 'debito'>('pix');
   const [error, setError] = useState<string | null>(null);
@@ -153,19 +156,22 @@ export default function AddTransactionSheet({
     ? brlAccounts.find((a) => a.id === source.slice('account:'.length))
     : undefined;
 
-  /* ── Categorias sugeridas: 6 fixas + as que já existem nos lançamentos ── */
-  const categorySuggestions = useMemo(() => {
-    const seen = new Set<string>(FIXED_EXPENSE_CATEGORIES);
-    const list: string[] = [...FIXED_EXPENSE_CATEGORIES];
-    transactions.forEach((t) => {
-      if (t.category && !seen.has(t.category)) {
-        seen.add(t.category);
-        list.push(t.category);
-      }
-    });
-    if (!seen.has('Receita')) list.push('Receita');
-    return list;
-  }, [transactions]);
+  /* ── Categorias do seletor: canônicas + reais dos dados dele ── */
+  const categoryList = useMemo(
+    () =>
+      categoryOptions([
+        ...hints.map((h) => h.category),
+        ...transactions.map((t) => t.category),
+      ]),
+    [hints, transactions],
+  );
+
+  /* ── Autocomplete de descrição: só histórico real (hints do
+     bootstrap, teto 50) — sem request por tecla, sem invenção. ── */
+  const acSuggestions = useMemo(
+    () => (acOpen ? descriptionSuggestions(desc, hints) : []),
+    [acOpen, desc, hints],
+  );
 
   // Abrir a sheet sempre recomeça o formulário (como na prévia).
   useEffect(() => {
@@ -176,6 +182,9 @@ export default function AddTransactionSheet({
     setAmount('');
     setDate(today.slice(0, 7) === month ? today : `${month}-01`);
     setCategory('Moradia');
+    setCategoryManual(false);
+    setCategorySuggested(false);
+    setAcOpen(false);
     setSource(sourceOptions[0]?.key ?? '');
     setAccountChannel('pix');
     setError(null);
@@ -187,10 +196,39 @@ export default function AddTransactionSheet({
 
   function setKind(k: 'out' | 'in') {
     setType(k);
-    // Como na prévia: receita sugere a categoria "Receita"; voltar para
-    // despesa com "Receita" selecionada volta para "Moradia".
+    // Trocar o tipo é escolha explícita: receita → "Receita"; voltar
+    // para despesa com "Receita" → "Moradia". A sugestão por descrição
+    // volta a valer (manual é resetado).
+    setCategoryManual(false);
+    setCategorySuggested(false);
     if (k === 'in') setCategory('Receita');
     else if (category === 'Receita') setCategory('Moradia');
+  }
+
+  /** Descrição digitada: sugere categoria (aprendido → regra), sem
+   * nunca sobrescrever escolha manual do usuário. */
+  function handleDescChange(value: string) {
+    setDesc(value);
+    setAcOpen(true);
+    if (categoryManual) return;
+    const suggestion = suggestCategory(value, hints);
+    if (suggestion) {
+      setCategory(suggestion.category);
+      setCategorySuggested(true);
+    } else if (categorySuggested) {
+      setCategory(type === 'in' ? 'Receita' : 'Moradia');
+      setCategorySuggested(false);
+    }
+  }
+
+  /** Sugestão do autocomplete escolhida: descrição + categoria dela. */
+  function pickHint(hint: { description: string; category: string }) {
+    setDesc(hint.description);
+    setAcOpen(false);
+    if (!categoryManual && hint.category?.trim()) {
+      setCategory(hint.category.trim());
+      setCategorySuggested(true);
+    }
   }
 
   async function handleSave() {
@@ -250,8 +288,6 @@ export default function AddTransactionSheet({
     }
   }
 
-  if (!open) return null;
-
   // Conta manual com dia fixo: o débito só entra no Total a pagar do mês
   // seguinte — avisar aqui para não parecer que o lançamento sumiu.
   const dueHint =
@@ -261,8 +297,8 @@ export default function AddTransactionSheet({
 
   return (
     <>
-      <div className="scrim on" onClick={onClose} aria-hidden />
-      <div className="sheet on" role="dialog" aria-label="Nova movimentação">
+      <Scrim open={open} onClick={onClose} />
+      <Sheet open={open} ariaLabel="Nova movimentação">
         <div className="grab" />
         <h3>Nova movimentação</h3>
         <p className="sub">Escolha o tipo e preencha os dados — ela entra na lista de movimentações.</p>
@@ -321,64 +357,73 @@ export default function AddTransactionSheet({
           <label htmlFor="add-desc">Descrição</label>
           <input
             id="add-desc"
-            list="add-desc-list"
             value={desc}
-            onChange={(e) => {
-              setDesc(e.target.value);
-              const hint = hints.find(
-                (h) => h.description.toLowerCase() === e.target.value.trim().toLowerCase(),
-              );
-              if (hint) setCategory(hint.category);
-            }}
+            autoComplete="off"
+            onChange={(e) => handleDescChange(e.target.value)}
+            onFocus={() => setAcOpen(true)}
+            onBlur={() => window.setTimeout(() => setAcOpen(false), 150)}
             placeholder="Ex.: Supermercado, Pix recebido…"
           />
-          <datalist id="add-desc-list">
-            {hints.map((h) => (
-              <option key={h.description} value={h.description} />
-            ))}
-          </datalist>
+          {acSuggestions.length > 0 && (
+            <div className="desc-ac" role="listbox" aria-label="Descrições anteriores">
+              {acSuggestions.map((h) => {
+                const { Icon } = categoryIcon(h.category);
+                return (
+                  <button
+                    key={h.description}
+                    type="button"
+                    role="option"
+                    aria-selected={false}
+                    className="desc-ac-row"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => pickHint(h)}
+                  >
+                    <span className="cat-picker-ic" aria-hidden>
+                      <Icon />
+                    </span>
+                    <span style={{ flex: 1, minWidth: 0 }}>
+                      <span className="t1">{h.description}</span>
+                      <span className="t2">{h.category}</span>
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
         <div className="frow">
           <div className="field">
-            <label htmlFor="add-amount">Valor (R$)</label>
-            <input
-              id="add-amount"
-              inputMode="decimal"
-              value={amount}
-              onChange={(e) => setAmount(e.target.value)}
-              placeholder="0,00"
-            />
+            <label htmlFor="add-amount">Valor</label>
+            <MoneyInput id="add-amount" value={amount} onChange={setAmount} />
           </div>
           <div className="field">
             <label htmlFor="add-date">Data</label>
             <input id="add-date" type="date" value={date} onChange={(e) => setDate(e.target.value)} />
           </div>
         </div>
-        <div className="frow">
-          <div className="field">
-            <label htmlFor="add-cat">Categoria</label>
-            <input
-              id="add-cat"
-              list="add-cat-list"
-              value={category}
-              onChange={(e) => setCategory(e.target.value)}
-            />
-            <datalist id="add-cat-list">
-              {categorySuggestions.map((c) => (
-                <option key={c} value={c} />
-              ))}
-            </datalist>
-          </div>
-          <div className="field">
-            <label htmlFor="add-source">Cartão / conta</label>
-            <select id="add-source" value={source} onChange={(e) => setSource(e.target.value as SourceKey)}>
-              {sourceOptions.map((o) => (
-                <option key={o.key} value={o.key}>
-                  {o.label}
-                </option>
-              ))}
-            </select>
-          </div>
+        <div className="field">
+          <label htmlFor="add-cat">Categoria</label>
+          <CategoryPicker
+            id="add-cat"
+            value={category}
+            options={categoryList}
+            suggested={categorySuggested}
+            onChange={(c) => {
+              setCategory(c);
+              setCategoryManual(true);
+              setCategorySuggested(false);
+            }}
+          />
+        </div>
+        <div className="field">
+          <label htmlFor="add-source">Cartão / conta</label>
+          <select id="add-source" value={source} onChange={(e) => setSource(e.target.value as SourceKey)}>
+            {sourceOptions.map((o) => (
+              <option key={o.key} value={o.key}>
+                {o.label}
+              </option>
+            ))}
+          </select>
         </div>
 
         {selectedAccount && (
@@ -416,7 +461,7 @@ export default function AddTransactionSheet({
         </div>
           </>
         )}
-      </div>
+      </Sheet>
     </>
   );
 }

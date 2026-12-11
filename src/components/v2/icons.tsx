@@ -266,6 +266,44 @@ export function IconCatReceita(p: P): JSX.Element {
   ));
 }
 
+export function IconCatAlimentacao(p: P): JSX.Element {
+  return catSvg(p, 1.7, (
+    <>
+      <path d="M7 3.5v7M4.8 3.5v4.2a2.2 2.2 0 0 0 4.4 0V3.5" />
+      <path d="M7 10.5v10" />
+      <path d="M17.5 3.5c-1.6 1.8-2.4 4.4-2.4 7 0 1.9.8 3 2.4 3v7" />
+      <path d="M17.5 3.5v17" />
+    </>
+  ));
+}
+
+export function IconCatEducacao(p: P): JSX.Element {
+  return catSvg(p, 1.7, (
+    <>
+      <path d="M12 6.2C10.3 4.7 7.6 4.1 4.5 4.4v13.7c3.1-.3 5.8.3 7.5 1.8 1.7-1.5 4.4-2.1 7.5-1.8V4.4c-3.1-.3-5.8.3-7.5 1.8Z" />
+      <path d="M12 6.2v13.7" />
+    </>
+  ));
+}
+
+export function IconCatCompras(p: P): JSX.Element {
+  return catSvg(p, 1.7, (
+    <>
+      <path d="M5.2 8h13.6l-1.1 11a2 2 0 0 1-2 1.8H8.3a2 2 0 0 1-2-1.8Z" />
+      <path d="M8.8 10.5V6.6a3.2 3.2 0 0 1 6.4 0v3.9" />
+    </>
+  ));
+}
+
+export function IconCatViagem(p: P): JSX.Element {
+  return catSvg(p, 1.7, (
+    <>
+      <path d="M10.6 13.4 3.8 11l1.7-1.7 5 .9L15 4.6a2 2 0 0 1 3.2 2.3l-4.4 5.4.8 5-1.7 1.7-2.3-5.6Z" />
+      <path d="m10.6 13.4-2 4.2" />
+    </>
+  ));
+}
+
 export function IconCatGeneric(p: P): JSX.Element {
   return catSvg(p, 1.7, (
     <>
@@ -392,9 +430,18 @@ export function categoryIcon(name: string): { Icon: (p: P) => JSX.Element; cls: 
     .trim();
   switch (key) {
     case 'moradia':
+    case 'casa':
       return { Icon: IconCatMoradia, cls: 'cat-moradia' };
     case 'mercado':
       return { Icon: IconCatMercado, cls: 'cat-mercado' };
+    case 'alimentacao':
+      return { Icon: IconCatAlimentacao, cls: 'cat-alimentacao' };
+    case 'educacao':
+      return { Icon: IconCatEducacao, cls: 'cat-educacao' };
+    case 'compras':
+      return { Icon: IconCatCompras, cls: 'cat-compras' };
+    case 'viagem':
+      return { Icon: IconCatViagem, cls: 'cat-viagem' };
     case 'transporte':
       return { Icon: IconCatTransporte, cls: 'cat-transporte' };
     case 'assinaturas':

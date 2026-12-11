@@ -63,6 +63,7 @@ import ParcelsV2 from './ParcelsV2';
 import ProfileV2, { type ProfileData, type ProfileView } from './ProfileV2';
 import SearchV2 from './SearchV2';
 import WealthV2 from './WealthV2';
+import { Scrim, Sheet } from './Sheet';
 import { SETTLE_LOGO_CREME_SVG } from './logo';
 import {
   IconAnalysisTab,
@@ -664,6 +665,7 @@ export default function V2Shell() {
               loadError={loadError}
               onRefresh={refresh}
               onToast={showToast}
+              onOpenAdd={() => setAddOpen(true)}
             />
           </div>
         )}
@@ -842,13 +844,13 @@ export default function V2Shell() {
         />
 
         {/* Sheet Mais v2 (Fase 6) — mais translúcida que as outras folhas */}
-        {maisOpen && <div className="scrim on" onClick={maisClose} aria-hidden />}
-        <div
-          ref={maisSheetRef}
-          className={`sheet sheet-mais${maisOpen ? ' on' : ''}`}
-          role="dialog"
-          aria-label="Mais"
-          aria-hidden={!maisOpen}
+        <Scrim open={maisOpen} onClick={maisClose} />
+        <Sheet
+          open={maisOpen}
+          keepMounted
+          className="sheet-mais"
+          ariaLabel="Mais"
+          sheetRef={maisSheetRef}
           onPointerDown={onMaisPointerDown}
           onPointerMove={onMaisPointerMove}
           onPointerUp={onMaisPointerUp}
@@ -951,7 +953,7 @@ export default function V2Shell() {
             </span>
             <span style={{ color: 'var(--ink-55)', fontSize: 22 }}>›</span>
           </button>
-        </div>
+        </Sheet>
 
         {/* Bottom nav */}
         <nav className="tabbar" id="tabbar">

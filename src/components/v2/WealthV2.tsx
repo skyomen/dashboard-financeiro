@@ -26,8 +26,9 @@ import { formatBRL } from '@/lib/month';
 import type { AccountSummary, PhysicalAsset } from '@/lib/types';
 import { createPhysicalAsset, deletePhysicalAsset, friendlyError } from '@/lib/v2/api';
 import { computeWealth } from '@/lib/v2/analysis';
-import { parseBRLInput } from './FixedBillSheet';
+import { parseBRLInput } from '@/lib/money';
 import { IconClose } from './icons';
+import MoneyInput from './MoneyInput';
 
 export interface WealthV2Props {
   open: boolean;
@@ -356,14 +357,8 @@ export default function WealthV2(props: WealthV2Props) {
               </select>
             </div>
             <div className="field">
-              <label htmlFor="ph-value">Valor (R$)</label>
-              <input
-                id="ph-value"
-                inputMode="decimal"
-                placeholder="0,00"
-                value={assetValue}
-                onChange={(e) => setAssetValue(e.target.value)}
-              />
+              <label htmlFor="ph-value">Valor</label>
+              <MoneyInput id="ph-value" value={assetValue} onChange={setAssetValue} />
             </div>
           </div>
           <button type="button" className="cta" onClick={addAsset} disabled={savingAsset}>

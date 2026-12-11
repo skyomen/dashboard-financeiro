@@ -22,12 +22,17 @@
  * POST /api/recurrence/suggestions (confirmar como fixa/recorrente ou
  * dispensar).
  */
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { formatBRL, monthLabel, monthShort, toMonthKey } from '@/lib/month';
 import type { AccountSummary, Card, RecurrenceSuggestion, Transaction } from '@/lib/types';
 import { flagTransaction, resolveSuggestion, updateTransaction, friendlyError } from '@/lib/v2/api';
-import { IconCheck } from './icons';
+import { IconAdd, IconCheck } from './icons';
+import { parseBRLInput } from '@/lib/money';
+import { categoryOptions } from '@/lib/categories';
+import MoneyInput from './MoneyInput';
+import CategoryPicker from './CategoryPicker';
+import { Scrim, Sheet } from './Sheet';
 
 export interface MovesV2Props {
   month: string;
@@ -40,6 +45,8 @@ export interface MovesV2Props {
   loadError: string | null;
   onRefresh: () => Promise<void>;
   onToast: (msg: string) => void;
+  /** Abre a MESMA sheet Adicionar da Home (estado no shell). */
+  onOpenAdd: () => void;
 }
 
 /** 24 meses do strip da Home: jan/2026 – dez/2027. */
@@ -69,14 +76,6 @@ function initials(desc: string): string {
 
 function fmtAmountInput(v: number): string {
   return v.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-}
-
-/** "1.234,56" ou "1234.56" → 1234.56; qualquer outra coisa → NaN. */
-function parseBRL(raw: string): number {
-  let s = raw.trim().replace(/[^\d,.-]/g, '');
-  if (s.includes(',')) s = s.replace(/\./g, '').replace(',', '.');
-  const v = Number(s);
-  return Number.isFinite(v) ? v : NaN;
 }
 
 function sourceKeyOf(
@@ -116,6 +115,7 @@ export default function MovesV2(props: MovesV2Props) {
     loadError,
     onRefresh,
     onToast,
+    onOpenAdd,
   } = props;
 
   /* ── Filtros (combinam; o badge conta quantos estão ativos) ── */
@@ -145,6 +145,10 @@ export default function MovesV2(props: MovesV2Props) {
 
   /* ── Edição em sheet ── */
   const [editing, setEditing] = useState<Transaction | null>(null);
+  // Último lançamento editado: a sheet não esvazia durante a saída.
+  const lastEditingRef = useRef<Transaction | null>(null);
+  if (editing) lastEditingRef.current = editing;
+  const editingShown = editing ?? lastEditingRef.current;
   const [edDesc, setEdDesc] = useState('');
   const [edAmount, setEdAmount] = useState('');
   const [edDate, setEdDate] = useState('');
@@ -294,7 +298,7 @@ export default function MovesV2(props: MovesV2Props) {
 
   async function saveEdit() {
     if (!editing || saving) return;
-    const amount = parseBRL(edAmount);
+    const amount = parseBRLInput(edAmount);
     if (!Number.isFinite(amount) || amount <= 0) {
       onToast('Informe um valor maior que zero');
       return;
@@ -399,8 +403,8 @@ export default function MovesV2(props: MovesV2Props) {
   const sheets = (
     <>
       {/* ── Folha de Filtros ── */}
-      {filtersOpen && <div className="scrim on" onClick={() => setFiltersOpen(false)} aria-hidden />}
-      <div className={`sheet${filtersOpen ? ' on' : ''}`} role="dialog" aria-label="Filtros das movimentações" aria-hidden={!filtersOpen}>
+      <Scrim open={filtersOpen} onClick={() => setFiltersOpen(false)} />
+      <Sheet open={filtersOpen} keepMounted ariaLabel="Filtros das movimentações">
         <div className="grab" />
         <h3>Filtros</h3>
         <p className="sub">
@@ -484,15 +488,15 @@ export default function MovesV2(props: MovesV2Props) {
             Ver resultados
           </button>
         </div>
-      </div>
+      </Sheet>
 
       {/* ── Folha de edição (card sobre a página, nunca inline) ── */}
-      {editing && <div className="scrim on" onClick={() => setEditing(null)} aria-hidden />}
-      <div className={`sheet${editing ? ' on' : ''}`} role="dialog" aria-label="Editar lançamento" aria-hidden={!editing}>
+      <Scrim open={!!editing} onClick={() => setEditing(null)} />
+      <Sheet open={!!editing} keepMounted ariaLabel="Editar lançamento">
         <div className="grab" />
         <h3>Editar lançamento</h3>
         <p className="sub">Altere e salve — a lista reordena pela data de lançamento.</p>
-        {editing && (
+        {editingShown && (
           <>
             <div className="field">
               <label htmlFor="ed-desc">Descrição</label>
@@ -500,8 +504,8 @@ export default function MovesV2(props: MovesV2Props) {
             </div>
             <div className="frow">
               <div className="field">
-                <label htmlFor="ed-amount">Valor (R$)</label>
-                <input id="ed-amount" inputMode="decimal" value={edAmount} onChange={(e) => setEdAmount(e.target.value)} />
+                <label htmlFor="ed-amount">Valor</label>
+                <MoneyInput id="ed-amount" value={edAmount} onChange={setEdAmount} />
               </div>
               <div className="field">
                 <label htmlFor="ed-date">Data de lançamento</label>
@@ -518,12 +522,12 @@ export default function MovesV2(props: MovesV2Props) {
               </div>
               <div className="field">
                 <label htmlFor="ed-cat">Categoria</label>
-                <input id="ed-cat" list="ed-cat-list" value={edCategory} onChange={(e) => setEdCategory(e.target.value)} />
-                <datalist id="ed-cat-list">
-                  {categories.map((c) => (
-                    <option key={c} value={c} />
-                  ))}
-                </datalist>
+                <CategoryPicker
+                  id="ed-cat"
+                  value={edCategory}
+                  options={categoryOptions([...categories, edCategory])}
+                  onChange={setEdCategory}
+                />
               </div>
             </div>
             <div className="field">
@@ -548,20 +552,20 @@ export default function MovesV2(props: MovesV2Props) {
             <div className="mv-flag-row">
               <button
                 type="button"
-                className={`mv-flag${editing.isRecurring ? ' on' : ''}`}
+                className={`mv-flag${editingShown.isRecurring ? ' on' : ''}`}
                 disabled={flagging}
                 onClick={() => toggleFlag('isRecurring')}
-                aria-pressed={!!editing.isRecurring}
+                aria-pressed={!!editingShown.isRecurring}
               >
                 <span className="mv-flag-dot" />
                 Recorrente
               </button>
               <button
                 type="button"
-                className={`mv-flag${editing.isFixed ? ' on' : ''}`}
+                className={`mv-flag${editingShown.isFixed ? ' on' : ''}`}
                 disabled={flagging}
                 onClick={() => toggleFlag('isFixed')}
-                aria-pressed={!!editing.isFixed}
+                aria-pressed={!!editingShown.isFixed}
               >
                 <span className="mv-flag-dot" />
                 Conta fixa
@@ -582,7 +586,7 @@ export default function MovesV2(props: MovesV2Props) {
             </div>
           </>
         )}
-      </div>
+      </Sheet>
     </>
   );
 
@@ -664,8 +668,17 @@ export default function MovesV2(props: MovesV2Props) {
               {activeFilters > 0 && <span className="count-badge">{activeFilters}</span>}
             </button>
             <span className="mv-filter-hint">
-              {activeFilters > 0 ? `${activeFilters} filtro(s) ativo(s)` : 'Nenhum filtro ativo'}
+              {activeFilters > 0 ? `${activeFilters} ativo(s)` : 'Sem filtros'}
             </span>
+            <button
+              type="button"
+              className="pill-btn mv-add-btn"
+              onClick={onOpenAdd}
+              aria-label="Adicionar movimentação"
+            >
+              <IconAdd />
+              Adicionar
+            </button>
           </div>
 
           <p className="mv-summary">

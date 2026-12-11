@@ -41,6 +41,9 @@ import PluggyConnectLauncher from '@/components/PluggyConnectLauncher';
 import { bankLogoSrc, brandLogo } from './cardLogos';
 import { cardSkin } from './HomeV2';
 import { IconCheck, IconClose } from './icons';
+import { parseBRLInput } from '@/lib/money';
+import MoneyInput from './MoneyInput';
+import { Scrim, Sheet } from './Sheet';
 
 // O Leaflet não roda no servidor: o mapa só existe no navegador, e o
 // chunk só baixa quando a tela de Cartões abre.
@@ -87,14 +90,6 @@ function formatLastSync(iso?: string | null): string {
   const diffH = Math.floor(diffMin / 60);
   if (diffH < 24) return `há ${diffH} h`;
   return dateBR(new Date(iso).toISOString().slice(0, 10));
-}
-
-/** "1.234,56" / "1234.56" / "1234" → número (ou NaN). */
-function parseBRLInput(raw: string): number {
-  const s = raw.trim().replace(/\s/g, '');
-  if (!s) return NaN;
-  const normalized = s.includes(',') ? s.replace(/\./g, '').replace(',', '.') : s;
-  return Number(normalized);
 }
 
 type SheetId = 'add' | 'manual' | 'pluggy' | null;
@@ -159,6 +154,10 @@ export default function CardsV2(props: CardsV2Props) {
   /* ── Sheets ── */
   const [sheet, setSheet] = useState<SheetId>(null);
   const [selected, setSelected] = useState<Card | null>(null);
+  // Último cartão aberto: o detalhe não esvazia durante a saída.
+  const lastSelectedRef = useRef<Card | null>(null);
+  if (selected) lastSelectedRef.current = selected;
+  const detailCard = selected ?? lastSelectedRef.current;
   const closeSheets = useCallback(() => {
     setSheet(null);
     setSelected(null);
@@ -481,10 +480,10 @@ export default function CardsV2(props: CardsV2Props) {
       </div>
 
       {/* ── Sheets ── */}
-      {sheetOpen && <div className="scrim on" onClick={closeSheets} aria-hidden />}
+      <Scrim open={sheetOpen} onClick={closeSheets} />
 
       {/* Add cartão: manual ou OpenFinance */}
-      <div className={`sheet${sheet === 'add' ? ' on' : ''}`} role="dialog" aria-label="Adicionar novo cartão" aria-hidden={sheet !== 'add'}>
+      <Sheet open={sheet === 'add'} keepMounted ariaLabel="Adicionar novo cartão">
         <div className="grab" />
         <h3>Adicionar novo cartão</h3>
         <p className="sub">Conta pessoal</p>
@@ -517,10 +516,10 @@ export default function CardsV2(props: CardsV2Props) {
           </span>
           <span style={{ color: 'var(--ink-55)', fontSize: 22 }}>›</span>
         </button>
-      </div>
+      </Sheet>
 
       {/* Add manual */}
-      <div className={`sheet${sheet === 'manual' ? ' on' : ''}`} role="dialog" aria-label="Add cartão manual" aria-hidden={sheet !== 'manual'}>
+      <Sheet open={sheet === 'manual'} keepMounted ariaLabel="Add cartão manual">
         <div className="grab" />
         <h3>Add cartão manual</h3>
         <p className="sub">Cadastro manual, sem conexão Pluggy — o cartão entra na lista com o ciclo que você informar.</p>
@@ -534,8 +533,8 @@ export default function CardsV2(props: CardsV2Props) {
             <input id="mc-last4" value={mcLast4} onChange={(e) => setMcLast4(e.target.value.replace(/\D/g, '').slice(0, 4))} inputMode="numeric" maxLength={4} placeholder="4021" />
           </div>
           <div className="field">
-            <label htmlFor="mc-limit">Limite (R$)</label>
-            <input id="mc-limit" value={mcLimit} onChange={(e) => setMcLimit(e.target.value)} inputMode="decimal" placeholder="0,00" />
+            <label htmlFor="mc-limit">Limite</label>
+            <MoneyInput id="mc-limit" value={mcLimit} onChange={setMcLimit} />
           </div>
         </div>
         <div className="frow">
@@ -566,10 +565,10 @@ export default function CardsV2(props: CardsV2Props) {
             {savingManual ? 'Adicionando…' : 'Adicionar cartão'}
           </button>
         </div>
-      </div>
+      </Sheet>
 
       {/* Add via OpenFinance */}
-      <div className={`sheet${sheet === 'pluggy' ? ' on' : ''}`} role="dialog" aria-label="Add via OpenFinance — Pluggy Connect" aria-hidden={sheet !== 'pluggy'}>
+      <Sheet open={sheet === 'pluggy'} keepMounted ariaLabel="Add via OpenFinance — Pluggy Connect">
         <div className="grab" />
         <h3>Add via OpenFinance</h3>
         <p className="sub">
@@ -588,16 +587,17 @@ export default function CardsV2(props: CardsV2Props) {
         <button type="button" className="cta ghosty" style={{ marginTop: 10 }} onClick={() => setSheet('add')}>
           Voltar
         </button>
-      </div>
+      </Sheet>
 
       {/* Detalhe do cartão — TAREFA 6 · F8: o rodapé (Fecha/Vence +
           Fechar/Salvar ciclo) é fixo fora do scroller, no modelo da
           prévia (`#sheet-card` → `.sheet-scroll` + `.sheet-topblur`).
           Antes a sheet inteira rolava e o rodapé caía abaixo da dobra
           (scrollH 851 vs clientH 725). */}
-      <div className={`sheet sheet-card-detail${selected ? ' on' : ''}`} role="dialog" aria-label="Detalhe do cartão" aria-hidden={!selected}>
-        {selected &&
+      <Sheet open={!!selected} keepMounted className="sheet-card-detail" ariaLabel="Detalhe do cartão">
+        {detailCard &&
           (() => {
+            const selected = detailCard;
             const inv = invoiceByCard.get(selected.id);
             const used = inv && selected.limit > 0 ? (selected.limit * inv.limitUsedPct) / 100 : 0;
             const pct = inv && selected.limit > 0 ? Math.round(inv.limitUsedPct) : 0;
@@ -747,7 +747,7 @@ export default function CardsV2(props: CardsV2Props) {
               </>
             );
           })()}
-      </div>
+      </Sheet>
     </div>
   );
 }

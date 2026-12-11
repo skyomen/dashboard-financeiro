@@ -15,13 +15,22 @@
   background: rgba(0, 0, 0, 0.55);
   -webkit-backdrop-filter: blur(6px) saturate(130%);
   backdrop-filter: blur(6px) saturate(130%);
-  display: none;
+  /* Sem display:none — ele matava o fade (rodada 3, tarefa 5).
+     Fechado: invisível, sem clique, fora da pintura após o fade. */
   opacity: 0;
-  transition: opacity 0.45s var(--ease);
+  visibility: hidden;
+  pointer-events: none;
+  transition:
+    opacity 0.45s var(--ease),
+    visibility 0s linear 0.45s;
 }
 .v2 .scrim.on {
-  display: block;
   opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transition:
+    opacity 0.45s var(--ease),
+    visibility 0s;
 }
 .v2 .sheet {
   position: absolute;
@@ -39,7 +48,15 @@
   border-radius: 30px 30px 0 0;
   padding: 10px 22px calc(22px + max(env(safe-area-inset-bottom, 0px), var(--bottom-padding, 0px)));
   transform: translateY(105%);
-  transition: transform 0.58s var(--spring);
+  /* Fechada: fora da tela, invisível e não interativa (visibility só
+     desliga depois do slide de saída; pointer-events/inert no
+     componente Sheet cobrem o durante). A abertura é sempre esta
+     transition spring — a do Mais — para TODAS as sheets. */
+  visibility: hidden;
+  pointer-events: none;
+  transition:
+    transform 0.58s var(--spring),
+    visibility 0s linear 0.58s;
   max-height: 86%;
   overflow-y: auto;
   scrollbar-width: none;
@@ -47,6 +64,11 @@
 }
 .v2 .sheet.on {
   transform: none;
+  visibility: visible;
+  pointer-events: auto;
+  transition:
+    transform 0.58s var(--spring),
+    visibility 0s;
 }
 
 /* ── Sheet com rodapé fixo (TAREFA 6 · F8 — modelo da prévia) ──
@@ -486,4 +508,154 @@
   color: var(--ink-55);
   line-height: 1.5;
   margin-bottom: 6px;
+}
+
+/* ── Rodada 3, entrega 2: Adicionar em Movimentações, seletor de
+   categoria com ícones/busca e autocomplete de descrição ── */
+
+/* Botão Adicionar ao lado de Filtros (mesma linha, estilo pill-btn da
+   prévia) — dentro do scroll, nunca sob a pílula inferior. */
+.v2 .mv-add-btn {
+  margin-left: auto;
+  flex: none;
+}
+.v2 .mv-add-btn svg {
+  width: 18px;
+  height: 18px;
+}
+
+/* Seletor de categoria: botão no formato dos .field, painel inline. */
+.v2 .cat-picker-btn {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 14px;
+  color: #fff;
+  padding: 10px 14px;
+  font-size: 16px;
+  min-height: 48px;
+  text-align: left;
+}
+.v2 .cat-picker-ic {
+  flex: none;
+  width: 30px;
+  height: 30px;
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+  background: rgba(255, 255, 255, 0.1);
+  color: #fff;
+}
+.v2 .cat-picker-ic svg {
+  width: 19px;
+  height: 19px;
+}
+.v2 .cat-picker-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.v2 .cat-suggested {
+  flex: none;
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: var(--green);
+  border: 1px solid rgba(74, 222, 158, 0.45);
+  border-radius: 999px;
+  padding: 2px 8px;
+}
+.v2 .cat-picker-chev {
+  flex: none;
+  color: var(--ink-55);
+  font-size: 14px;
+}
+.v2 .cat-picker-panel {
+  margin-top: 8px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 16px;
+  padding: 10px;
+}
+.v2 .cat-picker-panel > input {
+  width: 100%;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 12px;
+  color: #fff;
+  padding: 10px 12px;
+  font-size: 15.5px;
+  min-height: 44px;
+  outline: none;
+  margin-bottom: 8px;
+}
+.v2 .cat-picker-list {
+  max-height: 264px;
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+.v2 .cat-picker-row {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px;
+  border-radius: 12px;
+  color: #fff;
+  font-size: 15.5px;
+  text-align: left;
+}
+.v2 .cat-picker-row.on {
+  background: rgba(255, 255, 255, 0.1);
+}
+.v2 .cat-picker-check {
+  flex: none;
+  color: var(--green);
+  display: grid;
+  place-items: center;
+}
+.v2 .cat-picker-check svg {
+  width: 18px;
+  height: 18px;
+}
+.v2 .cat-picker-empty {
+  padding: 10px 8px;
+  color: var(--ink-55);
+  font-size: 14px;
+}
+
+/* Autocomplete de descrição (sugestões reais do histórico). */
+.v2 .desc-ac {
+  margin-top: 8px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 16px;
+  padding: 6px;
+}
+.v2 .desc-ac-row {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 8px;
+  border-radius: 12px;
+  color: #fff;
+  text-align: left;
+}
+.v2 .desc-ac-row .t1 {
+  display: block;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.25;
+}
+.v2 .desc-ac-row .t2 {
+  display: block;
+  font-size: 12.5px;
+  color: var(--ink-55);
+  margin-top: 1px;
 }

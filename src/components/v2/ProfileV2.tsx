@@ -43,6 +43,7 @@ import {
   IconPerson,
   IconShieldCheck,
 } from './icons';
+import { Scrim, Sheet } from './Sheet';
 
 export type ProfileView = 'profile' | 'personal' | 'security' | 'faq' | 'settings';
 
@@ -763,8 +764,8 @@ export default function ProfileV2(props: ProfileV2Props) {
       </div>
 
       {/* ── Folha da foto ── */}
-      {photoSheet && <div className="scrim on" onClick={() => setPhotoSheet(false)} aria-hidden />}
-      <div className={`sheet${photoSheet ? ' on' : ''}`} role="dialog" aria-label="Foto do perfil" aria-hidden={!photoSheet}>
+      <Scrim open={photoSheet} onClick={() => setPhotoSheet(false)} />
+      <Sheet open={photoSheet} keepMounted ariaLabel="Foto do perfil">
         <div className="grab" />
         <h3>Foto do perfil</h3>
         <p className="sub">A foto aparece no perfil e no avatar do topo das telas.</p>
@@ -823,7 +824,7 @@ export default function ProfileV2(props: ProfileV2Props) {
         <button type="button" className="cta ghosty" style={{ marginTop: 10 }} onClick={() => setPhotoSheet(false)}>
           Cancelar
         </button>
-      </div>
+      </Sheet>
       <input
         ref={galleryRef}
         type="file"
